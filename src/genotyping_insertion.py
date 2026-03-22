@@ -125,10 +125,10 @@ class Insertion:
 
 
         print_debug and print(f" > ref={q_ref} alt={q_alt} art={q_art}")
-        if q_art >= max([q_ref,q_alt]) and q_art > 1000:
+        if q_art >= max([q_ref,q_alt]) and q_art > 90:
             print_debug and print("  > CALL: ARTEFACT (too many artefact reads)")
             return GT_ARTEFACT, q_ref, q_alt, q_art
-        if q_alt > q_art:
+        if q_alt > q_art and q_alt > 90:
             if q_hom < 0:
                 if q_ref >= q_art:
                     print_debug and print("  > CALL: HETEROZYGOUS")
@@ -141,7 +141,7 @@ class Insertion:
             else:
                 print_debug and print("  > CALL: HETEROZYGOUS")
                 return GT_HETEROZYGOUS, q_ref, q_alt, q_art
-        if q_ref > q_art:
+        if q_ref > q_art and q_ref > 90:
             print_debug and print("  > CALL: WILD-TYPE")
             return GT_WILDTYPE, q_ref, q_alt, q_art
         print_debug and print("  > CALL: ARTEFACT")
