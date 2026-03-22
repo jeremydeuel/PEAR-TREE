@@ -69,7 +69,7 @@ class Insertion:
         start = min(self.left_pos, self.right_pos)-1
         end = max(self.left_pos, self.right_pos)+1
         # remove qname duplicates
-        print_debug = (self.chr == "1" and (self.left_pos == 88240924 or self.right_pos == 88240924))
+        print_debug = False #(self.chr == "1" and (self.left_pos == 88240924 or self.right_pos == 88240924))
         print_debug and print(self.chr, self.left_pos, self.right_pos)
         for read in bam.fetch(self.chr, start, end):
             print_debug and print(read.query_name)
@@ -87,7 +87,7 @@ class Insertion:
         return
 
     def summarise_evidence(self):
-        print_debug = (self.chr == "1" and (self.left_pos == 88240924 or self.right_pos == 88240924))
+        print_debug = False #(self.chr == "1" and (self.left_pos == 88240924 or self.right_pos == 88240924))
         if not len(self.evidence_reads):
             #print(f"omitting {self.name}: no reads found")
             return GT_WILDTYPE, 0, 0, 0
