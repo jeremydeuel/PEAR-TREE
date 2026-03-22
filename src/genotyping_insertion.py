@@ -92,7 +92,7 @@ class Insertion:
         q_alt = 0
         q_ref = 0
         q_hom = 0
-        print(f"evidence for {self.name}:")
+        #print(f"evidence for {self.name}:")
         for er in self.evidence_reads:
             left_q_ref, left_q_alt, left_q_art = er.left_genotype
             right_q_ref, right_q_alt, right_q_art = er.right_genotype
@@ -120,7 +120,7 @@ class Insertion:
                     pass
 
 
-        print(f" > ref={q_ref} alt={q_alt} art={q_art}")
+        #print(f" > ref={q_ref} alt={q_alt} art={q_art}")
         if q_art >= 10*max([q_ref,q_alt]) and q_art > 1000:
             #print("  > CALL: ARTEFACT (too many artefact reads)")
             return GT_ARTEFACT, q_ref, q_alt, q_art
