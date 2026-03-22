@@ -72,6 +72,7 @@ class Insertion:
         print_debug = (self.chr == "1" and (self.left_pos == 88240924 or self.right_pos == 88240924))
         print_debug and print(self.chr, self.left_pos, self.right_pos)
         for read in bam.fetch(self.chr, start, end):
+            print_debug and print(read.query_name)
             if read.mapq < 40: continue
             if read.is_secondary: continue
             if read.is_unmapped: continue
