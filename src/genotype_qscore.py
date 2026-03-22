@@ -34,6 +34,7 @@ def qscore(seq: QualitySeq, ref: str, alt: str, direction:int=LEFT_TO_RIGHT):
             alt_score -= q
         if s != a and s != r:
             art_score += q
+    if art_score < min(ref_score, alt_score): return ref_score, alt_score, art_score
     s1 = ref_score, alt_score, art_score
     ref_score, alt_score, art_score = 0, 0, 0
     for s, q, r, a in z2:
@@ -48,7 +49,7 @@ def qscore(seq: QualitySeq, ref: str, alt: str, direction:int=LEFT_TO_RIGHT):
             alt_score -= q
         if s != a and s != r:
             art_score += q
-    s2 = ref_score, alt_score, art_score
+    if art_score < min(ref_score, alt_score): return ref_score, alt_score, art_score
     ref_score, alt_score, art_score = 0, 0, 0
     for s, q, r, a in z3:
         if s == 'N': continue
@@ -62,19 +63,7 @@ def qscore(seq: QualitySeq, ref: str, alt: str, direction:int=LEFT_TO_RIGHT):
             alt_score -= q
         if s != a and s != r:
             art_score += q
-    s3 = ref_score, alt_score, art_score
-    if s2[0]>s1[0]  and s2[0] > s2[2]:
-        #print(f"swapped {s2} for {s1} for better ref read (-1)")
-        return s2
-    if s2[1]>s1[1]  and s2[1] > s2[2]:
-        #print(f"swapped {s2} for {s1} for better alt read (-1)")
-        return s2
-    if s3[0]>s1[0]  and s3[0] > s3[2]:
-        #print(f"swapped {s3} for {s1} for better ref read (+1)")
-        return s3
-    if s3[1]>s1[1]  and s3[1] > s3[2]:
-        #print(f"swapped {s3} for {s1} for better alt read (+1)")
-        return s3
+    if art_score < min(ref_score, alt_score): return ref_score, alt_score, art_score
     return s1
 
 
