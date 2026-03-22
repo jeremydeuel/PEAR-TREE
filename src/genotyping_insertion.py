@@ -69,6 +69,8 @@ class Insertion:
         start = min(self.left_pos, self.right_pos)-1
         end = max(self.left_pos, self.right_pos)+1
         # remove qname duplicates
+        print_debug = (self.chr == "1" and (self.left_pos == 88240924 or self.right_pos == 88240924))
+        print_debug and print(self.chr, self.left_pos, self.right_pos)
         for read in bam.fetch(self.chr, start, end):
             if read.mapq < 40: continue
             if read.is_secondary: continue
@@ -77,9 +79,9 @@ class Insertion:
             if read.reference_name != self.chr: continue
             evi_read = EvidenceRead(read)
             if self.left_pos:
-                evi_read.qleft(self.left_pos, self.left_ref, self.left_clipped)
+                evi_read.qleft(self.left_pos, self.left_ref, self.left_clipped, print_debug)
             if self.right_pos:
-                evi_read.qright(self.right_pos, self.right_ref, self.right_clipped)
+                evi_read.qright(self.right_pos, self.right_ref, self.right_clipped, print_debug)
             self.evidence_reads.append(evi_read)
         return
 

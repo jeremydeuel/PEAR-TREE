@@ -46,7 +46,7 @@ class EvidenceRead:
         """
         return self.read.is_read1 == self.read.is_forward
 
-    def qleft(self, breakpoint: int, ref: str, alt: str):
+    def qleft(self, breakpoint: int, ref: str, alt: str, debug_info: bool = False):
         if breakpoint >= self.read.reference_start and breakpoint <= self.read.reference_end:
             breakpoint_query = None
             for query, ref_pos in self.read.get_aligned_pairs(True):
@@ -57,16 +57,23 @@ class EvidenceRead:
             if breakpoint_query is None:
                 self.left_genotype = 0,0,0
                 return
-            #print(self.read.query_sequence)
-            #print(f"L   {self.read.query_sequence[:breakpoint_query]} {ref} {alt} -> qscore: ",qscore(QualitySeq(self.read.query_sequence[:breakpoint_query],self.read.query_qualities[:breakpoint_query]),
-            #              ref, alt, RIGHT_TO_LEFT))
             self.left_genotype = qscore(QualitySeq(self.read.query_sequence[:breakpoint_query],self.read.query_qualities[:breakpoint_query]),
                           ref, alt, RIGHT_TO_LEFT)
+            if debug_info:
+                non_aligned = self.read.query_sequence[:breakpoint_query]
+                aligned = self.read.query_sequence[breakpoint_query:]
+                empty = "".join(["+" * len(aligned)])
+                max_len=max([len(non_aligned), len(ref), len(alt)])
+                print(f"")
+                print(f"L  seq {''.join([' '] * max([0, max_len-len(non_aligned)]))}{non_aligned}{aligned}")
+                print(f"L  ref {''.join([' '] * max([0, max_len-len(ref)]))}{ref}{empty}")
+                print(f"L  alt {''.join([' '] * max([0, max_len-len(alt)]))}{alt}{empty}")
+                print(f"R  qscore ref={self.left_genotype[0]}, alt={self.left_genotype[1]}, art={self.left_genotype[2]}")
 
         else:
             self.left_genotype = 0,0,0
 
-    def qright(self, breakpoint: int, ref: str, alt: str):
+    def qright(self, breakpoint: int, ref: str, alt: str, debug_info: bool = False):
         if breakpoint >= self.read.reference_start and breakpoint <= self.read.reference_end:
             breakpoint_query = None
             for query, ref_pos in reversed(self.read.get_aligned_pairs(True)):
@@ -77,10 +84,18 @@ class EvidenceRead:
             if breakpoint_query is None:
                 self.right_genotype = 0,0,0
                 return
-            #print(f"R   {self.read.query_sequence[breakpoint_query:]} {ref} {alt} -> qscore : {qscore(QualitySeq(self.read.query_sequence[breakpoint_query:],self.read.query_qualities[breakpoint_query:]),
-            #              ref, alt, LEFT_TO_RIGHT)}")
+
             self.right_genotype = qscore(QualitySeq(self.read.query_sequence[breakpoint_query:],self.read.query_qualities[breakpoint_query:]),
                           ref, alt, LEFT_TO_RIGHT)
+            if debug_info:
+                aligned = self.read.query_sequence[:breakpoint_query]
+                non_aligned = self.read.query_sequence[breakpoint_query:]
+                empty = "".join(["+"] * len(aligned))
+                print(f"")
+                print(f"R  seq {aligned}{non_aligned}")
+                print(f"R  ref {empty}{ref}")
+                print(f"R  alt {empty}{alt}")
+                print(f"R  qscore ref={self.right_genotype[0]}, alt={self.right_genotype[1]}, art={self.right_genotype[2]}")
         else:
             self.right_genotype = 0,0,0
 
