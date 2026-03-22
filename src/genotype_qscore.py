@@ -35,6 +35,7 @@ def qscore(seq: QualitySeq, ref: str, alt: str, direction:int=LEFT_TO_RIGHT):
         if s != a and s != r:
             art_score += q
     if art_score < min(ref_score, alt_score): return ref_score, alt_score, art_score
+    print(f"artefact! {'LTR' if direction is LEFT_TO_RIGHT else 'RTL'} s={seq._sequence} r={ref} a={alt} rs={ref_score} as={alt_score} art={art_score}")
     s1 = ref_score, alt_score, art_score
     ref_score, alt_score, art_score = 0, 0, 0
     for s, q, r, a in z2:
