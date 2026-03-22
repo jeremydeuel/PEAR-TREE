@@ -27,6 +27,7 @@ GT_ARTEFACT = 'artefact'
 GT_WILDTYPE = 'wild-type'
 GT_HETEROZYGOUS = 'heterozygous'
 GT_HOMOZYGOUS = 'homozygous'
+GT_GENOTYPE_NA = 'NA'
 class Insertion:
     def __init__(self, name: str):
         self.name = name
@@ -144,5 +145,5 @@ class Insertion:
         if q_ref > q_art and q_ref > 90:
             print_debug and print("  > CALL: WILD-TYPE")
             return GT_WILDTYPE, q_ref, q_alt, q_art
-        print_debug and print("  > CALL: ARTEFACT")
-        return GT_ARTEFACT, q_ref, q_alt, q_art
+        print_debug and print("  > CALL: NO GENOTYPE")
+        return GT_GENOTYPE_NA, q_ref, q_alt, q_art
