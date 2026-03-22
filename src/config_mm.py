@@ -44,7 +44,7 @@ CONFIG = {
     'annotate': { #necessary for annotate_v2.py
         'rmsk': '/lustre/scratch126/casm/teams/team273/users/jd43/pt_ms_colon/mm39.fa.out.gz', #Path to repeatmasker annotation of the bowtie2_index2>
         'tmp': lambda extension: lambda sample: f'/lustre/scratch126/casm/teams/team273/users/jd43/tmp/{sample}.{extension}', #function go generate t>
-        'hmm': '/lustre/scratch126/casm/teams/team273/users/jd43/Dfam-curated_only-mm.hmm', #path to the extracted species-specific hmm file. Run hmm>
+        'hmm': '/lustre/scratch126/casm/teams/team273/users/jd43/Dfam_curated_only-mm.hmm', #path to the extracted species-specific hmm file. Run hmm>
         'dfamscan': '/lustre/scratch126/casm/teams/team273/users/jd43/dfamscan.pl', #path to the dfam dfamscan.pl script
         'hmmer': '/nfs/users/nfs_j/jd43/.local/bin', #path to folder containing the HMMER executables
         'genotyping_file': lambda sample: f'/lustre/scratch126/casm/teams/team273/users/jd43/pt_ms_colon/genotyping/{sample}.genotypes.csv.gz', #func>
