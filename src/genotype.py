@@ -55,12 +55,13 @@ def mc_process_insertion(input_queue: Queue, output_queue: Queue, bam_file: str)
                 gt, score_gt, score_other = GT_ARTEFACT, 0, 0
             else:
                 i.genotype(bam)
-                gt, score_gt, score_other = i.summarise_evidence()
+                gt, score_ref, score_alt, score_art = i.summarise_evidence()
             output_queue.put((
                 i.name,
                 gt,
-                score_gt,
-                score_other
+                score_ref,
+                score_alt,
+                score_art
             ))
 
 def mc_output(output_queue: Queue, output_file: str, output_list_queue: Queue):
@@ -68,7 +69,7 @@ def mc_output(output_queue: Queue, output_file: str, output_list_queue: Queue):
     output_buffer = {}
     output_list = []
     with gzip.open(output_file, 'wt') as out:
-        out.write('insertion\tgenotype\tscore_genotype\tscore_alternative\n')
+        out.write('insertion\tgenotype\tscore_ref\tscore_alt\tscore_art\n')
         while o := output_queue.get():
             if o is TERMINATION_SIGNAL:
                 return
@@ -77,15 +78,15 @@ def mc_output(output_queue: Queue, output_file: str, output_list_queue: Queue):
                     output_list.append(ol)
             except Empty:
                 pass
-            name, genotype_string, score_gt, score_other = o
+            name, genotype_string, score_ref, score_alt, score_art = o
             #print(f"output got {name}")
-            output_buffer[name] = (genotype_string, score_gt, score_other)
+            output_buffer[name] = (genotype_string, score_ref, score_alt, score_art)
             while len(output_list):
                 if output_list[0] not in output_buffer.keys():
                     break
                 current_name = output_list.pop(0)
-                genotype_string, score_gt, score_other = output_buffer[current_name]
-                out.write(f'{current_name}\t{genotype_string}\t{int(score_gt)}\t{int(score_other)}\n')
+                genotype_string, score_ref, score_alt, score_art = output_buffer[current_name]
+                out.write(f'{current_name}\t{genotype_string}\t{int(score_ref)}\t{int(score_alt)}\t{int(score_art)}\n')
                 del output_buffer[current_name]
 
 def genotype(insertion_file: str, bam_file: str, output_file: str, threads=1):

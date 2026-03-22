@@ -86,7 +86,7 @@ class Insertion:
     def summarise_evidence(self):
         if not len(self.evidence_reads):
             #print(f"omitting {self.name}: no reads found")
-            return GT_WILDTYPE, 0, 0
+            return GT_WILDTYPE, 0, 0, 0
         # calculate best call using likelihood ratios
         q_art = 0
         q_alt = 0
@@ -123,22 +123,22 @@ class Insertion:
         #print(f" > ref={q_ref} alt={q_alt} art={q_art}")
         if q_art >= max([q_ref,q_alt]) and q_art > 0:
             #print("  > CALL: ARTEFACT (too many artefact reads)")
-            return GT_ARTEFACT, q_art, max(q_ref, q_alt)
+            return GT_ARTEFACT, q_ref, q_alt, q_art
         if q_alt > q_art:
             if q_hom < 0:
                 if q_ref >= q_art:
                     #print("  > CALL: HETEROZYGOUS")
-                    return GT_HETEROZYGOUS, q_alt, q_ref
+                    return GT_HETEROZYGOUS, q_ref, q_alt, q_art
                 else:
-                    return GT_ARTEFACT, q_art, max(q_alt, q_ref)
+                    return GT_ARTEFACT, q_ref, q_alt, q_art
             if q_alt >= q_ref:
                 #print("  > CALL: HOMOZYGOUS")
-                return GT_HOMOZYGOUS, q_alt, q_ref
+                return GT_HOMOZYGOUS, q_ref, q_alt, q_art
             else:
                 #print("  > CALL: HETEROZYGOUS")
-                return GT_HETEROZYGOUS, q_alt, q_ref
+                return GT_HETEROZYGOUS, q_ref, q_alt, q_art
         if q_ref > q_art:
             #print("  > CALL: WILD-TYPE")
-            return GT_WILDTYPE, q_ref, q_alt
+            return GT_WILDTYPE, q_ref, q_alt, q_art
         #print("  > CALL: ARTEFACT")
-        return GT_ARTEFACT, 0, 0
+        return GT_ARTEFACT, q_ref, q_alt, q_art
