@@ -96,32 +96,32 @@ class Insertion:
         for er in self.evidence_reads:
             left_q_ref, left_q_alt, left_q_art = er.left_genotype
             right_q_ref, right_q_alt, right_q_art = er.right_genotype
-            print(f"    ref={left_q_ref} alt={left_q_alt} art={left_q_art} | ref={right_q_ref} alt={right_q_alt} art={right_q_art}")
+            #print(f"    ref={left_q_ref} alt={left_q_alt} art={left_q_art} | ref={right_q_ref} alt={right_q_alt} art={right_q_art}")
             if max([left_q_ref,left_q_alt]) <= left_q_art and left_q_art > 60:
-                q_art += left_q_art-sum([left_q_ref, left_q_alt])
+                q_art += left_q_art-max([left_q_ref, left_q_alt, 0])
                 continue
             if max([right_q_ref, right_q_alt]) <= right_q_art and right_q_art > 60:
-                q_art += right_q_art-sum([right_q_ref, right_q_alt])
+                q_art += right_q_art-max([right_q_ref, right_q_alt, 0])
                 continue
             if right_q_ref >= right_q_alt and right_q_ref > 0:
                 if left_q_ref >= left_q_alt and left_q_ref > 0:
                     # double wt
                     q_hom -= 1
-                    q_ref += right_q_ref - right_q_alt + left_q_ref - right_q_alt
+                    q_ref += right_q_ref - max([right_q_alt, 0]) + left_q_ref - max([left_q_alt, 0])
                 elif left_q_alt > 0:
-                    q_alt += left_q_alt - left_q_ref
-                    q_ref += right_q_ref - right_q_alt
+                    q_alt += left_q_alt - max([left_q_ref, 0])
+                    q_ref += right_q_ref - max([right_q_alt, 0])
             elif right_q_alt > 0:
                 if left_q_ref >= left_q_alt and left_q_ref > 0:
-                    q_alt += right_q_alt - right_q_ref
-                    q_ref += left_q_ref - left_q_alt
+                    q_alt += right_q_alt - max([right_q_ref, 0])
+                    q_ref += left_q_ref - max([left_q_alt, 0])
                 elif left_q_alt > 0:
-                    # double alt, this is an artefact
-                    q_art += left_q_alt - left_q_ref + right_q_alt - right_q_ref
+                    # double alt, this is an artefact, but don't count it.
+                    pass
 
 
-        #print(f" > ref={q_ref} alt={q_alt} art={q_art}")
-        if q_art >= max([q_ref,q_alt]) and q_art > 0:
+        print(f" > ref={q_ref} alt={q_alt} art={q_art}")
+        if q_art >= 10*max([q_ref,q_alt]) and q_art > 1000:
             #print("  > CALL: ARTEFACT (too many artefact reads)")
             return GT_ARTEFACT, q_ref, q_alt, q_art
         if q_alt > q_art:
