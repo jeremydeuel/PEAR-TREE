@@ -89,16 +89,16 @@ def collect_genotype(input_files, output_file, threads):
     print(f"- removing {sum(n_uncertain > n_wt + n_insertions)} insertions with more than half uncertain calls.")
     print(f"- removing {sum(n_uncertain_insertion > n_insertions + 1)} insertions with more uncertain than certain insertion calls.")
     #print(f"- removing {sum(best_wt_score<800)} with a wt score of 800 or less")
-    print(f"- removing {sum(best_ins_score<800)} with a het/hom score of 800 or less")
+    #print(f"- removing {sum(best_ins_score<800)} with a het/hom score of 800 or less")
 
     summary_filtering = pd.DataFrame([n_wt < CONFIG['combine_genotypes']['min_wild-types'],
                                       n_insertions < CONFIG['combine_genotypes']['min_insertions'],
                                       too_many_artefacts,
                                       too_many_nas,
                                       n_uncertain > n_wt + n_insertions,
-                                      n_uncertain_insertion > n_insertions + 1,
+                                      n_uncertain_insertion > n_insertions + 1
                                       #best_wt_score<800,
-                                      best_ins_score<800
+                                      #best_ins_score<800
                                       ])
     summary_filtering = summary_filtering.any(axis=0)
     print(f"= removing {sum(summary_filtering)} insertions failing any of these tests.")

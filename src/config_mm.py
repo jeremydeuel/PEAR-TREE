@@ -1,23 +1,3 @@
-# PEAR-TREE - paired ends of aberrant retrotransposons in phylogenetic trees
-#
-# Copyright (C) 2025 Jeremy Deuel <jeremy.deuel@usz.ch>
-#
-#    This program is free software: you can redistribute it and/or modify
-#    it under the terms of the GNU General Public License as published by
-#    the Free Software Foundation, either version 3 of the License, or
-#    (at your option) any later version.
-#
-#    This program is distributed in the hope that it will be useful,
-#    but WITHOUT ANY WARRANTY; without even the implied warranty of
-#    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-#    GNU General Public License for more details.
-#
-#    You should have received a copy of the GNU General Public License
-#    along with this program.  If not, see <https://www.gnu.org/licenses/>.
-
-
-# configuration file for PEAR-TREE, specific for mus musculus
-
 CONFIG = {
 
     # settings for step 1: discovery phase:
@@ -44,22 +24,33 @@ CONFIG = {
     'genotyping': {
         'max_bases': 12, #max bases used for genotyping
         'min_score_for_call': 6, #minimal score to call
-        'reads_for_high_coverage': 60, #number of reads required to call high coverage
+        'reads_for_high_coverage': 120, #number of reads required to call high coverage
     },
     'combine_genotypes': {
         'min_wild-types': 20, #minimal number of wild-type colonies
         'min_insertions': 1, #minimal number of colonies with insertion
         'max_artefact': 200, #maximal number of colonies with artefacts
-        'max_na': 18, #maximal number of colonies with NA genotype (high coverage or no coverage)
+        'max_na': 40, #maximal number of colonies with NA genotype (high coverage or no coverage)
     },
     'combine_insertions': {
-        'genome_2bit': '../genomes/mm39.2bit', #path to genome, has to be 2bit file
+        'genome_2bit': '/lustre/scratch126/casm/teams/team273/users/jd43/pt_ms_colon/mm39.2bit',#'/lustre/scratch126/casm/teams/team273/users/jd43/pt_hu_trees/hs1/hs1.2bit', #path to genome, has to be 2bit file
         'exclude_files_with_many_insertions': 1_000_000, #exclude files with more than this number of insertions. No single-leaf insertions of these files can be identified.
-        'samtools_executable': '/opt/homebrew/bin/samtools', #path to bowtie2 executable
-        'bowtie2_executable': '/opt/homebrew/bin/bowtie2', #path to bowtie2 executable
-        'bowtie2_index': '../genomes/bowtie2_indices/mMusMuc1.1' #path to bowtie2 index
+        'samtools_executable': '/software/spack_environments/default/00/opt/spack/linux-ubuntu22.04-x86_64_v3/gcc-13.1.0/samtools-1.19-ufgcnbyuj24ufumlyimozp6habconpvy/bin/samtools', #path to bowtie2 executable
+        'bowtie2_executable': '/nfs/users/nfs_j/jd43/software/bowtie2-2.5.4-linux-x86_64/bowtie2', #path to bowtie2 executable
+        'bowtie2_index': '/lustre/scratch126/casm/teams/team273/users/jd43/pt_ms_colon/mm39', #path to bowtie2 index used to align the entire string of aligned read and clipped read, use a t2t genome if available.
+        'bowtie2_index2': '/lustre/scratch126/casm/teams/team273/users/jd43/pt_ms_colon/mm39', #path to bowtie2 index used to align only the clipped part of the read, use the latest annotated genome here.
+        'bowtie2_index2_lo': '/lustre/scratch126/casm/teams/team273/users/jd43/mm39ToMm10.over.chain' # path to chainfile linking bowtie2_index to the index used for alignment in the bam file.
     },
-    'version': '1.0'
+    'annotate': { #necessary for annotate_v2.py
+        'rmsk': '/lustre/scratch126/casm/teams/team273/users/jd43/pt_ms_colon/mm39.fa.out.gz', #Path to repeatmasker annotation of the bowtie2_index2>
+        'tmp': lambda extension: lambda sample: f'/lustre/scratch126/casm/teams/team273/users/jd43/tmp/{sample}.{extension}', #function go generate t>
+        'hmm': '/lustre/scratch126/casm/teams/team273/users/jd43/Dfam-curated_only-mm.hmm', #path to the extracted species-specific hmm file. Run hmm>
+        'dfamscan': '/lustre/scratch126/casm/teams/team273/users/jd43/dfamscan.pl', #path to the dfam dfamscan.pl script
+        'hmmer': '/nfs/users/nfs_j/jd43/.local/bin', #path to folder containing the HMMER executables
+        'genotyping_file': lambda sample: f'/lustre/scratch126/casm/teams/team273/users/jd43/pt_ms_colon/genotyping/{sample}.genotypes.csv.gz', #func>
+        'insertions_file': lambda sample: f'/lustre/scratch126/casm/teams/team273/users/jd43/pt_ms_colon/insertions/{sample}.combined.txt.gz', # func>
+    },
+    'version': '1.1'
 }
 
 
