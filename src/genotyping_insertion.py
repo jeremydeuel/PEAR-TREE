@@ -92,16 +92,16 @@ class Insertion:
         q_alt = 0
         q_ref = 0
         q_hom = 0
-        #print(f"evidence for {self.name}:")
+        print(f"evidence for {self.name}:")
         for er in self.evidence_reads:
             left_q_ref, left_q_alt, left_q_art = er.left_genotype
             right_q_ref, right_q_alt, right_q_art = er.right_genotype
-            #print(f"    ref={left_q_ref} alt={left_q_alt} art={left_q_art} | ref={right_q_ref} alt={right_q_alt} art={right_q_art}")
+            print(f"    ref={left_q_ref} alt={left_q_alt} art={left_q_art} | ref={right_q_ref} alt={right_q_alt} art={right_q_art}")
             if max([left_q_ref,left_q_alt]) <= left_q_art and left_q_art > 60:
-                q_art += left_q_art-max([left_q_ref, left_q_alt])
+                q_art += left_q_art-sum([left_q_ref, left_q_alt])
                 continue
             if max([right_q_ref, right_q_alt]) <= right_q_art and right_q_art > 60:
-                q_art += right_q_art-max([right_q_ref, right_q_alt])
+                q_art += right_q_art-sum([right_q_ref, right_q_alt])
                 continue
             if right_q_ref >= right_q_alt and right_q_ref > 0:
                 if left_q_ref >= left_q_alt and left_q_ref > 0:
