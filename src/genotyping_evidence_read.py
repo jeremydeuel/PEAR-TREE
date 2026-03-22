@@ -61,7 +61,7 @@ class EvidenceRead:
             #print(f"L   {self.read.query_sequence[:breakpoint_query]} {ref} {alt} -> qscore: ",qscore(QualitySeq(self.read.query_sequence[:breakpoint_query],self.read.query_qualities[:breakpoint_query]),
             #              ref, alt, RIGHT_TO_LEFT))
             self.left_genotype = qscore(QualitySeq(self.read.query_sequence[:breakpoint_query],self.read.query_qualities[:breakpoint_query]),
-                          ref, alt, RIGHT_TO_LEFT)
+                          ref, alt, LEFT_TO_RIGHT)
 
         else:
             self.left_genotype = 0,0,0
@@ -80,7 +80,7 @@ class EvidenceRead:
             #print(f"R   {self.read.query_sequence[breakpoint_query:]} {ref} {alt} -> qscore : {qscore(QualitySeq(self.read.query_sequence[breakpoint_query:],self.read.query_qualities[breakpoint_query:]),
             #              ref, alt, LEFT_TO_RIGHT)}")
             self.right_genotype = qscore(QualitySeq(self.read.query_sequence[breakpoint_query:],self.read.query_qualities[breakpoint_query:]),
-                          ref, alt, LEFT_TO_RIGHT)
+                          ref, alt, RIGHT_TO_LEFT)
         else:
             self.right_genotype = 0,0,0
 
