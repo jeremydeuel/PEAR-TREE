@@ -13,6 +13,7 @@ def qscore(seq: QualitySeq, ref: str, alt: str, direction:int=LEFT_TO_RIGHT):
     # create two zipped objects for comparison
     # z is without offset
     # z2 is with an offset of 1
+    if len(seq)<2: return 0,0,0
     if direction is LEFT_TO_RIGHT:
         z = zip(seq._sequence, seq._quality, ref, alt)
         z2 = zip(seq._sequence[1:], seq._quality[1: ], ref, alt)
