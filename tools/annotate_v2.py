@@ -498,6 +498,32 @@ class VariantAnnotationContainer:
             if insertion.has_left_polyA():
                 print(f"    is polyA")
 
+    def output_table(self):
+        with open(self.output, "w") as f:
+            f.write("insertion\tn_alt\tn_wt\tn_art\tconclusion\tleft_dfam\tright_defam\tleft_map\tright_map\n")
+            for key, insertion in self.insertions.items():
+                f.write(f"{key}\t{insertion.nins}\t{insertion.nwt}\t{insertion.nart}\t")
+                f.write(f"{insertion.conclusion()}\t")
+                dfam = []
+                for dfam in insertion.left_dfams:
+                    dfam.append(str(dfam))
+                if insertion.has_left_polyA():
+                    dfam.append("polyA")
+                f.write(",".join(dfam) + "\t")
+                dfam = []
+                for dfam in insertion.right_dfams:
+                    dfam.append(str(dfam))
+                if insertion.has_right_polyA():
+                    dfam.append("polyA")
+                f.write(", ".join(dfam) + "\t")
+                maps = []
+                for pos, mq, rmsks, strand in insertion.left_maps:
+                    maps.append(f"{pos}[{'|'.join([str(r) for r in rmsks])}]")
+                f.write(", ".join(maps) + "\t")
+                maps = []
+                for pos, mq, rmsks, strand in insertion.right_maps:
+                    maps.append(f"{pos}[{'|'.join([str(r) for r in rmsks])}]")
+                f.write(", ".join(maps) + "\n")
 
 if __name__== '__main__':
     if not len(sys.argv) > 1:

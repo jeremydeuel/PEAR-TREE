@@ -8,6 +8,8 @@ if __name__== '__main__':
     if len(sys.argv)>2:
         output_path = sys.argv[2]
     else:
-        output_path = f"{sample}.out"
+        output_path = f"{sample}.annot.tsv"
     f = VariantAnnotationContainer(sample, output_path)
     f.print()
+    f.output_table()
+
