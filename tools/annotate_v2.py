@@ -504,18 +504,18 @@ class VariantAnnotationContainer:
             for key, insertion in self.insertions.items():
                 f.write(f"{key}\t{insertion.nins}\t{insertion.nwt}\t{insertion.nart}\t")
                 f.write(f"{insertion.conclusion()}\t")
-                dfam = []
+                dfams = []
                 for dfam in insertion.left_dfams:
-                    dfam.append(str(dfam))
+                    dfams.append(str(dfam))
                 if insertion.has_left_polyA():
-                    dfam.append("polyA")
-                f.write(",".join(dfam) + "\t")
-                dfam = []
+                    dfams.append("polyA")
+                f.write(",".join(dfams) + "\t")
+                dfams = []
                 for dfam in insertion.right_dfams:
-                    dfam.append(str(dfam))
+                    dfams.append(str(dfam))
                 if insertion.has_right_polyA():
-                    dfam.append("polyA")
-                f.write(", ".join(dfam) + "\t")
+                    dfams.append("polyA")
+                f.write(", ".join(dfams) + "\t")
                 maps = []
                 for pos, mq, rmsks, strand in insertion.left_maps:
                     maps.append(f"{pos}[{'|'.join([str(r) for r in rmsks])}]")
