@@ -91,13 +91,19 @@ class Insertion:
     def has_left_polyA(self):
         return re.search(r"a{6}[ACGT]", self.left_seq)
 
-    def get_fasta(self) -> str:
+    def get_fasta(self, min_length=None) -> str:
         """
         This function returns a FASTA chunk with the inserted sequences for the insertion.
         """
         self.right_ins_seq = self.right_seq[min([self.right_seq.find(b) for b in 'acgt' if b in self.right_seq]):].upper()
         self.left_ins_seq = self.left_seq[:min([self.left_seq.find(b) for b in 'ACGT' if b in self.left_seq])].upper()
-        return f'>{self.title}:R\n{self.right_ins_seq}\n>{self.title}:L\n{self.left_ins_seq}\n'
+        rs, ls = self.right_ins_seq, self.left_ins_seq
+        if min_length is not None:
+            if len(rs)<min_length:
+                rs = rs + "".join(["N"*(min_length-len(rs))])
+            if len(ls)<min_length:
+                ls = "".join(["N"*(min_length - len(ls))]) + ls
+        return f'>{self.title}:R\n{rs}\n>{self.title}:L\n{ls}\n'
 
     def conclusion(self) -> str:
         """
@@ -238,6 +244,7 @@ class VariantAnnotationContainer:
         self.dfam_file = CONFIG['annotate']['tmp']('dfam')(sample)
         self.sam_file = CONFIG['annotate']['tmp']('sam')(sample)
         self.fasta_file = CONFIG['annotate']['tmp']('fa.gz')(sample)
+        self.long_fasta_file = CONFIG['annotate']['tmp']('long.fa.gz')(sample)
         self.output = output
         self.insertions = {}
         if not os.path.exists(self.insertions_file):
@@ -248,6 +255,8 @@ class VariantAnnotationContainer:
         self.read_genotyping()
         if not os.path.exists(self.fasta_file) or os.path.getsize(self.fasta_file) == 0:
             self.generate_fasta_file()
+        if not os.path.exists(self.long_fasta_file) or os.path.getsize(self.long_fasta_file) == 0:
+            self.generate_long_fasta_file()
         if not os.path.exists(self.dfam_file) or os.path.getsize(self.dfam_file) == 0:
             self.generate_dfam_file()
         self.read_dfam()
@@ -310,6 +319,14 @@ class VariantAnnotationContainer:
         with gzip.open(self.fasta_file, 'wt') as fh:
             for insertion in self.insertions.values():
                 fh.write(insertion.get_fasta())
+    def generate_long_fasta_file(self):
+        """
+        This function generates a long fasta file necessary for dfam
+        """
+        with gzip.open(self.long_fasta_file, 'wt') as fh:
+            for insertion in self.insertions.values():
+                fh.write(insertion.get_fasta(min_length=50))
+
 
     def generate_dfam_file(self):
         """
@@ -325,7 +342,7 @@ class VariantAnnotationContainer:
         os.environ["PATH"] = CONFIG['annotate']['hmmer'] + ":" + os.environ["PATH"]
         assert 0 == os.system("nhmmscan -h > /dev/null 2>&1") # check that nhmmscan exists in path, otherwise dfamscan.pl will not work.
         assert 0 == os.system(
-            f"{CONFIG['annotate']['dfamscan']} --fastafile {self.fasta_file} --hmmfile {CONFIG['annotate']['hmm']} --cpu {os.cpu_count()} --dfam_outfile {self.dfam_file}")
+            f"{CONFIG['annotate']['dfamscan']} --fastafile {self.long_fasta_file} --hmmfile {CONFIG['annotate']['hmm']} --cpu {os.cpu_count()} --dfam_outfile {self.dfam_file}")
         assert os.path.exists(self.dfam_file)
 
     def generate_sam_file(self):
