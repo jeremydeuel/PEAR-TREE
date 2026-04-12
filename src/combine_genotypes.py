@@ -29,19 +29,22 @@ def mc_import(input_path, stem):
     insertions = {}
     support_score = {}
     alt_score = {}
-    with gzip.open(input_path, 'rt') as input_file:
-        input_file.readline()  # ignore
-        for line in input_file:
-            line = line.strip()
-            if not len(line): continue
-            line = line.split("\t")
-            gt = line[1]
-            gt_support = int(line[2])
-            alt_support = int(line[3])
-            insertions[line[0]] = line[1]
-            support_score[line[0]] = gt_support
-            alt_score[line[0]] = alt_support
-
+    try:
+        with gzip.open(input_path, 'rt') as input_file:
+            input_file.readline()  # ignore
+            for line in input_file:
+                line = line.strip()
+                if not len(line): continue
+                line = line.split("\t")
+                gt = line[1]
+                gt_support = int(line[2])
+                alt_support = int(line[3])
+                insertions[line[0]] = line[1]
+                support_score[line[0]] = gt_support
+                alt_score[line[0]] = alt_support
+    except Exception as e:
+        print(f"Error with file {input_path}")
+        raise e
     d1 = pd.DataFrame({stem: insertions.values()}, index=insertions.keys())
     d2 = pd.DataFrame({stem: support_score.values()}, index=support_score.keys(), dtype=int)
     d3 = pd.DataFrame({stem: alt_score.values()}, index=alt_score.keys(), dtype=int)

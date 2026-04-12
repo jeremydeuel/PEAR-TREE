@@ -18,7 +18,7 @@
 import pysam
 import gzip
 import sys
-from genotyping_insertion import Insertion, GT_ARTEFACT
+from genotyping_insertion import Insertion, GT_ARTEFACT, GT_GENOTYPE_NA
 
 from multiprocessing import Process, Queue, Pipe
 from queue import Empty
@@ -49,10 +49,16 @@ def mc_process_insertion(input_queue: Queue, output_queue: Queue, bam_file: str)
             i.right_clipped = right_clipped
             i.right_ref = right_ref
             i.left_ref = left_ref
-            read_count = bam.count(i.chr, min(i.left_pos, i.right_pos), max(i.left_pos, i.right_pos)+1)
-            if False and read_count > CONFIG['genotyping']['reads_for_high_coverage']:
+            try:
+                read_count = bam.count(i.chr, min(i.left_pos, i.right_pos), max(i.left_pos, i.right_pos)+1)
+            except ValueError as e:
+                gt, score_ref, score_alt, score_art = GT_ARTEFACT, 0, 0, 0
+                print(f"failed to genotype {i.name} because an error occured: {e}.")
+            if read_count > CONFIG['genotyping']['reads_for_high_coverage']:
                 print(f"genotyping {i.name} as artefact due to high read count of {read_count} (cutoff = {CONFIG['genotyping']['reads_for_high_coverage']})")
-                gt, score_gt, score_other = GT_ARTEFACT, 0, 0
+                gt, score_ref, score_alt, score_art = GT_ARTEFACT, read_count, read_count, read_count
+            elif read_count == 0:
+                gt, score_ref, score_alt, score_art = GT_GENOTYPE_NA, 0, 0, 0
             else:
                 i.genotype(bam)
                 gt, score_ref, score_alt, score_art = i.summarise_evidence()
