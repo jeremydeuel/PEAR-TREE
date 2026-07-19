@@ -15,6 +15,11 @@ pub const DISCORDANT_MIN_ANCHOR_READS: usize = 2;
 /// low-MAPQ) clip pinning the junction is enough, since it is corroborated by both the
 /// TSD-window pairing with the solid anchor and (for low-MAPQ clips) a uniquely-mapped mate.
 pub const DISCORDANT_PARTNER_MIN_READS: usize = 1;
+/// Deliverable 2 (short-insertion artefact): the minimum inferred insert length (bp),
+/// below the mean fragment length, for a junction spanned by a high-MAPQ proper pair to be
+/// flagged. Below this a deficit is fragment-length noise or a het-MEI wild-type spanning
+/// read (`L ~= 0`), not an insertion; the flag fires only at a genuine, if short, deficit.
+pub const SHORT_INSERTION_MIN_LEN: i64 = 20;
 pub const MIN_ADAPTERLEN_FOR_CLIP: usize = 4;
 pub const MIN_GOOD_BASES: usize = 10;
 pub const EXCLUDE_SAME_CONTIG_SUPPLEMENTARY: i64 = 1000;
@@ -245,6 +250,26 @@ pub struct DiscoveryConfig {
     /// reciprocal clip the normal >=2 floor would drop. 1 admits a single (possibly rescued
     /// low-MAPQ) clip that pins the junction within the TSD window opposite the anchor.
     pub discordant_partner_min_reads: usize,
+    /// Deliverable 1 rides `discordant_anchor` (no separate switch): the ambiguous inside
+    /// mate of a discordant anchor read — pure inserted-element body, captured in the mate
+    /// pass — is attached to the rescued/normal call as extra `:MATE` records for combine's
+    /// annotation step. Empty capture when `discordant_anchor` is off, so output is unchanged.
+    ///
+    /// Deliverable 2 (independent switch): flag a called junction spanned by a HIGH-MAPQ
+    /// proper pair as a very short insertion. One fragment covering both flanks means the
+    /// insert fits inside a fragment (`L = mean_frag - observed_span`), so it is far shorter
+    /// than a full-length MEI and likely not genuine. Emits a contiguous `:SPAN:L<n>` tagged
+    /// record on the call so combine can filter. Needs the mean fragment length (estimated in
+    /// the coverage pre-pass, or pinned via `fragment_length_mean`). Off = no change.
+    pub short_insertion_flag: bool,
+    /// Minimum inferred insert length (bp) for the short-insertion flag (`SHORT_INSERTION_MIN_LEN`).
+    pub short_insertion_min_len: i64,
+    /// Pin the mean fragment (template) length instead of estimating it from the BAM in the
+    /// coverage pre-pass (`None` = estimate). "Fragment length" here is the reference span
+    /// `mate_pos - reference_start` of a high-MAPQ FR proper pair (read-length terms cancel
+    /// against the observed span, so the deficit `L` is exact). Set per-BAM on a region-slice
+    /// run, mirroring `coverage_median_override`. Only consumed when `short_insertion_flag` is on.
+    pub fragment_length_mean: Option<f64>,
     /// Pin the genome-wide coverage median to this value instead of estimating it from the
     /// BAM (`None` = estimate as usual). Set per-BAM (via `PEARTREE_COVERAGE_MEDIAN` or the
     /// config key) when running on a *region slice* of a BAM: the local bin counts near the
@@ -320,6 +345,9 @@ impl Default for DiscoveryConfig {
             discordant_coverage_max_mult: None,
             discordant_min_anchor_reads: DISCORDANT_MIN_ANCHOR_READS,
             discordant_partner_min_reads: DISCORDANT_PARTNER_MIN_READS,
+            short_insertion_flag: false,
+            short_insertion_min_len: SHORT_INSERTION_MIN_LEN,
+            fragment_length_mean: None,
             coverage_median_override: None,
             splice_hallmark: false,
             exon_annotation: None,
@@ -431,6 +459,9 @@ impl DiscoveryConfig {
             "discordant_coverage_max_mult" => self.discordant_coverage_max_mult = Some(parse_num(val)?),
             "discordant_min_anchor_reads" => self.discordant_min_anchor_reads = parse_num(val)?,
             "discordant_partner_min_reads" => self.discordant_partner_min_reads = parse_num(val)?,
+            "short_insertion_flag" => self.short_insertion_flag = parse_bool(val)?,
+            "short_insertion_min_len" => self.short_insertion_min_len = parse_num(val)?,
+            "fragment_length_mean" => self.fragment_length_mean = Some(parse_num(val)?),
             "coverage_median_override" => self.coverage_median_override = Some(parse_num(val)?),
             "splice_hallmark" => self.splice_hallmark = parse_bool(val)?,
             "exon_annotation" => self.exon_annotation = Some(val.to_string()),
@@ -448,6 +479,12 @@ impl DiscoveryConfig {
         if let Ok(v) = std::env::var("PEARTREE_COVERAGE_MEDIAN") {
             let m: f64 = v.trim().parse().map_err(|_| format!("PEARTREE_COVERAGE_MEDIAN: not a valid f64: '{v}'"))?;
             self.coverage_median_override = Some(m);
+        }
+        // PEARTREE_FRAGMENT_LENGTH pins the mean fragment length (per-BAM, for region-slice
+        // runs where the pre-pass would see a biased slice — mirrors PEARTREE_COVERAGE_MEDIAN).
+        if let Ok(v) = std::env::var("PEARTREE_FRAGMENT_LENGTH") {
+            let m: f64 = v.trim().parse().map_err(|_| format!("PEARTREE_FRAGMENT_LENGTH: not a valid f64: '{v}'"))?;
+            self.fragment_length_mean = Some(m);
         }
         // PEARTREE_KEEP_FULLMAP=1 keeps full-mapping reads (env wins over the file).
         if matches!(std::env::var("PEARTREE_KEEP_FULLMAP").as_deref(), Ok("1") | Ok("true") | Ok("True")) {
@@ -526,6 +563,9 @@ mod tests {
         assert!(!c.splice_hallmark);
         assert!(c.exon_annotation.is_none());
         assert_eq!(c.splice_min_exons, 2);
+        assert!(!c.short_insertion_flag);
+        assert_eq!(c.short_insertion_min_len, SHORT_INSERTION_MIN_LEN);
+        assert!(c.fragment_length_mean.is_none());
     }
 
     #[test]
@@ -542,6 +582,9 @@ mod tests {
         c.set("splice_hallmark", "true").unwrap();
         c.set("exon_annotation", "/data/exons.bed").unwrap();
         c.set("splice_min_exons", "3").unwrap();
+        c.set("short_insertion_flag", "true").unwrap();
+        c.set("short_insertion_min_len", "35").unwrap();
+        c.set("fragment_length_mean", "412.5").unwrap();
         assert!(c.discordant_anchor);
         assert_eq!(c.discordant_max_tlen, 2500);
         assert_eq!(c.discordant_min_reads, 5);
@@ -553,6 +596,9 @@ mod tests {
         assert!(c.splice_hallmark);
         assert_eq!(c.exon_annotation.as_deref(), Some("/data/exons.bed"));
         assert_eq!(c.splice_min_exons, 3);
+        assert!(c.short_insertion_flag);
+        assert_eq!(c.short_insertion_min_len, 35);
+        assert_eq!(c.fragment_length_mean, Some(412.5));
     }
 
     #[test]

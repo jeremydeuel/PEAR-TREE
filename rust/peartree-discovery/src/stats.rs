@@ -32,6 +32,13 @@ pub struct Stats {
     pub disc_clusters: u64,
     pub disc_paired: u64,
     pub disc_rejected_rte: u64,
+    // Deliverable 1/2 counters (0 unless the respective flag is on).
+    /// inside-element mates captured for annotation (Deliverable 1).
+    pub disc_inside_mates: u64,
+    /// inside-element mates dropped because the capture cap was reached (Deliverable 1).
+    pub disc_inside_dropped: u64,
+    /// calls flagged as a very short insertion by a spanning pair (Deliverable 2).
+    pub span_flagged: u64,
 }
 
 impl Stats {
@@ -60,6 +67,9 @@ impl Stats {
         self.disc_clusters += other.disc_clusters;
         self.disc_paired += other.disc_paired;
         self.disc_rejected_rte += other.disc_rejected_rte;
+        self.disc_inside_mates += other.disc_inside_mates;
+        self.disc_inside_dropped += other.disc_inside_dropped;
+        self.span_flagged += other.span_flagged;
     }
 
     /// Serialise to JSON. The `left`/`right` field names match the Python keys
@@ -76,8 +86,15 @@ impl Stats {
 
     fn discordant_json(&self) -> String {
         format!(
-            "{{\"obs\": {}, \"clusters\": {}, \"paired\": {}, \"rejected_rte\": {}}}",
-            self.disc_obs, self.disc_clusters, self.disc_paired, self.disc_rejected_rte
+            "{{\"obs\": {}, \"clusters\": {}, \"paired\": {}, \"rejected_rte\": {}, \
+             \"inside_mates\": {}, \"inside_dropped\": {}, \"span_flagged\": {}}}",
+            self.disc_obs,
+            self.disc_clusters,
+            self.disc_paired,
+            self.disc_rejected_rte,
+            self.disc_inside_mates,
+            self.disc_inside_dropped,
+            self.span_flagged
         )
     }
 }

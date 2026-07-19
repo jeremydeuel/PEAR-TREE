@@ -152,6 +152,18 @@ impl<'a> BamRead<'a> {
         })
     }
 
+    /// Resolve the MATE's contig name from the header by its reference id (RNEXT).
+    /// None when the mate is unmapped. Used by Feature A to record where a discordant
+    /// anchor read lands, so its inside-element mate can be attached to that call.
+    pub fn mate_reference_name(&self) -> Option<String> {
+        self.mate_ref_id.and_then(|id| {
+            self.header
+                .reference_sequences()
+                .get_index(id)
+                .map(|(name, _)| String::from_utf8_lossy(name.as_ref()).into_owned())
+        })
+    }
+
     pub fn sa(&self) -> Option<String> {
         self.tag_string(Tag::OTHER_ALIGNMENTS)
     }

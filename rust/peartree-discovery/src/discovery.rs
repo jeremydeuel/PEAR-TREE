@@ -61,6 +61,45 @@ struct DiscordantObs {
 /// a contig, role and (approximate) breakpoint. It can stand in for a missing
 /// reciprocal breakpoint during output pairing. `mate_dests` are the mate landing
 /// sites, used by the D3 RTE-origin check.
+/// Deliverable 1: the ambiguous "inside" mate of a discordant anchor pair — a low-MAPQ
+/// read that fell INTO the inserted element, whose uniquely-mapped mate (the anchor)
+/// lands at `anchor_contig`:`anchor_pos` just outside the junction. `seq` is the cleaned,
+/// forward-oriented element-body sequence, emitted as an extra annotation `:MATE` record on
+/// whichever call the anchor locus falls inside. Collected only when `discordant_anchor` is on.
+#[derive(Clone)]
+struct DiscInsideMate {
+    anchor_contig: String,
+    anchor_pos: i64,
+    seq: QualitySeq,
+}
+
+/// Deliverable 2: a called junction spanned by a HIGH-MAPQ FR proper pair — direct evidence
+/// of a very short insertion (one fragment covers both genomic flanks, so the insert fits
+/// inside a fragment). `[start, end]` is the reference span of the pair (the junction lies
+/// within it); `insert_len` is `mean_frag - observed_span` (the inferred inserted length);
+/// `seq` is the spanning read's sequence, carried so combine can verify. Collected only when
+/// `short_insertion_flag` is on and the mean fragment length is known.
+#[derive(Clone)]
+struct SpanObs {
+    contig: String,
+    start: i64,
+    end: i64,
+    insert_len: i64,
+    seq: QualitySeq,
+}
+
+/// Deliverable 1/2: per-contig sorted indices into `disc_inside_mates` / `span_obs`, built
+/// once before output so each emitted call can look up its extras. Keys are owned Strings so
+/// the maps do not borrow `Discovery` (leaving its fields free to mutate during output).
+struct EmitExtras {
+    /// contig -> indices into `disc_inside_mates`, sorted by anchor_pos.
+    inside: FxHashMap<String, Vec<usize>>,
+    /// contig -> indices into `span_obs`, sorted by start.
+    span: FxHashMap<String, Vec<usize>>,
+    /// search half-width (bp) from a call to an anchor locus (~ a fragment length).
+    window: i64,
+}
+
 // Dormant since the both-sided rescue rework (fields written by cluster_discordant but no
 // longer read for emission); retained for a possible future one-sided discordant mode.
 #[allow(dead_code)]
@@ -133,6 +172,41 @@ fn cov_accumulate(
         bins.resize(b + 1, 0);
     }
     bins[b] += 1;
+}
+
+/// Upper bound (bp) on a same-contig FR pair's reference span for it to count toward the
+/// mean-fragment estimate, and for the short-insertion span test. Rejects chimeric / large-SV
+/// outliers that would inflate the mean; comfortably above any real library fragment.
+const FRAG_MAX_SPAN: i64 = 2000;
+
+/// Deliverable 1: hard cap on inside-element mates captured per scan (per worker), so a
+/// pathological repeat-rich BAM cannot blow up memory. Only reached when `discordant_anchor`
+/// is on; overflow is counted (`disc_inside_dropped`) rather than silently dropped.
+const DISC_INSIDE_MATE_CAP: usize = 1_000_000;
+
+/// Deliverable 2: accumulate one high-MAPQ FR proper pair's reference span toward the mean
+/// fragment length. The span is `mate_pos - reference_start` measured on the leftmost read of
+/// the pair (so each pair is counted once, `mate_pos > reference_start`). Read-length terms
+/// are constant, so they cancel against the observed span in the short-insertion deficit —
+/// the mean of this quantity is exactly the reference length a non-inserted fragment covers.
+fn frag_accumulate(sum: &mut f64, n: &mut u64, read: &BamRead, min_mapq: u8) {
+    if read.mapq < min_mapq || !read.is_proper_pair || read.is_secondary || read.is_supplementary {
+        return;
+    }
+    // both ends confidently placed on the SAME contig, mate downstream (count once)
+    if read.reference_sequence_id.is_none() || read.reference_sequence_id != read.mate_ref_id {
+        return;
+    }
+    // mate must also map uniquely (MQ tag); a spanning pair needs both ends high-MAPQ
+    if read.mq().map_or(true, |q| q < min_mapq) {
+        return;
+    }
+    let span = read.mate_pos - read.reference_start;
+    if span <= 0 || span > FRAG_MAX_SPAN {
+        return;
+    }
+    *sum += span as f64;
+    *n += 1;
 }
 
 /// Open a CRAM reader backed by a reference FASTA repository (built from the indexed
@@ -222,6 +296,20 @@ pub struct Discovery {
     /// Feature A: clusters built from `discordant_obs` in a prepass, consumed by the
     /// output rescue. Empty unless `discordant_anchor` is on.
     discordant_clusters: Vec<DiscordantCluster>,
+    /// Deliverable 1: inside-element mates of discordant anchor pairs, keyed by anchor
+    /// locus; attached to calls as extra annotation `:MATE` records. Empty unless
+    /// `discordant_anchor` is on. Persist across contigs / merged from workers like `polya`.
+    disc_inside_mates: Vec<DiscInsideMate>,
+    /// Deliverable 2: called junctions spanned by a high-MAPQ proper pair (very short
+    /// insertion evidence). Empty unless `short_insertion_flag` is on with a known mean
+    /// fragment length. Merged from workers.
+    span_obs: Vec<SpanObs>,
+    /// Deliverable 2: running sum and count of the reference span (`mate_pos -
+    /// reference_start`) of high-MAPQ FR proper pairs, accumulated in the coverage
+    /// pre-pass to estimate the mean fragment length. Only populated when it is needed
+    /// (`short_insertion_flag` on and `fragment_length_mean` not pinned).
+    frag_len_sum: f64,
+    frag_len_n: u64,
     /// D3: RTE track for the mate-origin check (from `discordant_rte_track`). Set on
     /// the parent only (clustering runs after the SPD-3 merge); workers leave it None.
     discordant_rte: Option<IntervalIndex>,
@@ -259,6 +347,10 @@ impl Discovery {
             only_contig: None,
             discordant_obs: Vec::new(),
             discordant_clusters: Vec::new(),
+            disc_inside_mates: Vec::new(),
+            span_obs: Vec::new(),
+            frag_len_sum: 0.0,
+            frag_len_n: 0,
             discordant_rte: None,
             exon_model: None,
             reference_path: None,
@@ -267,12 +359,20 @@ impl Discovery {
         }
     }
 
-    /// True when either coverage-based gate (SPEC-3/SPEC-4) is enabled, or the
-    /// discordant one-sided-call coverage ceiling needs the median populated.
+    /// True when either coverage-based gate (SPEC-3/SPEC-4) is enabled, the discordant
+    /// one-sided-call coverage ceiling needs the median populated, or the short-insertion
+    /// flag needs the pre-pass to estimate the mean fragment length.
     fn coverage_enabled(&self) -> bool {
         self.config.coverage_mask
             || self.config.adaptive_evidence
             || (self.config.discordant_anchor && self.config.discordant_coverage_max_mult.is_some())
+            || self.need_fragment_estimate()
+    }
+
+    /// Deliverable 2: the coverage pre-pass must also estimate the mean fragment length
+    /// when the short-insertion flag is on and no fragment length was pinned.
+    fn need_fragment_estimate(&self) -> bool {
+        self.config.short_insertion_flag && self.config.fragment_length_mean.is_none()
     }
 
     /// Stricter local-coverage ceiling for a one-sided discordant call. True (pass) when
@@ -309,6 +409,11 @@ impl Discovery {
         let mut cur_id: Option<usize> = None;
         let mut cur_name = String::new();
         let mut bins: Vec<u32> = Vec::new();
+        // Deliverable 2: accumulate the mean fragment length in the same pass, but only when
+        // it is actually needed (short_insertion_flag on and not pinned) so a normal run
+        // pays nothing extra.
+        let want_frag = self.need_fragment_estimate();
+        let min_mapq = self.config.min_mapq;
         if is_cram(&self.filepath) {
             let ref_path = self.reference_path.clone();
             let mut reader = open_cram(&self.filepath, ref_path.as_deref())?;
@@ -317,6 +422,9 @@ impl Discovery {
                 let rec = result?;
                 let read = BamRead::from_record(&rec, &header)?;
                 cov_accumulate(&mut self.coverage, &mut cur_id, &mut cur_name, &mut bins, &read, bin_size);
+                if want_frag {
+                    frag_accumulate(&mut self.frag_len_sum, &mut self.frag_len_n, &read, min_mapq);
+                }
             }
         } else {
             let mut reader = open_bam(&self.filepath, self.bam_threads)?;
@@ -325,6 +433,9 @@ impl Discovery {
             while reader.read_record(&mut record)? != 0 {
                 let read = BamRead::from_record(&record, &header)?;
                 cov_accumulate(&mut self.coverage, &mut cur_id, &mut cur_name, &mut bins, &read, bin_size);
+                if want_frag {
+                    frag_accumulate(&mut self.frag_len_sum, &mut self.frag_len_n, &read, min_mapq);
+                }
             }
         }
         if cur_id.is_some() {
@@ -335,6 +446,12 @@ impl Discovery {
         // truth loci) stay exact, but the slice-estimated median would be inflated.
         if let Some(m) = self.config.coverage_median_override {
             self.coverage.set_median(m);
+        }
+        // Deliverable 2: publish the estimated mean fragment length into the config so the
+        // parallel workers (which clone config after this pre-pass) and the extract scan can
+        // read it. Only set it when unpinned and we actually saw qualifying pairs.
+        if want_frag && self.frag_len_n > 0 {
+            self.config.fragment_length_mean = Some(self.frag_len_sum / self.frag_len_n as f64);
         }
         Ok(())
     }
@@ -710,6 +827,38 @@ impl Discovery {
                 && has_clip
                 && mate_unique
                 && (read.is_proper_pair || self.config.discordant_anchor);
+            // Deliverable 1: this low-MAPQ read maps ambiguously INTO a repeat/element and its
+            // mate is a unique high-MAPQ anchor on a DISCORDANT (non-proper, far/other-contig)
+            // pair — the geometry of an anchor sitting just outside a junction with this read
+            // as the inside-element body. Capture its sequence, keyed by the anchor locus, to
+            // attach as an annotation MATE on the call that anchor falls inside. Independent of
+            // the clip rescue: a fully-internal read (no clip) is exactly the pure element body
+            // we most want, and it would otherwise be dropped here.
+            if self.config.discordant_anchor
+                && mate_unique
+                && !read.is_proper_pair
+                && !read.is_secondary
+                && !read.is_qcfail
+                && !read.is_duplicate
+                && read.mate_pos >= 0
+            {
+                let far = (read.mate_pos - read.reference_start).abs() > self.config.discordant_max_tlen;
+                let discordant_pair = read.reference_sequence_id != read.mate_ref_id || far;
+                if discordant_pair {
+                    if self.disc_inside_mates.len() >= DISC_INSIDE_MATE_CAP {
+                        self.stats.disc_inside_dropped += 1;
+                    } else if let Some(anchor_contig) = read.mate_reference_name() {
+                        let seq = clean_clipped_seq(&QualitySeq::new(read.seq(), read.qual()));
+                        let seq = if read.is_forward() { seq } else { seq.revcomp() };
+                        self.disc_inside_mates.push(DiscInsideMate {
+                            anchor_contig,
+                            anchor_pos: read.mate_pos,
+                            seq,
+                        });
+                        self.stats.disc_inside_mates += 1;
+                    }
+                }
+            }
             if !rescued {
                 if let Some(b) = PolyABreakpoint::find_polya(&read) {
                     self.polya.push(b);
@@ -771,6 +920,39 @@ impl Discovery {
                         mate_pos: read.mate_pos,
                     });
                     self.stats.disc_obs += 1;
+                }
+            }
+        }
+
+        // Deliverable 2: the one artefact. A HIGH-MAPQ FR proper pair whose two ends both map
+        // uniquely and straddle this locus is direct evidence of a VERY SHORT insertion — one
+        // fragment covers both genomic flanks, so the insert fits inside a fragment and is far
+        // shorter than a full-length MEI (likely not genuine). On the reference the mates map
+        // closer than a normal fragment by `L = mean_frag - span` (the inserted length); a
+        // het-MEI wild-type spanning read gives `L ~= 0` (not flagged) and a de-novo MEI's
+        // source-locus mate is distant/other-contig (excluded here). Counted once on the
+        // leftmost read (mate downstream). Recorded for the output SPAN flag.
+        if self.config.short_insertion_flag
+            && read.mapq >= min_mapq
+            && !read.is_supplementary
+            && read.is_proper_pair
+            && read.reference_sequence_id == read.mate_ref_id
+            && read.mate_pos > read.reference_start
+            && read.mq().map_or(false, |q| q >= min_mapq)
+        {
+            if let Some(mean_frag) = self.config.fragment_length_mean {
+                let span = read.mate_pos - read.reference_start;
+                let insert_len = (mean_frag - span as f64).round() as i64;
+                if span > 0 && span <= FRAG_MAX_SPAN && insert_len >= self.config.short_insertion_min_len {
+                    let seq = clean_clipped_seq(&QualitySeq::new(read.seq(), read.qual()));
+                    let seq = if read.is_forward() { seq } else { seq.revcomp() };
+                    self.span_obs.push(SpanObs {
+                        contig: ref_name.to_string(),
+                        start: read.reference_start,
+                        end: read.mate_pos,
+                        insert_len,
+                        seq,
+                    });
                 }
             }
         }
@@ -1190,6 +1372,8 @@ impl Discovery {
             self.polya.append(&mut w.polya);
             self.stats.merge(&w.stats);
             self.discordant_obs.append(&mut w.discordant_obs);
+            self.disc_inside_mates.append(&mut w.disc_inside_mates);
+            self.span_obs.append(&mut w.span_obs);
         }
         if crate::mem::enabled() {
             self.mem_report("parent after merge", &[]);
@@ -1215,13 +1399,16 @@ impl Discovery {
         Ok(w)
     }
 
-    pub fn output<W: Write>(&self, writer: &mut W, hallmarks: &mut Vec<u8>) -> io::Result<()> {
+    pub fn output<W: Write>(&mut self, writer: &mut W, hallmarks: &mut Vec<u8>) -> io::Result<()> {
         // SENS-5: hallmark annotation is non-gating — the FASTQ output below is
         // identical whether or not it is enabled; only this sidecar is added.
         let hm = self.config.hallmark_score;
         if hm {
             hallmarks.extend_from_slice(b"contig\tleft\tright\ttsd\tpolya_purity\ten_motif\tscore\n");
         }
+        // Deliverable 1/2: per-contig extras index (None on the normal path → no work below).
+        let ex = self.build_emit_extras();
+        let mut span_flagged: u64 = 0;
         // group by reference, preserving the Python dict-key ordering of polyA
         let mut polya_order: Vec<String> = Vec::new();
         let mut polya_map: FxHashMap<String, Vec<usize>> = FxHashMap::default();
@@ -1370,7 +1557,18 @@ impl Discovery {
                     if hm {
                         write_hallmark(hallmarks, rn, &Emit::Bp(l[il]), &Emit::Bp(r[ir]))?;
                     }
-                    print_output(writer, Emit::Bp(l[il]), Emit::Bp(r[ir]))?;
+                    match &ex {
+                        Some(ex) => {
+                            let (lb, rb) = (l[il], r[ir]);
+                            let (lm, rm) = self.inside_mates_for(ex, rn, lb.breakpoint, rb.breakpoint);
+                            let span = self.span_for(ex, rn, lb.breakpoint, rb.breakpoint);
+                            if span.is_some() {
+                                span_flagged += 1;
+                            }
+                            print_output_ex(writer, Emit::Bp(lb), Emit::Bp(rb), &lm, &rm, span)?;
+                        }
+                        None => print_output(writer, Emit::Bp(l[il]), Emit::Bp(r[ir]))?,
+                    }
                     // Both breakpoints are consumed by this insertion — advance BOTH
                     // pointers. (Previously only `il` advanced, leaving `ir` stuck on the
                     // just-paired right breakpoint; the next left breakpoint then saw a
@@ -1382,7 +1580,88 @@ impl Discovery {
                 }
             }
         }
+        self.stats.span_flagged += span_flagged;
         Ok(())
+    }
+
+    /// Deliverable 1/2: build the per-contig extras index. Returns None (no allocation) when
+    /// nothing was captured, so the normal output path stays byte-identical.
+    fn build_emit_extras(&self) -> Option<EmitExtras> {
+        if self.disc_inside_mates.is_empty() && self.span_obs.is_empty() {
+            return None;
+        }
+        let mut inside: FxHashMap<String, Vec<usize>> = FxHashMap::default();
+        for (i, im) in self.disc_inside_mates.iter().enumerate() {
+            inside.entry(im.anchor_contig.clone()).or_default().push(i);
+        }
+        for v in inside.values_mut() {
+            v.sort_by_key(|&i| self.disc_inside_mates[i].anchor_pos);
+        }
+        let mut span: FxHashMap<String, Vec<usize>> = FxHashMap::default();
+        for (i, s) in self.span_obs.iter().enumerate() {
+            span.entry(s.contig.clone()).or_default().push(i);
+        }
+        for v in span.values_mut() {
+            v.sort_by_key(|&i| self.span_obs[i].start);
+        }
+        // A discordant anchor sits up to ~a fragment length from the junction; fall back to
+        // the rescue span (or 300 bp) when the fragment length is unknown. At least tsd_max.
+        let window = self
+            .config
+            .fragment_length_mean
+            .map(|f| f.round() as i64)
+            .unwrap_or_else(|| self.config.discordant_rescue_span.unwrap_or(300))
+            .max(self.config.tsd_max);
+        Some(EmitExtras { inside, span, window })
+    }
+
+    /// Deliverable 1: inside-element mates whose anchor locus falls within `window` of the
+    /// call `[left, right]` on `contig`, split by the nearer breakpoint (label only — combine
+    /// pools both sides for annotation). Capped per side so a call cannot bloat the FASTQ.
+    fn inside_mates_for<'a>(
+        &'a self,
+        ex: &EmitExtras,
+        contig: &str,
+        left: i64,
+        right: i64,
+    ) -> (Vec<&'a QualitySeq>, Vec<&'a QualitySeq>) {
+        const PER_SIDE_CAP: usize = 20;
+        let mut lm: Vec<&QualitySeq> = Vec::new();
+        let mut rm: Vec<&QualitySeq> = Vec::new();
+        let Some(idx) = ex.inside.get(contig) else {
+            return (lm, rm);
+        };
+        let (lo, hi) = (left - ex.window, right + ex.window);
+        let start = idx.partition_point(|&i| self.disc_inside_mates[i].anchor_pos < lo);
+        for &i in &idx[start..] {
+            let im = &self.disc_inside_mates[i];
+            if im.anchor_pos > hi {
+                break;
+            }
+            if (im.anchor_pos - left).abs() <= (im.anchor_pos - right).abs() {
+                if lm.len() < PER_SIDE_CAP {
+                    lm.push(&im.seq);
+                }
+            } else if rm.len() < PER_SIDE_CAP {
+                rm.push(&im.seq);
+            }
+        }
+        (lm, rm)
+    }
+
+    /// Deliverable 2: the strongest (largest inferred insert length) spanning observation
+    /// bracketing the call `[left, right]` on `contig` (`start <= left && end >= right`), if any.
+    fn span_for<'a>(&'a self, ex: &EmitExtras, contig: &str, left: i64, right: i64) -> Option<(&'a QualitySeq, i64)> {
+        let idx = ex.span.get(contig)?;
+        let end_i = idx.partition_point(|&i| self.span_obs[i].start <= left);
+        let mut best: Option<usize> = None;
+        for &i in &idx[..end_i] {
+            let s = &self.span_obs[i];
+            if s.end >= right && best.map_or(true, |b| s.insert_len > self.span_obs[b].insert_len) {
+                best = Some(i);
+            }
+        }
+        best.map(|i| (&self.span_obs[i].seq, self.span_obs[i].insert_len))
     }
 
     /// Feature A (both-sided rescue): append discordant-anchored calls after the normal
@@ -1407,6 +1686,10 @@ impl Discovery {
         let in_window = |gap: i64| gap >= tsd_min && gap <= tsd_max;
         let anchor_min = self.config.discordant_min_anchor_reads;
         let partner_min = self.config.discordant_partner_min_reads;
+        // Deliverable 1/2: extras index, so rescued calls also carry inside-mate annotation
+        // reads and short-insertion SPAN flags (same as the normal output path).
+        let ex = self.build_emit_extras();
+        let mut span_flagged: u64 = 0;
 
         let by_contig = |bps: &[Breakpoint]| {
             let mut m: FxHashMap<String, Vec<usize>> = FxHashMap::default();
@@ -1483,7 +1766,17 @@ impl Discovery {
                     if is_low_complexity(&mb.unclipped.seq, 0.8) {
                         continue;
                     }
-                    print_output(writer, Emit::Bp(lb), Emit::Bp(mb))?;
+                    match &ex {
+                        Some(ex) => {
+                            let (lm, rm) = self.inside_mates_for(ex, rn, lb.breakpoint, mb.breakpoint);
+                            let span = self.span_for(ex, rn, lb.breakpoint, mb.breakpoint);
+                            if span.is_some() {
+                                span_flagged += 1;
+                            }
+                            print_output_ex(writer, Emit::Bp(lb), Emit::Bp(mb), &lm, &rm, span)?;
+                        }
+                        None => print_output(writer, Emit::Bp(lb), Emit::Bp(mb))?,
+                    }
                     paired += 1;
                 }
             }
@@ -1505,12 +1798,23 @@ impl Discovery {
                     if is_low_complexity(&mb.unclipped.seq, 0.8) {
                         continue;
                     }
-                    print_output(writer, Emit::Bp(mb), Emit::Bp(rb))?;
+                    match &ex {
+                        Some(ex) => {
+                            let (lm, rm) = self.inside_mates_for(ex, rn, mb.breakpoint, rb.breakpoint);
+                            let span = self.span_for(ex, rn, mb.breakpoint, rb.breakpoint);
+                            if span.is_some() {
+                                span_flagged += 1;
+                            }
+                            print_output_ex(writer, Emit::Bp(mb), Emit::Bp(rb), &lm, &rm, span)?;
+                        }
+                        None => print_output(writer, Emit::Bp(mb), Emit::Bp(rb))?,
+                    }
                     paired += 1;
                 }
             }
         }
         self.stats.disc_paired = paired;
+        self.stats.span_flagged += span_flagged;
         Ok(())
     }
 
@@ -1606,6 +1910,26 @@ fn write_hallmark(buf: &mut Vec<u8>, contig: &str, left: &Emit, right: &Emit) ->
 }
 
 fn print_output<W: Write>(writer: &mut W, left: Emit, right: Emit) -> io::Result<()> {
+    print_output_ex(writer, left, right, &[], &[], None)
+}
+
+/// `print_output` plus Deliverable 1/2 extras, emitted CONTIGUOUSLY within the call's own
+/// record block (combine groups records by consecutive locus name, so a later separate pass
+/// would create a malformed duplicate group):
+///   - `extra_left` / `extra_right`: inside-element mates of discordant anchors, appended as
+///     further `:LEFT:MATE{k}` / `:RIGHT:MATE{k}` records for the annotation step.
+///   - `span`: `(spanning-read seq, inferred insert length L)`; emits one `:SPAN:L<n>` tagged
+///     record flagging the call as a very short insertion. The read sequence is genomic flank,
+///     carried so combine can verify the placement.
+/// All extras are empty/None on the normal path, so output stays byte-identical.
+fn print_output_ex<W: Write>(
+    writer: &mut W,
+    left: Emit,
+    right: Emit,
+    extra_left: &[&QualitySeq],
+    extra_right: &[&QualitySeq],
+    span: Option<(&QualitySeq, i64)>,
+) -> io::Result<()> {
     let (reference_name, left_str, right_str) = match (&left, &right) {
         (Emit::Pa(pa), Emit::Bp(rb)) => (
             pa.reference_name.clone().unwrap(),
@@ -1648,6 +1972,11 @@ fn print_output<W: Write>(writer: &mut W, left: Emit, right: Emit) -> io::Result
             for (i, mate) in lb.mate_seqs.iter().enumerate() {
                 writer.write_all(mate.revcomp().fastq(&format!("{}:LEFT:MATE{}", bp_name, i)).as_bytes())?;
             }
+            // Deliverable 1: extra inside-element mates continue the MATE index.
+            for (k, mate) in extra_left.iter().enumerate() {
+                let idx = lb.mate_seqs.len() + k;
+                writer.write_all(mate.revcomp().fastq(&format!("{}:LEFT:MATE{}", bp_name, idx)).as_bytes())?;
+            }
         }
         // Feature A: discordant left end emits no reads (coordinate only).
         Emit::Disc(_) => {}
@@ -1663,9 +1992,118 @@ fn print_output<W: Write>(writer: &mut W, left: Emit, right: Emit) -> io::Result
             for (i, mate) in rb.mate_seqs.iter().enumerate() {
                 writer.write_all(mate.revcomp().fastq(&format!("{}:RIGHT:MATE{}", bp_name, i)).as_bytes())?;
             }
+            // Deliverable 1: extra inside-element mates continue the MATE index.
+            for (k, mate) in extra_right.iter().enumerate() {
+                let idx = rb.mate_seqs.len() + k;
+                writer.write_all(mate.revcomp().fastq(&format!("{}:RIGHT:MATE{}", bp_name, idx)).as_bytes())?;
+            }
         }
         // Feature A: discordant right end emits no reads (coordinate only).
         Emit::Disc(_) => {}
     }
+    // Deliverable 2: contiguous SPAN flag on the call (very short insertion, L bp inferred).
+    if let Some((seq, insert_len)) = span {
+        writer.write_all(seq.fastq(&format!("{}:SPAN:L{}", bp_name, insert_len)).as_bytes())?;
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{DiscoveryConfig, CLIP_LEFT, CLIP_RIGHT};
+
+    fn qs(s: &str) -> QualitySeq {
+        QualitySeq::new(s.as_bytes().to_vec(), vec![40; s.len()])
+    }
+
+    fn bp(side: i32, contig: &str, pos: i64) -> Breakpoint {
+        Breakpoint::new(
+            side,
+            contig.to_string(),
+            pos,
+            None,
+            qs("ACGTACGTACGT"),
+            qs("TTTTGGGGCCCC"),
+            None,
+            Some(true),
+            false,
+            60,
+        )
+    }
+
+    fn stub() -> Discovery {
+        Discovery::new("dummy.bam".to_string(), 1, DiscoveryConfig::default(), None, None)
+    }
+
+    /// The thin wrapper is exactly `print_output_ex` with no extras — the byte-identical
+    /// guarantee for the normal (flags-off) output path.
+    #[test]
+    fn print_output_wrapper_matches_ex_with_no_extras() {
+        let l = bp(CLIP_LEFT, "chr1", 100);
+        let r = bp(CLIP_RIGHT, "chr1", 104);
+        let mut a = Vec::new();
+        let mut b = Vec::new();
+        print_output(&mut a, Emit::Bp(&l), Emit::Bp(&r)).unwrap();
+        print_output_ex(&mut b, Emit::Bp(&l), Emit::Bp(&r), &[], &[], None).unwrap();
+        assert_eq!(a, b);
+    }
+
+    /// Deliverable 1/2: extra inside-mates continue the MATE index and the SPAN flag rides
+    /// the same locus record block.
+    #[test]
+    fn print_output_ex_emits_span_and_extra_mates() {
+        let l = bp(CLIP_LEFT, "chr1", 100);
+        let r = bp(CLIP_RIGHT, "chr1", 104);
+        let m1 = qs("AAAACCCCGGGG");
+        let m2 = qs("TTTTGGGGAAAA");
+        let span_seq = qs("ACACACACACAC");
+        let mut out = Vec::new();
+        print_output_ex(&mut out, Emit::Bp(&l), Emit::Bp(&r), &[&m1], &[&m2], Some((&span_seq, 42))).unwrap();
+        let s = String::from_utf8(out).unwrap();
+        // exactly one SPAN record, on the call's locus, carrying L.
+        assert_eq!(s.matches("chr1:100-104:SPAN:L42").count(), 1, "{s}");
+        // the breakpoints carry no mate_seqs, so the first extra mate takes index 0.
+        assert!(s.contains("chr1:100-104:LEFT:MATE0"), "{s}");
+        assert!(s.contains("chr1:100-104:RIGHT:MATE0"), "{s}");
+        // name format still splits into 4 colon fields for combine's parser.
+        for line in s.lines().filter(|l| l.starts_with('@')) {
+            assert_eq!(line[1..].split(':').count(), 4, "not 4-field: {line}");
+        }
+    }
+
+    /// Deliverable 2: the span lookup brackets the call and returns the strongest deficit.
+    #[test]
+    fn span_for_brackets_and_picks_strongest() {
+        let mut d = stub();
+        d.span_obs.push(SpanObs { contig: "chr1".into(), start: 150, end: 260, insert_len: 30, seq: qs("AAAA") });
+        d.span_obs.push(SpanObs { contig: "chr1".into(), start: 180, end: 240, insert_len: 55, seq: qs("CCCC") });
+        d.span_obs.push(SpanObs { contig: "chr1".into(), start: 100, end: 199, insert_len: 90, seq: qs("GGGG") });
+        let ex = d.build_emit_extras().unwrap();
+        assert_eq!(d.span_for(&ex, "chr1", 200, 203).unwrap().1, 55);
+        assert!(d.span_for(&ex, "chr1", 500, 503).is_none());
+        assert!(d.span_for(&ex, "chr2", 200, 203).is_none());
+    }
+
+    /// Deliverable 1: inside-mates within the window are split by the nearer breakpoint;
+    /// those beyond the window are dropped.
+    #[test]
+    fn inside_mates_split_by_nearest_within_window() {
+        let mut d = stub();
+        d.config.fragment_length_mean = Some(50.0);
+        d.disc_inside_mates.push(DiscInsideMate { anchor_contig: "chr1".into(), anchor_pos: 108, seq: qs("AAAA") });
+        d.disc_inside_mates.push(DiscInsideMate { anchor_contig: "chr1".into(), anchor_pos: 195, seq: qs("CCCC") });
+        d.disc_inside_mates.push(DiscInsideMate { anchor_contig: "chr1".into(), anchor_pos: 400, seq: qs("GGGG") });
+        let ex = d.build_emit_extras().unwrap();
+        let (lm, rm) = d.inside_mates_for(&ex, "chr1", 100, 200);
+        assert_eq!(lm.len(), 1, "one near-left");
+        assert_eq!(rm.len(), 1, "one near-right");
+    }
+
+    /// The fast path allocates nothing and disables all extras when nothing was captured.
+    #[test]
+    fn build_emit_extras_none_when_empty() {
+        let d = stub();
+        assert!(d.build_emit_extras().is_none());
+    }
 }
