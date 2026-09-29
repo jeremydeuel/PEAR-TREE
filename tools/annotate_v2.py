@@ -1087,8 +1087,11 @@ class VariantAnnotationContainer:
         if not os.path.exists(self.genotyping_file):
             raise FileNotFoundError(f"Genotyping file {self.genotyping_file} not found")
         self.read_genotyping()
-        if not os.path.exists(self.fasta_file) or os.path.getsize(self.fasta_file) == 0:
-            self.generate_fasta_file()
+        # The tmp fasta/dfam/sam files are cached across runs, keyed only by sample name. Reuse
+        # them only if the cached fasta is identical to the one built from THIS run's insertions;
+        # otherwise a leftover from an earlier discovery run silently annotates a different
+        # candidate set (this left ~99% of the MPN candidates unannotated -> 'artefact').
+        self.generate_fasta_file()
         if not os.path.exists(self.dfam_file) or os.path.getsize(self.dfam_file) == 0:
             self.generate_dfam_file()
         self.read_dfam()
@@ -1227,11 +1230,27 @@ class VariantAnnotationContainer:
 
     def generate_fasta_file(self):
         """
-        This function generates the fasta file necessary for dfam and samtools
+        This function generates the fasta file necessary for dfam and samtools.
+        If a cached fasta with identical content exists it is kept, so the cached dfam/sam
+        files derived from it stay valid. Otherwise the fasta is rewritten and every derived
+        tmp file is deleted, forcing dfam and bowtie2 to re-run on the current insertions.
         """
+        fasta = "".join(insertion.get_fasta() for insertion in self.insertions.values())
+        if os.path.exists(self.fasta_file) and os.path.getsize(self.fasta_file) > 0:
+            try:
+                with gzip.open(self.fasta_file, 'rt') as fh:
+                    cached = fh.read()
+            except (OSError, EOFError):  # truncated / corrupt gzip from an interrupted run
+                cached = None
+            if cached == fasta:
+                print(f"reusing cached fasta {self.fasta_file} (matches current insertions)")
+                return
+            print(f"cached fasta {self.fasta_file} does not match current insertions, regenerating it and discarding derived dfam/sam files")
+        for derived in (self.dfam_file, self.sam_file, self.local_sam_file):
+            if os.path.exists(derived):
+                os.remove(derived)
         with gzip.open(self.fasta_file, 'wt') as fh:
-            for insertion in self.insertions.values():
-                fh.write(insertion.get_fasta())
+            fh.write(fasta)
 
     def generate_dfam_file(self):
         """
@@ -1326,6 +1345,7 @@ class VariantAnnotationContainer:
         """
         n_annot_left = 0
         n_annot_right = 0
+        unknown = set()
         with open(self.dfam_file, 'r') as dfam:
             for line in dfam:
                 line = line.strip()
@@ -1335,17 +1355,27 @@ class VariantAnnotationContainer:
                 line = line.split(None, 14)
                 insertion = line[2][:-2]
                 if not insertion in self.insertions:
-                    print(f"insertion {insertion} is not in the insertion list")
+                    unknown.add(insertion)
                     continue
                 if line[2][-1] == 'L':
                     self.insertions[insertion].left_dfams.append(Dfam_Annotation(line))
-                    n_annot_right += 1
+                    n_annot_left += 1
                 elif line[2][-1] == 'R':
                     self.insertions[insertion].right_dfams.append(Dfam_Annotation(line))
-                    n_annot_left += 1
+                    n_annot_right += 1
                 else:
                     raise ValueError(f"Unknown insertion side {line[2]}, expected R or L.")
+        self._assert_no_unknown(unknown, self.dfam_file)
         print(f"read dfam for sample {self.sample}, found {n_annot_left} dfam annotations left and {n_annot_right} dfam annotations right.")
+
+    def _assert_no_unknown(self, unknown, path):
+        """Every record in a dfam/sam file must name an insertion of this run, since those files
+        are generated from this run's fasta. Anything else means the file is a stale leftover."""
+        if unknown:
+            examples = ", ".join(sorted(unknown)[:5])
+            raise RuntimeError(f"{path} contains {len(unknown)} insertion(s) not in the current insertion list "
+                               f"(e.g. {examples}); it was generated from a different candidate set. "
+                               f"Delete it and re-run.")
 
     def read_rmsk(self, rmsk_library_path):
         """
@@ -1468,16 +1498,19 @@ class VariantAnnotationContainer:
 
         rightn = 0
         leftn = 0
+        unknown = set()
         with pysam.AlignmentFile(self.sam_file) as sam:
             for read in sam:
+                insertion = read.query_name[:-2]
+                if not insertion in self.insertions.keys():
+                    unknown.add(insertion)
+                    continue
                 if read.is_qcfail: continue
                 #if read.is_secondary: continue
                 #if read.is_supplementary: continue
                 if read.is_unmapped: continue
                 local_rmsks = None
                 local_exons = []
-                insertion = read.query_name[:-2]
-                if not insertion in self.insertions.keys(): continue
                 if (read.query_name[-1] == "R") ^ read.is_forward:
                     local_rmsks = self.get_rmsk(rmsk_library, (read.reference_name, read.reference_start))
                     if exon_library:
@@ -1515,6 +1548,7 @@ class VariantAnnotationContainer:
                         self.insertions[insertion].left_exons.extend(local_exons)
                     else:
                         raise ValueError(f"Unknown insertion side {read.query_name}, expected R or L.")
+        self._assert_no_unknown(unknown, self.sam_file)
         print(f"imported {rightn} right mappings and {leftn} left mappings.")
 
     def read_sam_local(self):
@@ -1524,13 +1558,15 @@ class VariantAnnotationContainer:
         (the rest was soft-clipped) -- a chimeric clip aligns only its mappable half. Coordinates
         are NOT lifted over (the local pass targets the same index as the main remap)."""
         rightn = leftn = 0
+        unknown = set()
         with pysam.AlignmentFile(self.local_sam_file) as sam:
             for read in sam:
-                if read.is_qcfail or read.is_unmapped:
-                    continue
                 name = read.query_name
                 insertion = name[:-2]
                 if insertion not in self.insertions:
+                    unknown.add(insertion)
+                    continue
+                if read.is_qcfail or read.is_unmapped:
                     continue
                 qcov = read.query_alignment_length or 0
                 rec = (read.reference_name, read.reference_start,
@@ -1539,6 +1575,7 @@ class VariantAnnotationContainer:
                     self.insertions[insertion].right_local_maps.append(rec); rightn += 1
                 elif name[-1] == 'L':
                     self.insertions[insertion].left_local_maps.append(rec); leftn += 1
+        self._assert_no_unknown(unknown, self.local_sam_file)
         print(f"imported {rightn} right and {leftn} left --local (split) placements.")
 
     # Coarse element class from a conclusion() string, for the flat table. The order
