@@ -25,8 +25,62 @@ import os
 import pysam
 from math import floor, log2
 import re
+import shutil
+import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from src.config import CONFIG
+
+
+def dfam_worker_count() -> int:
+    """Parallel workers for the Dfam scan and bowtie2: CONFIG['annotate']['dfam_workers'] if set,
+    else the cores LSF allocated to the job (LSB_DJOB_NUMPROC), else the cores this process may
+    run on (respects taskset), else all cores."""
+    n = CONFIG['annotate'].get('dfam_workers') or os.environ.get('LSB_DJOB_NUMPROC')
+    if n:
+        return max(1, int(n))
+    if hasattr(os, 'sched_getaffinity'):
+        return max(1, len(os.sched_getaffinity(0)))
+    return os.cpu_count() or 1
+
+
+def write_fasta_chunks(fasta_path: str, chunk_dir: str, n_chunks: int) -> list:
+    """Split a (gzipped) fasta into up to n_chunks plain fasta files with roughly equal residue
+    counts (longest records first, each to the currently lightest chunk). Returns the paths of
+    the non-empty chunks."""
+    opener = gzip.open if fasta_path.endswith(".gz") else open
+    records = []
+    with opener(fasta_path, 'rt') as fh:
+        name, seq = None, []
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            if line[0] == '>':
+                if name is not None:
+                    records.append((name, ''.join(seq)))
+                name, seq = line[1:], []
+            else:
+                seq.append(line)
+        if name is not None:
+            records.append((name, ''.join(seq)))
+    n_chunks = max(1, min(n_chunks, len(records)))
+    load = [0] * n_chunks
+    members = [[] for _ in range(n_chunks)]
+    for name, seq in sorted(records, key=lambda r: len(r[1]), reverse=True):
+        k = load.index(min(load))
+        members[k].append((name, seq))
+        load[k] += len(seq) + 1
+    paths = []
+    for k, recs in enumerate(members):
+        if not recs:
+            continue
+        path = os.path.join(chunk_dir, f"chunk{k:04d}.fa")
+        with open(path, 'w') as fh:
+            for name, seq in recs:
+                fh.write(f">{name}\n{seq}\n")
+        paths.append(path)
+    return paths
 
 class RepeatMasker_Annotation:
     def __init__(self, line):
@@ -1227,6 +1281,12 @@ class VariantAnnotationContainer:
                     self.insertions[title].nwt = sum([1 for gt in line if gt == "wild-type"])
         self.insertions = {key: value for key, value in self.insertions.items() if value.nins>0}
         print(f"imported genotypes, found {len(self.insertions)} insertions with one or more tips containing insertions.")
+        # optional pre-filter: a candidate carried by (nearly) every colony is germline and is
+        # dropped downstream anyway, so skip the costly Dfam/bowtie2 work on it. 0 = keep all.
+        min_wt = CONFIG['annotate'].get('min_wt_colonies', 0)
+        if min_wt:
+            self.insertions = {key: value for key, value in self.insertions.items() if value.nwt >= min_wt}
+            print(f"kept {len(self.insertions)} insertions with at least {min_wt} wild-type colonies (min_wt_colonies).")
 
     def generate_fasta_file(self):
         """
@@ -1263,6 +1323,14 @@ class VariantAnnotationContainer:
           * nhmmscan --dfamtblout (default fallback) — needs only HMMER on PATH. nhmmscan
             emits the identical Dfam table, so no external Perl script is required. Used for
             the test harness and any host with a hmmpress'd HMM library but no dfamscan.pl.
+
+        nhmmscan scans every clip against the whole model library (1401 models for the curated
+        human Dfam), which is hundreds of CPU-hours for a large patient, and its own threading
+        stops scaling after a few threads. Every clip is scored independently, so the fasta is
+        split into residue-balanced chunks that are scanned single-threaded in parallel
+        (dfam_worker_count() workers) and the tables concatenated: same hits, near-linear speed-up.
+        The table is written to a .part file and renamed at the end, so an interrupted run never
+        leaves a partial table behind for the tmp cache to pick up.
         """
         print(f"running DFAM on {self.sample}")
         assert os.path.exists(self.fasta_file)
@@ -1276,24 +1344,33 @@ class VariantAnnotationContainer:
         dfamscan = CONFIG['annotate'].get('dfamscan')
         if dfamscan and os.path.exists(dfamscan):
             assert os.access(dfamscan, os.X_OK)
-            assert 0 == os.system(
-                f"{dfamscan} --fastafile {self.fasta_file} --hmmfile {hmm} "
-                f"--cpu {os.cpu_count()} --dfam_outfile {self.dfam_file}")
+            scan = lambda fa, out: [dfamscan, "--fastafile", fa, "--hmmfile", hmm, "--cpu", "1", "--dfam_outfile", out]
         else:
-            # nhmmscan cannot read gzip; decompress the clip fasta to a temp file first.
-            fa = self.fasta_file
-            tmp_fa = None
-            if fa.endswith(".gz"):
-                tmp_fa = self.dfam_file + ".query.fa"
-                with gzip.open(fa, "rt") as i, open(tmp_fa, "w") as o:
-                    o.write(i.read())
-                fa = tmp_fa
-            rc = os.system(
-                f"nhmmscan --cpu {os.cpu_count()} --dfamtblout {self.dfam_file} {hmm} {fa} "
-                f"> /dev/null 2>&1")
-            if tmp_fa and os.path.exists(tmp_fa):
-                os.remove(tmp_fa)
-            assert rc == 0, "nhmmscan failed"
+            scan = lambda fa, out: ["nhmmscan", "--cpu", "1", "--dfamtblout", out, hmm, fa]
+
+        workers = dfam_worker_count()
+        chunk_dir = self.dfam_file + ".chunks"
+        shutil.rmtree(chunk_dir, ignore_errors=True)
+        os.makedirs(chunk_dir)
+        chunks = write_fasta_chunks(self.fasta_file, chunk_dir, workers * 4)
+        print(f"scanning {len(chunks)} chunks with {workers} parallel workers")
+
+        def run(fa):
+            out = fa[:-3] + ".dfam"
+            r = subprocess.run(scan(fa, out), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            if r.returncode != 0:
+                raise RuntimeError(f"DFAM scan of {fa} failed ({r.returncode}): {r.stderr[-2000:]}")
+            return out
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            outs = list(pool.map(run, chunks))
+        part = self.dfam_file + ".part"
+        with open(part, "w") as o:
+            for out in outs:
+                with open(out) as i:
+                    shutil.copyfileobj(i, o)
+        os.replace(part, self.dfam_file)
+        shutil.rmtree(chunk_dir)
         assert os.path.exists(self.dfam_file)
 
     def generate_sam_file(self):
@@ -1304,7 +1381,9 @@ class VariantAnnotationContainer:
         assert os.path.exists(self.fasta_file)
         assert os.path.exists(CONFIG['combine_insertions']['bowtie2_executable'])
         assert os.access(CONFIG['combine_insertions']['bowtie2_executable'], os.X_OK)
-        assert 0 == os.system(f"{CONFIG['combine_insertions']['bowtie2_executable']} -x {CONFIG['combine_insertions']['bowtie2_index2']} --end-to-end -f {self.fasta_file} > {self.sam_file}")
+        part = self.sam_file + ".part"
+        assert 0 == os.system(f"{CONFIG['combine_insertions']['bowtie2_executable']} -x {CONFIG['combine_insertions']['bowtie2_index2']} -p {dfam_worker_count()} --reorder --end-to-end -f {self.fasta_file} > {part}")
+        os.replace(part, self.sam_file)  # only a complete SAM ever reaches the cached name
         assert os.path.exists(self.sam_file)
         assert os.path.getsize(self.sam_file)>0
 
@@ -1323,9 +1402,14 @@ class VariantAnnotationContainer:
                   f"local-remap channel inert for {self.sample}")
             return
         print(f"running bowtie2 --local on {self.sample}")
-        rc = os.system(f"{exe} -x {idx} --local -f {self.fasta_file} > {self.local_sam_file}")
+        part = self.local_sam_file + ".part"
+        rc = os.system(f"{exe} -x {idx} -p {dfam_worker_count()} --reorder --local -f {self.fasta_file} > {part}")
         if rc != 0:
             print(f"bowtie2 --local returned {rc}; local-remap channel left empty")
+            if os.path.exists(part):
+                os.remove(part)
+        else:
+            os.replace(part, self.local_sam_file)
 
     def demote_flank_leak_dfams(self):
         """(C) Remove Dfam hits whose clip span is genomic flank leaked into the soft-clip (see

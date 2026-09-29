@@ -161,6 +161,8 @@ CONFIG = {
         'insertions_file': lambda sample: f'insertions/{sample}.combined.txt.gz',
         'polya_min_len': 12, #minimum homopolymer run at the clip junction to count as a poly-A/T tail
         'require_polya_hallmark': False, #True = require the poly-A hallmark for an RTE family call
+        'min_wt_colonies': 0, #annotate only candidates with >= this many wild-type colonies (germline sites are dropped downstream anyway); 0 = all
+        'dfam_workers': None, #parallel Dfam/bowtie2 workers; None = LSF allocation (LSB_DJOB_NUMPROC), else usable cores
     },
     'version': '1.1'
 }
