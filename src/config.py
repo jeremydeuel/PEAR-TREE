@@ -16,13 +16,13 @@
 #    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 
-# configuration file for PEAR-TREE, specific for mus musculus
+# configuration file for PEAR-TREE
 
 CONFIG = {
 
     # settings for step 1: discovery phase:
     'discovery': {
-        'min_mapq': 40, #minimal mapq of an alignment to be considered in discovery phase
+        'min_mapq': 60, #minimal mapq of an alignment to be considered in discovery phase
         'min_clip_len': 12, #minimal length of clipped bases to be considered
         'min_evidence_reads_per_breakpoint': 2, #minimal number of independent evidence reads for each breakpoint
         'max_bp_window': 40, #max number of allowed bases deleted or duplicated between two breakpoints
@@ -32,7 +32,8 @@ CONFIG = {
         'min_consensus_score_for_good_base': 2, #minimal score for a good base (delta best hit vs. second best hit)
         'min_breakpoints_aggregated_during_first_step': 2, #minimal number of breakpoints aggregated during first step in order to even start filtering
         'max_read_count': 120, #maximum numbers of reads in the span of a breakpoint allowed (exclude high-coverage artefact-rich regions)
-        'exclude_same_contig_supplementary': 1000, #minimum distance between a supplementary read to not be excluded (not interested in micro indels)
+        'exclude_same_contig_supplementary': 1000,  # minimum distance between a supplementary read to not be excluded (not interested in micro indels)
+
     },
 
     #define adapter sequences
@@ -47,22 +48,21 @@ CONFIG = {
         'reads_for_high_coverage': 60, #number of reads required to call high coverage
     },
     'combine_genotypes': {
-        'min_wild-types': 20, #minimal number of wild-type colonies
+        'min_wild-types': 0, #minimal number of wild-type colonies
         'min_insertions': 1, #minimal number of colonies with insertion
-        'max_artefact': 0, #maximal number of colonies with artefacts
-        'max_na': 0, #maximal number of colonies with NA genotype (high coverage or no coverage)
+        'max_artefact': 24, #maximal number of colonies with artefacts
+        'max_na': 24, #maximal number of colonies with NA genotype (high coverage or no coverage)
     },
     'combine_insertions': {
-        'genome_2bit': '/Users/jeremy/Documents/genomes/GRCm38.2bit', #path to genome, has to be 2bit file
+        'genome_2bit': '/Users/jeremy/Documents/genomes/hg38.2bit', #path to genome, has to be 2bit file
         'exclude_files_with_many_insertions': 1_000_000, #exclude files with more than this number of insertions. No single-leaf insertions of these files can be identified.
         'samtools_executable': '/opt/homebrew/bin/samtools', #path to bowtie2 executable
         'bowtie2_executable': '/opt/homebrew/bin/bowtie2', #path to bowtie2 executable
-        'bowtie2_index': '/Users/jeremy/Documents/genomes/bowtie2_indices/mMusMuc1.1', #path to bowtie2 index used to align the entire string of aligned read and clipped read
-        'bowtie2_index2': '/Users/jeremy/Documents/genomes/bowtie2_indices/mm39', #path to bowtie2 index used to align only the clipped part of the read.
-        'bowtie2_index2_lo': '/Users/jeremy/Documents/genomes/mm39ToMm10.over.chain.gz' # path to chainfile linking bowtie2_index to the index used for alignment in the bam file.
-
-    },
-    'version': '1.0'
+        'bowtie2_index': '/Users/jeremy/Documents/genomes/bowtie2_indices/hs1', #path to bowtie2 index
+        'bowtie2_index2': '/Users/jeremy/Documents/genomes/bowtie2_indices/hs1',  # path to bowtie2 index
+        'bowtie2_index2_lo': '/Users/jeremy/Documents/genomes/hs1.hg38.all.chain.gz'  # path to chainfile linking bowtie2_index to the index used for alignment in the bam file.
+},
+    'version': '1.1'
 }
 
 

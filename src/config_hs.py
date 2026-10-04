@@ -58,8 +58,10 @@ CONFIG = {
         'exclude_files_with_many_insertions': 1_000_000, #exclude files with more than this number of insertions. No single-leaf insertions of these files can be identified.
         'samtools_executable': '/opt/homebrew/bin/samtools', #path to bowtie2 executable
         'bowtie2_executable': '/opt/homebrew/bin/bowtie2', #path to bowtie2 executable
-        'bowtie2_index': '/Users/jeremy/Documents/genomes/bowtie2_indices/hs1' #path to bowtie2 index
-    },
+        'bowtie2_index': '/Users/jeremy/Documents/genomes/bowtie2_indices/hs1', #path to bowtie2 index
+        'bowtie2_index2': '/Users/jeremy/Documents/genomes/bowtie2_indices/hs1',  # path to bowtie2 index
+        'bowtie2_index2_lo': '/Users/jeremy/Documents/genomes/hs1.hg38.all.chain.gz'  # path to chainfile linking bowtie2_index to the index used for alignment in the bam file.
+},
     'version': '1.1'
 }
 

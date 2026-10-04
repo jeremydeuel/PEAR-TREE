@@ -73,6 +73,8 @@ from typing import Tuple, List, Dict
 from polyABreakpoint import PolyABreakpoint
 DEBUG = True #print debug messages
 
+BARCODE_LENGTH = 6
+
 class Discovery:
     def __init__(self):
         # dicts holding temprary breakpoints per seqname
@@ -134,7 +136,7 @@ class Discovery:
         print(Breakpoint.stats)
 
     def add_breakpoint(self, side: int, breakpoint: int, qname: str, clipped_seq: str, unclipped_seq: str, is_read1: bool,
-                       is_forward: bool, exclude_flag: bool, is_precise: bool = True) -> None:  # this function has side effects
+                       is_forward: bool, exclude_flag: bool, barcode: str, is_precise: bool = True) -> None:  # this function has side effects
         """
         side = CLIP_LEFT (clipped part on left hand side, usually 3' end of insertion)
              = CLIP_RIGHT (right hand side, usually 5' end of insertion)
@@ -151,7 +153,7 @@ class Discovery:
         """
         #if len(clipped_seq) < CONFIG['discovery']['min_clip_len']:
         #    return
-        bp = Breakpoint(side, self.reference_name, breakpoint, qname, clipped_seq.upper(), unclipped_seq.upper(), is_read1, is_forward, exclude_flag)
+        bp = Breakpoint(side, self.reference_name, breakpoint, qname, clipped_seq.upper(), unclipped_seq.upper(), is_read1, is_forward, barcode, exclude_flag)
         if not is_precise: #discordant mate
             bp.bp_precise = False
         self.temporary_breakpoints.append(bp)
@@ -166,6 +168,17 @@ class Discovery:
                 # determine if this read is a clipped read
                 if read.mapping_quality < CONFIG['discovery']['min_mapq']:
                     if b := PolyABreakpoint.findPolyA(read):
+                        if read.is_read1:
+                            if read.is_forward:
+                                barcode = read.query_sequence[:BARCODE_LENGTH]
+                            else:
+                                barcode = revcomp(read.query_sequence[-BARCODE_LENGTH:])
+                        else:
+                            if read.is_forward:
+                                barcode = revcomp(read.query_name[-BARCODE_LENGTH:])
+                            else:
+                                barcode = read.query_name[:BARCODE_LENGTH]
+                        b.barcode = barcode
                         self.polyA.append(b)
                         #print(f"found valid polyA in mapq={read.mapq} with sequence {str(b.clipped)}")
                     continue
@@ -187,7 +200,16 @@ class Discovery:
                     print(e)
                 clip = None
                 # find cruciform dna artefacts here
-
+                if read.is_read1:
+                    if read.is_forward:
+                        barcode = read.query_sequence[:BARCODE_LENGTH]
+                    else:
+                        barcode = revcomp(read.query_sequence[-BARCODE_LENGTH:])
+                else:
+                    if read.is_forward:
+                        barcode = revcomp(read.query_name[-BARCODE_LENGTH:])
+                    else:
+                        barcode = read.query_name[:BARCODE_LENGTH]
                 if left_class == pysam.CSOFT_CLIP and not right_class == pysam.CSOFT_CLIP:
                     clip = CLIP_LEFT
                 elif right_class == pysam.CSOFT_CLIP and not left_class == pysam.CSOFT_CLIP:
@@ -216,12 +238,12 @@ class Discovery:
                             self.add_breakpoint(clip, read.reference_start, read.query_name, \
                                                 QualitySeq(read.query_sequence[:left_len], read.query_qualities[:left_len]), \
                                                 QualitySeq(read.query_sequence[left_len:-right_len],read.query_qualities[left_len:-right_len]), \
-                                                read.is_read1, read.is_forward, exclude_flag)
+                                                read.is_read1, read.is_forward, exclude_flag, barcode)
                         else:
                             self.add_breakpoint(clip, read.reference_start, read.query_name, \
                                                 QualitySeq(read.query_sequence[:left_len],read.query_qualities[:left_len]), \
                                            QualitySeq(read.query_sequence[left_len:],read.query_qualities[left_len:]),\
-                                                read.is_read1, read.is_forward, exclude_flag)
+                                                read.is_read1, read.is_forward, exclude_flag, barcode)
                     elif clip is CLIP_RIGHT:
                         if is_adapter(read.query_sequence[-right_len:][:CONFIG['discovery']['min_clip_len']]):
                             continue
@@ -230,13 +252,13 @@ class Discovery:
                             self.add_breakpoint(clip, read.reference_end, read.query_name, \
                                                 QualitySeq(read.query_sequence[-right_len:],read.query_qualities[-right_len:]), \
                                            QualitySeq(read.query_sequence[left_len:-right_len], read.query_qualities[left_len:-right_len]), \
-                                                read.is_read1, read.is_forward, exclude_flag)
+                                                read.is_read1, read.is_forward, exclude_flag, barcode)
                         else:
                             # add_clip_stats(read.seq[-right_len:][:CONFIG['discovery']['min_clip_len']])
                             self.add_breakpoint(clip, read.reference_end, read.query_name, \
                                                 QualitySeq(read.query_sequence[-right_len:],read.query_qualities[-right_len:]),
                                            QualitySeq(read.query_sequence[:-right_len],read.query_qualities[:-right_len]), \
-                                                read.is_read1, read.is_forward, exclude_flag)
+                                                read.is_read1, read.is_forward, exclude_flag, barcode)
                 else: #check if there is a discordant mate
                     continue #dont do any of this
                     exclude_flag = False #no clipped bases, thus also not showing evidence of a cruciform dna piece
@@ -246,23 +268,23 @@ class Discovery:
                                 self.add_breakpoint(CLIP_RIGHT, read.reference_end, read.query_name,
                                                     QualitySeq('',[]),
                                                     QualitySeq(read.seq, read.query_qualities),
-                                                    read.is_read1, read.is_forward, exclude_flag, False)
+                                                    read.is_read1, read.is_forward, exclude_flag, barcode, False)
                             else:
                                 self.add_breakpoint(CLIP_LEFT, read.reference_start, read.query_name,
                                                     QualitySeq(read.seq, read.query_qualities),
                                                     QualitySeq('', []),
-                                                    read.is_read1, read.is_forward, exclude_flag, False)
+                                                    read.is_read1, read.is_forward, exclude_flag, barcode, False)
                         else:
                             if read.is_read1:
                                 self.add_breakpoint(CLIP_LEFT, read.reference_end, read.query_name,
                                                     QualitySeq(read.seq, read.query_qualities),
                                                     QualitySeq('', []),
-                                                    read.is_read1, read.is_forward, exclude_flag, False)
+                                                    read.is_read1, read.is_forward, exclude_flag, barcode, False)
                             else:
                                 self.add_breakpoint(CLIP_RIGHT, read.reference_start, read.query_name,
                                                     QualitySeq('', []),
                                                     QualitySeq(read.seq, read.query_qualities),
-                                                    read.is_read1, read.is_forward, exclude_flag, False)
+                                                    read.is_read1, read.is_forward, exclude_flag, barcode, False)
             # final cleanup
             self.cleanup()
 
@@ -456,7 +478,7 @@ class Discovery:
                 nO: int = 0
                 while iL < len(l) and iR < len(r):
                     tsd: int = r[iR].breakpoint-l[iL].breakpoint
-                    if tsd < 2:
+                    if tsd < (-40):
                         while iP < len(p) and p[iP].breakpoint - l[iL].breakpoint < 12:
                             iP += 1
                         if iP != len(p) and p[iP].breakpoint - l[iL].breakpoint < 120 and p[iP].clip is CLIP_RIGHT:

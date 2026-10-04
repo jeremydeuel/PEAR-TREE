@@ -1,0 +1,985 @@
+Job ID: 8225013
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:26:16
+CPU Efficiency: 19.81% of 02:12:35 core-walltime
+Job Wall-clock time: 00:26:31
+Memory Utilized: 1.98 GB
+Memory Efficiency: 12.36% of 16.00 GB
+Job ID: 8225014
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:42:57
+CPU Efficiency: 19.79% of 03:37:05 core-walltime
+Job Wall-clock time: 00:43:25
+Memory Utilized: 4.77 GB
+Memory Efficiency: 29.84% of 16.00 GB
+Job ID: 8225015
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:25:57
+CPU Efficiency: 19.81% of 02:11:00 core-walltime
+Job Wall-clock time: 00:26:12
+Memory Utilized: 1.72 GB
+Memory Efficiency: 10.74% of 16.00 GB
+Job ID: 8225016
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:24:44
+CPU Efficiency: 19.84% of 02:04:40 core-walltime
+Job Wall-clock time: 00:24:56
+Memory Utilized: 1.64 GB
+Memory Efficiency: 10.26% of 16.00 GB
+Job ID: 8225017
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:49:34
+CPU Efficiency: 19.75% of 04:10:55 core-walltime
+Job Wall-clock time: 00:50:11
+Memory Utilized: 6.57 GB
+Memory Efficiency: 41.08% of 16.00 GB
+Job ID: 8225018
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:44:40
+CPU Efficiency: 19.77% of 03:45:55 core-walltime
+Job Wall-clock time: 00:45:11
+Memory Utilized: 6.57 GB
+Memory Efficiency: 41.05% of 16.00 GB
+Job ID: 8225019
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:34:57
+CPU Efficiency: 19.73% of 02:57:10 core-walltime
+Job Wall-clock time: 00:35:26
+Memory Utilized: 3.45 GB
+Memory Efficiency: 21.58% of 16.00 GB
+Job ID: 8225020
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:33:09
+CPU Efficiency: 19.91% of 02:46:30 core-walltime
+Job Wall-clock time: 00:33:18
+Memory Utilized: 3.27 GB
+Memory Efficiency: 20.45% of 16.00 GB
+Job ID: 8225021
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:59:12
+CPU Efficiency: 19.92% of 04:57:10 core-walltime
+Job Wall-clock time: 00:59:26
+Memory Utilized: 8.99 GB
+Memory Efficiency: 56.20% of 16.00 GB
+Job ID: 8225022
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:46:39
+CPU Efficiency: 19.93% of 03:54:05 core-walltime
+Job Wall-clock time: 00:46:49
+Memory Utilized: 6.61 GB
+Memory Efficiency: 41.34% of 16.00 GB
+Job ID: 8225023
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:44:56
+CPU Efficiency: 19.93% of 03:45:25 core-walltime
+Job Wall-clock time: 00:45:05
+Memory Utilized: 6.03 GB
+Memory Efficiency: 37.69% of 16.00 GB
+Job ID: 8225024
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:34:36
+CPU Efficiency: 19.89% of 02:54:00 core-walltime
+Job Wall-clock time: 00:34:48
+Memory Utilized: 3.80 GB
+Memory Efficiency: 23.76% of 16.00 GB
+Job ID: 8225025
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:57:21
+CPU Efficiency: 19.94% of 04:47:40 core-walltime
+Job Wall-clock time: 00:57:32
+Memory Utilized: 8.84 GB
+Memory Efficiency: 55.27% of 16.00 GB
+Job ID: 8225026
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:53:07
+CPU Efficiency: 19.93% of 04:26:30 core-walltime
+Job Wall-clock time: 00:53:18
+Memory Utilized: 7.85 GB
+Memory Efficiency: 49.07% of 16.00 GB
+Job ID: 8225027
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:51:13
+CPU Efficiency: 19.69% of 04:20:10 core-walltime
+Job Wall-clock time: 00:52:02
+Memory Utilized: 7.37 GB
+Memory Efficiency: 46.07% of 16.00 GB
+Job ID: 8225028
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:45:38
+CPU Efficiency: 19.73% of 03:51:15 core-walltime
+Job Wall-clock time: 00:46:15
+Memory Utilized: 5.47 GB
+Memory Efficiency: 34.19% of 16.00 GB
+Job ID: 8225029
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:52:49
+CPU Efficiency: 19.74% of 04:27:30 core-walltime
+Job Wall-clock time: 00:53:30
+Memory Utilized: 7.68 GB
+Memory Efficiency: 48.00% of 16.00 GB
+Job ID: 8225030
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:49:01
+CPU Efficiency: 19.71% of 04:08:40 core-walltime
+Job Wall-clock time: 00:49:44
+Memory Utilized: 6.87 GB
+Memory Efficiency: 42.97% of 16.00 GB
+Job ID: 8225031
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:24:38
+CPU Efficiency: 19.85% of 02:04:05 core-walltime
+Job Wall-clock time: 00:24:49
+Memory Utilized: 2.28 GB
+Memory Efficiency: 14.25% of 16.00 GB
+Job ID: 8225032
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:44:25
+CPU Efficiency: 19.83% of 03:44:00 core-walltime
+Job Wall-clock time: 00:44:48
+Memory Utilized: 5.53 GB
+Memory Efficiency: 34.55% of 16.00 GB
+Job ID: 8225033
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:58:07
+CPU Efficiency: 19.71% of 04:54:55 core-walltime
+Job Wall-clock time: 00:58:59
+Memory Utilized: 8.01 GB
+Memory Efficiency: 50.03% of 16.00 GB
+Job ID: 8225034
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:51:23
+CPU Efficiency: 19.74% of 04:20:20 core-walltime
+Job Wall-clock time: 00:52:04
+Memory Utilized: 7.62 GB
+Memory Efficiency: 47.62% of 16.00 GB
+Job ID: 8225035
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 01:02:13
+CPU Efficiency: 19.74% of 05:15:10 core-walltime
+Job Wall-clock time: 01:03:02
+Memory Utilized: 9.83 GB
+Memory Efficiency: 61.45% of 16.00 GB
+Job ID: 8225036
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:38:53
+CPU Efficiency: 19.80% of 03:16:25 core-walltime
+Job Wall-clock time: 00:39:17
+Memory Utilized: 5.06 GB
+Memory Efficiency: 31.60% of 16.00 GB
+Job ID: 8225037
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:37:04
+CPU Efficiency: 19.91% of 03:06:10 core-walltime
+Job Wall-clock time: 00:37:14
+Memory Utilized: 3.71 GB
+Memory Efficiency: 23.20% of 16.00 GB
+Job ID: 8225038
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:35:34
+CPU Efficiency: 19.81% of 02:59:35 core-walltime
+Job Wall-clock time: 00:35:55
+Memory Utilized: 4.49 GB
+Memory Efficiency: 28.09% of 16.00 GB
+Job ID: 8225039
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:44:08
+CPU Efficiency: 19.67% of 03:44:25 core-walltime
+Job Wall-clock time: 00:44:53
+Memory Utilized: 5.81 GB
+Memory Efficiency: 36.31% of 16.00 GB
+Job ID: 8225040
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:45:56
+CPU Efficiency: 19.68% of 03:53:25 core-walltime
+Job Wall-clock time: 00:46:41
+Memory Utilized: 6.23 GB
+Memory Efficiency: 38.92% of 16.00 GB
+Job ID: 8225041
+Cluster: csd3
+User/Group: jd862/jd862
+State: RUNNING
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:00:00
+CPU Efficiency: 0.00% of 05:36:00 core-walltime
+Job Wall-clock time: 01:07:12
+Memory Utilized: 0.00 MB (estimated maximum)
+Memory Efficiency: 0.00% of 16.00 GB (16.00 GB/node)
+WARNING: Efficiency statistics may be misleading for RUNNING jobs.
+Job ID: 8225042
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:30:07
+CPU Efficiency: 19.80% of 02:32:05 core-walltime
+Job Wall-clock time: 00:30:25
+Memory Utilized: 3.97 GB
+Memory Efficiency: 24.79% of 16.00 GB
+Job ID: 8225043
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:48:52
+CPU Efficiency: 19.86% of 04:06:05 core-walltime
+Job Wall-clock time: 00:49:13
+Memory Utilized: 6.65 GB
+Memory Efficiency: 41.54% of 16.00 GB
+Job ID: 8225044
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:45:42
+CPU Efficiency: 19.88% of 03:49:55 core-walltime
+Job Wall-clock time: 00:45:59
+Memory Utilized: 5.79 GB
+Memory Efficiency: 36.17% of 16.00 GB
+Job ID: 8225045
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:59:33
+CPU Efficiency: 19.83% of 05:00:20 core-walltime
+Job Wall-clock time: 01:00:04
+Memory Utilized: 8.73 GB
+Memory Efficiency: 54.59% of 16.00 GB
+Job ID: 8225046
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:47:23
+CPU Efficiency: 19.89% of 03:58:15 core-walltime
+Job Wall-clock time: 00:47:39
+Memory Utilized: 6.95 GB
+Memory Efficiency: 43.45% of 16.00 GB
+Job ID: 8225047
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:58:41
+CPU Efficiency: 19.81% of 04:56:15 core-walltime
+Job Wall-clock time: 00:59:15
+Memory Utilized: 8.71 GB
+Memory Efficiency: 54.42% of 16.00 GB
+Job ID: 8225048
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:46:30
+CPU Efficiency: 19.88% of 03:53:55 core-walltime
+Job Wall-clock time: 00:46:47
+Memory Utilized: 6.92 GB
+Memory Efficiency: 43.27% of 16.00 GB
+Job ID: 8225049
+Cluster: csd3
+User/Group: jd862/jd862
+State: RUNNING
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:00:00
+CPU Efficiency: 0.00% of 05:36:00 core-walltime
+Job Wall-clock time: 01:07:12
+Memory Utilized: 0.00 MB (estimated maximum)
+Memory Efficiency: 0.00% of 16.00 GB (16.00 GB/node)
+WARNING: Efficiency statistics may be misleading for RUNNING jobs.
+Job ID: 8225050
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:42:11
+CPU Efficiency: 19.87% of 03:32:20 core-walltime
+Job Wall-clock time: 00:42:28
+Memory Utilized: 5.79 GB
+Memory Efficiency: 36.18% of 16.00 GB
+Job ID: 8225051
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:44:41
+CPU Efficiency: 19.87% of 03:44:50 core-walltime
+Job Wall-clock time: 00:44:58
+Memory Utilized: 6.31 GB
+Memory Efficiency: 39.46% of 16.00 GB
+Job ID: 8225052
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:49:39
+CPU Efficiency: 19.89% of 04:09:40 core-walltime
+Job Wall-clock time: 00:49:56
+Memory Utilized: 6.94 GB
+Memory Efficiency: 43.35% of 16.00 GB
+Job ID: 8225053
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:48:04
+CPU Efficiency: 19.93% of 04:01:10 core-walltime
+Job Wall-clock time: 00:48:14
+Memory Utilized: 6.86 GB
+Memory Efficiency: 42.88% of 16.00 GB
+Job ID: 8225054
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:57:00
+CPU Efficiency: 19.94% of 04:45:55 core-walltime
+Job Wall-clock time: 00:57:11
+Memory Utilized: 8.25 GB
+Memory Efficiency: 51.56% of 16.00 GB
+Job ID: 8225055
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:44:55
+CPU Efficiency: 19.92% of 03:45:30 core-walltime
+Job Wall-clock time: 00:45:06
+Memory Utilized: 6.47 GB
+Memory Efficiency: 40.44% of 16.00 GB
+Job ID: 8225056
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:28:48
+CPU Efficiency: 19.90% of 02:24:45 core-walltime
+Job Wall-clock time: 00:28:57
+Memory Utilized: 2.85 GB
+Memory Efficiency: 17.79% of 16.00 GB
+Job ID: 8225057
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:52:08
+CPU Efficiency: 19.92% of 04:21:45 core-walltime
+Job Wall-clock time: 00:52:21
+Memory Utilized: 7.75 GB
+Memory Efficiency: 48.42% of 16.00 GB
+Job ID: 8225058
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:57:52
+CPU Efficiency: 19.91% of 04:50:35 core-walltime
+Job Wall-clock time: 00:58:07
+Memory Utilized: 9.04 GB
+Memory Efficiency: 56.49% of 16.00 GB
+Job ID: 8225059
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:52:36
+CPU Efficiency: 19.92% of 04:24:00 core-walltime
+Job Wall-clock time: 00:52:48
+Memory Utilized: 8.36 GB
+Memory Efficiency: 52.26% of 16.00 GB
+Job ID: 8225060
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:55:23
+CPU Efficiency: 19.93% of 04:37:50 core-walltime
+Job Wall-clock time: 00:55:34
+Memory Utilized: 9.12 GB
+Memory Efficiency: 56.97% of 16.00 GB
+Job ID: 8225061
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:38:52
+CPU Efficiency: 19.89% of 03:15:25 core-walltime
+Job Wall-clock time: 00:39:05
+Memory Utilized: 4.55 GB
+Memory Efficiency: 28.45% of 16.00 GB
+Job ID: 8225062
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:47:48
+CPU Efficiency: 19.90% of 04:00:10 core-walltime
+Job Wall-clock time: 00:48:02
+Memory Utilized: 7.21 GB
+Memory Efficiency: 45.05% of 16.00 GB
+Job ID: 8225063
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:41:37
+CPU Efficiency: 19.88% of 03:29:20 core-walltime
+Job Wall-clock time: 00:41:52
+Memory Utilized: 5.31 GB
+Memory Efficiency: 33.20% of 16.00 GB
+Job ID: 8225064
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:56:15
+CPU Efficiency: 19.81% of 04:44:00 core-walltime
+Job Wall-clock time: 00:56:48
+Memory Utilized: 8.82 GB
+Memory Efficiency: 55.13% of 16.00 GB
+Job ID: 8225065
+Cluster: csd3
+User/Group: jd862/jd862
+State: RUNNING
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:00:00
+CPU Efficiency: 0.00% of 05:36:10 core-walltime
+Job Wall-clock time: 01:07:14
+Memory Utilized: 0.00 MB (estimated maximum)
+Memory Efficiency: 0.00% of 16.00 GB (16.00 GB/node)
+WARNING: Efficiency statistics may be misleading for RUNNING jobs.
+Job ID: 8225066
+Cluster: csd3
+User/Group: jd862/jd862
+State: RUNNING
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:00:00
+CPU Efficiency: 0.00% of 05:36:10 core-walltime
+Job Wall-clock time: 01:07:14
+Memory Utilized: 0.00 MB (estimated maximum)
+Memory Efficiency: 0.00% of 16.00 GB (16.00 GB/node)
+WARNING: Efficiency statistics may be misleading for RUNNING jobs.
+Job ID: 8225067
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:51:07
+CPU Efficiency: 19.91% of 04:16:45 core-walltime
+Job Wall-clock time: 00:51:21
+Memory Utilized: 7.24 GB
+Memory Efficiency: 45.28% of 16.00 GB
+Job ID: 8225068
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:53:49
+CPU Efficiency: 19.90% of 04:30:25 core-walltime
+Job Wall-clock time: 00:54:05
+Memory Utilized: 8.39 GB
+Memory Efficiency: 52.45% of 16.00 GB
+Job ID: 8225069
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:59:57
+CPU Efficiency: 19.93% of 05:00:50 core-walltime
+Job Wall-clock time: 01:00:10
+Memory Utilized: 9.20 GB
+Memory Efficiency: 57.48% of 16.00 GB
+Job ID: 8225070
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:42:07
+CPU Efficiency: 19.89% of 03:31:45 core-walltime
+Job Wall-clock time: 00:42:21
+Memory Utilized: 5.79 GB
+Memory Efficiency: 36.20% of 16.00 GB
+Job ID: 8225071
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:41:08
+CPU Efficiency: 19.90% of 03:26:45 core-walltime
+Job Wall-clock time: 00:41:21
+Memory Utilized: 4.98 GB
+Memory Efficiency: 31.10% of 16.00 GB
+Job ID: 8225072
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:32:30
+CPU Efficiency: 19.87% of 02:43:35 core-walltime
+Job Wall-clock time: 00:32:43
+Memory Utilized: 4.11 GB
+Memory Efficiency: 25.68% of 16.00 GB
+Job ID: 8225073
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:48:50
+CPU Efficiency: 19.78% of 04:06:55 core-walltime
+Job Wall-clock time: 00:49:23
+Memory Utilized: 6.86 GB
+Memory Efficiency: 42.86% of 16.00 GB
+Job ID: 8225074
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:27:42
+CPU Efficiency: 19.86% of 02:19:30 core-walltime
+Job Wall-clock time: 00:27:54
+Memory Utilized: 2.60 GB
+Memory Efficiency: 16.27% of 16.00 GB
+Job ID: 8225075
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:31:03
+CPU Efficiency: 19.86% of 02:36:20 core-walltime
+Job Wall-clock time: 00:31:16
+Memory Utilized: 3.05 GB
+Memory Efficiency: 19.07% of 16.00 GB
+Job ID: 8225076
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:51:37
+CPU Efficiency: 19.79% of 04:20:50 core-walltime
+Job Wall-clock time: 00:52:10
+Memory Utilized: 7.29 GB
+Memory Efficiency: 45.54% of 16.00 GB
+Job ID: 8225077
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:51:05
+CPU Efficiency: 19.81% of 04:17:50 core-walltime
+Job Wall-clock time: 00:51:34
+Memory Utilized: 6.74 GB
+Memory Efficiency: 42.13% of 16.00 GB
+Job ID: 8225078
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 01:00:52
+CPU Efficiency: 19.84% of 05:06:50 core-walltime
+Job Wall-clock time: 01:01:22
+Memory Utilized: 9.02 GB
+Memory Efficiency: 56.38% of 16.00 GB
+Job ID: 8225079
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:52:26
+CPU Efficiency: 19.78% of 04:25:05 core-walltime
+Job Wall-clock time: 00:53:01
+Memory Utilized: 7.78 GB
+Memory Efficiency: 48.64% of 16.00 GB
+Job ID: 8225080
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 01:03:01
+CPU Efficiency: 19.86% of 05:17:20 core-walltime
+Job Wall-clock time: 01:03:28
+Memory Utilized: 9.65 GB
+Memory Efficiency: 60.30% of 16.00 GB
+Job ID: 8225081
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 01:00:28
+CPU Efficiency: 19.83% of 05:05:00 core-walltime
+Job Wall-clock time: 01:01:00
+Memory Utilized: 9.50 GB
+Memory Efficiency: 59.35% of 16.00 GB
+Job ID: 8225082
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:40:26
+CPU Efficiency: 19.73% of 03:24:55 core-walltime
+Job Wall-clock time: 00:40:59
+Memory Utilized: 3.44 GB
+Memory Efficiency: 21.51% of 16.00 GB
+Job ID: 8225083
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:54:11
+CPU Efficiency: 19.63% of 04:36:05 core-walltime
+Job Wall-clock time: 00:55:13
+Memory Utilized: 7.17 GB
+Memory Efficiency: 44.83% of 16.00 GB
+Job ID: 8225084
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:58:36
+CPU Efficiency: 19.63% of 04:58:30 core-walltime
+Job Wall-clock time: 00:59:42
+Memory Utilized: 8.45 GB
+Memory Efficiency: 52.84% of 16.00 GB
+Job ID: 8225085
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:45:44
+CPU Efficiency: 19.69% of 03:52:15 core-walltime
+Job Wall-clock time: 00:46:27
+Memory Utilized: 6.91 GB
+Memory Efficiency: 43.19% of 16.00 GB
+Job ID: 8225086
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:55:58
+CPU Efficiency: 19.65% of 04:44:45 core-walltime
+Job Wall-clock time: 00:56:57
+Memory Utilized: 8.30 GB
+Memory Efficiency: 51.88% of 16.00 GB
+Job ID: 8225087
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:46:59
+CPU Efficiency: 19.87% of 03:56:25 core-walltime
+Job Wall-clock time: 00:47:17
+Memory Utilized: 6.65 GB
+Memory Efficiency: 41.56% of 16.00 GB
+Job ID: 8225088
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:49:35
+CPU Efficiency: 19.88% of 04:09:25 core-walltime
+Job Wall-clock time: 00:49:53
+Memory Utilized: 7.27 GB
+Memory Efficiency: 45.41% of 16.00 GB
+Job ID: 8225089
+Cluster: csd3
+User/Group: jd862/jd862
+State: RUNNING
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:00:00
+CPU Efficiency: 0.00% of 05:36:20 core-walltime
+Job Wall-clock time: 01:07:16
+Memory Utilized: 0.00 MB (estimated maximum)
+Memory Efficiency: 0.00% of 16.00 GB (16.00 GB/node)
+WARNING: Efficiency statistics may be misleading for RUNNING jobs.
+Job ID: 8225090
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:36:24
+CPU Efficiency: 19.84% of 03:03:30 core-walltime
+Job Wall-clock time: 00:36:42
+Memory Utilized: 3.28 GB
+Memory Efficiency: 20.50% of 16.00 GB
+Job ID: 8225091
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:57:38
+CPU Efficiency: 19.87% of 04:50:00 core-walltime
+Job Wall-clock time: 00:58:00
+Memory Utilized: 8.89 GB
+Memory Efficiency: 55.59% of 16.00 GB
+Job ID: 8225092
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:37:18
+CPU Efficiency: 19.86% of 03:07:50 core-walltime
+Job Wall-clock time: 00:37:34
+Memory Utilized: 3.35 GB
+Memory Efficiency: 20.94% of 16.00 GB
+Job ID: 8225093
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:53:22
+CPU Efficiency: 19.88% of 04:28:25 core-walltime
+Job Wall-clock time: 00:53:41
+Memory Utilized: 7.88 GB
+Memory Efficiency: 49.22% of 16.00 GB
+Job ID: 8225094
+Cluster: csd3
+User/Group: jd862/jd862
+State: RUNNING
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:00:00
+CPU Efficiency: 0.00% of 05:36:25 core-walltime
+Job Wall-clock time: 01:07:17
+Memory Utilized: 0.00 MB (estimated maximum)
+Memory Efficiency: 0.00% of 16.00 GB (16.00 GB/node)
+WARNING: Efficiency statistics may be misleading for RUNNING jobs.
+Job ID: 8225095
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:35:24
+CPU Efficiency: 19.87% of 02:58:10 core-walltime
+Job Wall-clock time: 00:35:38
+Memory Utilized: 3.29 GB
+Memory Efficiency: 20.55% of 16.00 GB
+Job ID: 8225096
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:45:04
+CPU Efficiency: 19.92% of 03:46:15 core-walltime
+Job Wall-clock time: 00:45:15
+Memory Utilized: 6.71 GB
+Memory Efficiency: 41.92% of 16.00 GB
+Job ID: 8225097
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:52:07
+CPU Efficiency: 19.69% of 04:24:40 core-walltime
+Job Wall-clock time: 00:52:56
+Memory Utilized: 7.70 GB
+Memory Efficiency: 48.16% of 16.00 GB
+Job ID: 8225098
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:44:54
+CPU Efficiency: 19.70% of 03:47:55 core-walltime
+Job Wall-clock time: 00:45:35
+Memory Utilized: 4.87 GB
+Memory Efficiency: 30.46% of 16.00 GB
+Job ID: 8225099
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 01:02:33
+CPU Efficiency: 19.71% of 05:17:20 core-walltime
+Job Wall-clock time: 01:03:28
+Memory Utilized: 8.07 GB
+Memory Efficiency: 50.46% of 16.00 GB
+Job ID: 8225100
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:51:14
+CPU Efficiency: 19.70% of 04:20:05 core-walltime
+Job Wall-clock time: 00:52:01
+Memory Utilized: 7.28 GB
+Memory Efficiency: 45.47% of 16.00 GB
+Job ID: 8225101
+Cluster: csd3
+User/Group: jd862/jd862
+State: COMPLETED (exit code 0)
+Nodes: 1
+Cores per node: 5
+CPU Utilized: 00:50:17
+CPU Efficiency: 19.70% of 04:15:15 core-walltime
+Job Wall-clock time: 00:51:03
+Memory Utilized: 7.19 GB
+Memory Efficiency: 44.91% of 16.00 GB

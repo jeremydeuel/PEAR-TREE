@@ -18,13 +18,13 @@
 
 import pysam
 from typing import Tuple
-from genotype_qscore import qscore, ARTEFACT, ALT_MATCH, REF_MATCH, RIGHT_TO_LEFT, LEFT_TO_RIGHT
+from genotype_qscore import qscore, ARTEFACT, ALT_MATCH, REF_MATCH, RIGHT_TO_LEFT, LEFT_TO_RIGHT, NO_COVERAGE
 from quality_seq import QualitySeq
+from revcomp import revcomp
 # define constants used to identify matching conditions
 MATCHES_WT = 2
 MATCHES_CLIP = 1
 MATCHES_NEITHER = -1
-NO_COVERAGE_OF_BREAKPOINT = 0
 HIGH_COVERAGE = -2
 
 DEBUG = True
@@ -33,8 +33,15 @@ class EvidenceRead:
     def __init__(self, read: pysam.AlignedRead):
         self.read = read
         self.cigar = self.read.cigartuples
-        self.left_genotype: Tuple[float, float, float] = 0,0,0 #ref, alt, art
-        self.right_genotype: Tuple[float, float, float] = 0,0,0
+        self.left_genotype = NO_COVERAGE #ref, alt, art
+        self.right_genotype= NO_COVERAGE
+        if self.read.is_reverse:
+            s = revcomp(self.read.query_sequence)
+        else:
+            s = self.read.query_sequence
+        self.barcode = s[:6] + s[-6:]
+
+
 
 
     def has_original_sequence_direction(self):
@@ -54,12 +61,9 @@ class EvidenceRead:
                     breakpoint_query = query
                     break
             if breakpoint_query is None:
-                self.left_genotype = 0,0,0
+                return
             self.left_genotype = qscore(QualitySeq(self.read.query_sequence[:breakpoint_query],self.read.query_qualities[:breakpoint_query]),
                           ref, alt, RIGHT_TO_LEFT)
-
-        else:
-            self.left_genotype = 0,0,0
 
     def qright(self, breakpoint: int, ref: str, alt: str):
         if breakpoint >= self.read.reference_start and breakpoint <= self.read.reference_end:
@@ -69,11 +73,9 @@ class EvidenceRead:
                     breakpoint_query = query+1
                     break
             if breakpoint_query is None:
-                self.right_genotype = 0,0,0
+                return
             self.right_genotype = qscore(QualitySeq(self.read.query_sequence[breakpoint_query:],self.read.query_qualities[breakpoint_query:]),
                           ref, alt, LEFT_TO_RIGHT)
-        else:
-            self.right_genotype = 0,0,0
 
     def __str__(self):
         return f"read {self.read.query_name}: right_gt={self.right_genotype}, left_gt={self.left_genotype}"

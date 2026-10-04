@@ -45,26 +45,26 @@ def combine_insertions(input_files, insertions_genotyping_file, combined_inserti
     print(f"intersecting insertions from {len(input_files)} files...")
     insertions = intersect_insertions(all_insertions)
     #remove insertions in regions with far too high count
-    bins = []
-    bin_range = 100
-    ins_cutoff = 4
-    for i in insertions:
-        bins.append((i.reference_name,int(i.right_pos/bin_range)*bin_range if i.right_pos is not None else int(i.left_pos/bin_range)*bin_range))
-    c = Counter(bins)
-    removed = 0
-    regions = 0
-    for (reference_name, bin), n in c.items():
-        clean_ins = []
-        if n>=ins_cutoff:
-            regions += 1
-            for i in insertions:
-                pos = i.right_pos if i.right_pos is not None else i.left_pos
-                if i.reference_name == reference_name and pos > bin - bin_range/2 and pos < bin + bin_range * 1.5:
-                    removed += 1
-                else:
-                    clean_ins.append(i)
-            insertions = clean_ins
-    print(f"filtering regions with very high insertion rate of {ins_cutoff} or higher per {bin_range} bases ,removed {removed} insertions in {regions} regions, {len(insertions)} insertions are remaining")
+    #bins = []
+    #bin_range = 100
+    #ins_cutoff = 8
+    #for i in insertions:
+    #    bins.append((i.reference_name,int(i.right_pos/bin_range)*bin_range if i.right_pos is not None else int(i.left_pos/bin_range)*bin_range))
+    #c = Counter(bins)
+    #removed = 0
+    #regions = 0
+    #for (reference_name, bin), n in c.items():
+    #    clean_ins = []
+    #    if n>=ins_cutoff:
+    #        regions += 1
+    #        for i in insertions:
+    #            pos = i.right_pos if i.right_pos is not None else i.left_pos
+    #            if i.reference_name == reference_name and pos > bin - bin_range/2 and pos < bin + bin_range * 1.5:
+    #                removed += 1
+    #            else:
+    #                clean_ins.append(i)
+    #        insertions = clean_ins
+    #print(f"filtering regions with very high insertion rate of {ins_cutoff} or higher per {bin_range} bases ,removed {removed} insertions in {regions} regions, {len(insertions)} insertions are remaining")
     print(f"writing summarised insertions fasta file {insertions_fasta}")
     with gzip.open(insertions_fasta, 'wt') as f:
         f.writelines(

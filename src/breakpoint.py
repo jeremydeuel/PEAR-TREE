@@ -9,7 +9,7 @@ from config import CONFIG
 from consensus import find_consensus
 class Breakpoint:
     def __init__(self, side: int, reference_name: str, breakpoint: int, query_name: str,
-                 clipped: QualitySeq, unclipped: QualitySeq, is_read1: bool, is_forward: bool, exclude: bool):
+                 clipped: QualitySeq, unclipped: QualitySeq, is_read1: bool, is_forward: bool, barcode: str, exclude: bool):
         self.exclude: bool = exclude
         self.is_forward: bool = is_forward
         self.is_read1: bool = is_read1
@@ -23,6 +23,7 @@ class Breakpoint:
         self.bp_precise: bool = True #marker if breakpoint is precise or not (discordant reads)
         self.mates: List[Tuple[bool, str]] | None = []
         self.mate_seqs: List = []
+        self.barcode = barcode
         self.n_reads: int = 1
 
     def __str__(self):
@@ -38,8 +39,8 @@ class Breakpoint:
             'clipped_failed': 0,
             'unclipped_failed': 0,
             'polymer': 0,
-            'passed': 0
-
+            'passed': 0,
+            'unique_reads': 0
         },
         CLIP_RIGHT: {
             'too_few': 0,
@@ -49,7 +50,8 @@ class Breakpoint:
             'clipped_failed': 0,
             'unclipped_failed': 0,
             'polymer': 0,
-            'passed': 0
+            'passed': 0,
+            'unique_reads': 0
 
         },
     }
@@ -66,7 +68,9 @@ class Breakpoint:
         if breakpoint.reference_name == '18' and abs(breakpoint.breakpoint-83460413)<40: return True
         if breakpoint.reference_name == '7' and abs(breakpoint.breakpoint-40606189)<40: return True
         if breakpoint.reference_name == '7' and abs(breakpoint.breakpoint-62347358)<40: return True
-        if breakpoint.reference_name == '3' and abs(breakpoint.breakpoint-108708290)<40: return True
+        if breakpoint.reference_name == '3' and abs(breakpoint.breakpoint-108708290)<40: return True #somatic
+        if breakpoint.reference_name == '1' and abs(breakpoint.breakpoint-160056733)<40: return True #somatic
+        if breakpoint.reference_name == '9' and abs(breakpoint.breakpoint-93225205)<40: return True
         return False
     @staticmethod
     def join(breakpoints: Iterable['Breakpoint']) -> 'Breakpoint':
@@ -159,7 +163,11 @@ class Breakpoint:
             return None
         mates = []
         deltas = []
+        barcodes = {}
         for bp in breakpoints:
+            if bp.query_name in barcodes.keys():
+                if barcodes[bp.query_name][0] and not bp.is_read1: continue
+            barcodes[bp.query_name] = bp.is_read1, bp.barcode
             if bp.has_mate:
                 mates.append((not bp.is_read1, bp.query_name))
             if not bp.bp_precise: continue #disjoint mates, useless for exact bp determination
@@ -205,9 +213,20 @@ class Breakpoint:
                 Breakpoint.stats[side]['polymer'] += 1
                 if Breakpoint.DEBUG_check_if_breakpoint_of_interest(breakpoints[0]): print(f"removing {'L' if side is CLIP_LEFT else 'R'} {best_bp}  breakpoint due to {n}-polymer at breakpoint: {str(query)} in {str(unclipped_cons)}")
                 return None
+
+        unique_reads = set(i[1] for i in barcodes.values())
+        if not len(unique_reads)>1:
+            if (side is CLIP_LEFT and clipped[:8] == 'TTTTTTTT') or (side is CLIP_RIGHT and clipped[:8] == 'AAAAAAAA'):
+                if Breakpoint.DEBUG_check_if_breakpoint_of_interest(breakpoints[0]): print(f"rescued {'L' if side is CLIP_LEFT else 'R'} {best_bp} with clip={clipped_cons} and unclipped={unclipped_cons} with only {len(barcodes)} since it is a polyA")
+                Breakpoint.stats[side]['rescued_pA'] += 1
+            else:
+                if Breakpoint.DEBUG_check_if_breakpoint_of_interest(breakpoints[0]): print(
+                f"removed {'L' if side is CLIP_LEFT else 'R'} {best_bp} with clip={clipped_cons} and unclipped={unclipped_cons} because only {len(barcodes)} barcode was collected.")
+                Breakpoint.stats[side]['unique_reads'] += 1
+                return
         Breakpoint.stats[side]['passed'] += 1
         if Breakpoint.DEBUG_check_if_breakpoint_of_interest(breakpoints[0]): print(f"passed {'L' if side is CLIP_LEFT else 'R'} {best_bp} with clip={clipped_cons} and unclipped={unclipped_cons} of {len(clipped)} reads.")
-        b = Breakpoint(side, reference_name, best_bp, None, clipped_cons, unclipped_cons, None, None, False)
+        b = Breakpoint(side, reference_name, best_bp, None, clipped_cons, unclipped_cons, None, None, None, False)
         b.mates = mates
         b.n_reads = len(clipped)
         return b

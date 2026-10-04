@@ -18,15 +18,20 @@
 
 import gzip
 import pysam
-from genotyping_evidence_read import EvidenceRead
+from genotyping_evidence_read import EvidenceRead, HIGH_COVERAGE, NO_COVERAGE
 from typing import Iterator, List
 from genotype_qscore import REF_MATCH, ALT_MATCH, ARTEFACT
 from math import log10
+from config import CONFIG
 
 GT_ARTEFACT = 'artefact'
 GT_WILDTYPE = 'wild-type'
 GT_HETEROZYGOUS = 'heterozygous'
 GT_HOMOZYGOUS = 'homozygous'
+GT_INSERTION = 'insertion?'
+GT_POSSIBLE_WILDTYPE = 'wild-type?'
+GT_UNKNOWN = 'NA'
+
 class Insertion:
     def __init__(self, name: str):
         self.name = name
@@ -69,8 +74,9 @@ class Insertion:
         start = min(self.left_pos, self.right_pos)-1
         end = max(self.left_pos, self.right_pos)+1
         # remove qname duplicates
+        done_qnames = set()
         for read in bam.fetch(self.chr, start, end):
-            if read.mapq < 40: continue
+            if read.mapq < 10: continue
             if read.is_secondary: continue
             if read.is_unmapped: continue
             if read.is_qcfail: continue
@@ -78,67 +84,64 @@ class Insertion:
             evi_read = EvidenceRead(read)
             if self.left_pos: evi_read.qleft(self.left_pos, self.left_ref, self.left_clipped)
             if self.right_pos: evi_read.qright(self.right_pos, self.right_ref, self.right_clipped)
+
             self.evidence_reads.append(evi_read)
         return
 
     def summarise_evidence(self):
         if not len(self.evidence_reads):
             print(f"omitting {self.name}: no reads found")
-            return GT_WILDTYPE, 0, 0
-        # calculate best call using likelihood ratios
-        q_art = 0
-        q_alt = 0
-        q_ref = 0
-        q_hom = 0
-        #print(f"evidence for {self.name}:")
+            return GT_UNKNOWN, 0, 0
+        barcodes = {}
+        for r in self.evidence_reads:
+            barcodes[r.read.query_name] = r.barcode #this is set to the barcode of the last read. it does actually not matter if this read is read1 or 2
+        left_alt = set()
+        left_ref = set()
+        right_alt = set()
+        right_ref = set()
+        left_art = set()
+        right_art = set()
         for er in self.evidence_reads:
-            left_q_ref, left_q_alt, left_q_art = er.left_genotype
-            right_q_ref, right_q_alt, right_q_art = er.right_genotype
-            if max(left_q_ref,left_q_alt) <= left_q_art:
-                q_art += left_q_art-max(left_q_ref, left_q_alt)
-                continue
-            if max(right_q_ref, right_q_alt) <= right_q_art:
-                q_art += right_q_art-max(right_q_ref, right_q_alt)
-                continue
-            if right_q_art > 0 and left_q_art > 0:
-                if right_q_ref >= right_q_alt and right_q_ref > 0:
-                    if left_q_ref >= left_q_alt and left_q_ref > 0:
-                        #double wt
-                        q_hom -= 1
-                        q_ref += right_q_ref-right_q_alt + left_q_ref-right_q_alt
-                    elif left_q_alt > 0:
-                        q_alt += left_q_alt-left_q_ref
-                        q_ref += right_q_ref-right_q_alt
-                elif right_q_alt > 0:
-                    if left_q_ref >= left_q_alt and left_q_ref > 0:
-                        q_alt += right_q_alt-right_q_ref
-                        q_ref += left_q_ref-left_q_alt
-                    elif left_q_alt > 0:
-                        #double alt, this is an artefact
-                        q_art += left_q_alt-left_q_ref + right_q_alt - right_q_ref
-            elif right_q_art > 0:
-                if right_q_ref >= right_q_alt and right_q_ref > 0:
-                    q_ref += right_q_ref-right_q_alt
-                elif right_q_alt > 0:
-                    q_alt += right_q_alt-right_q_ref
-            elif left_q_art > 0:
-                if left_q_ref >= left_q_alt and left_q_ref > 0:
-                    q_ref += left_q_ref-left_q_alt
-                elif left_q_alt > 0:
-                    q_alt += left_q_alt-left_q_ref
+            if er.left_genotype is REF_MATCH:
+                left_ref.add(barcodes[er.read.query_name])
+            elif er.left_genotype is ALT_MATCH:
+                left_alt.add(barcodes[er.read.query_name])
+            elif er.left_genotype is ARTEFACT:
+                left_art.add(barcodes[er.read.query_name])
+            if er.right_genotype is REF_MATCH:
+                right_ref.add(barcodes[er.read.query_name])
+            elif er.right_genotype is ALT_MATCH:
+                right_alt.add(barcodes[er.read.query_name])
+            elif er.left_genotype is ARTEFACT:
+                right_art.add(barcodes[er.read.query_name])
 
-        if q_art >= max(q_ref,q_alt):
-            return GT_ARTEFACT, q_art, max(q_ref, q_alt)
-        if q_alt > q_art:
-            if q_hom < 0:
-                if q_ref >= q_art:
-                    return GT_HETEROZYGOUS, q_alt, q_ref
-                else:
-                    return GT_ARTEFACT, q_art, max(q_alt, q_ref)
-            if q_alt >= q_ref:
-                return GT_HOMOZYGOUS, q_alt, q_ref
+        double_ref = left_ref & right_ref
+        double_alt = left_alt & right_alt
+
+        MAX_ARTEFACT_FRACTION = 0.2
+        # filter artefacts
+        good_reads = len(left_alt) + len(right_alt) + len(left_ref) + len(right_ref)
+        if len(left_art) > max(MAX_ARTEFACT_FRACTION*(len(left_alt) + len(left_ref)),1):
+            return GT_ARTEFACT, len(left_art)+len(right_art), good_reads
+        if len(right_art) > max(MAX_ARTEFACT_FRACTION*(len(right_alt) + len(right_ref)),1):
+            return GT_ARTEFACT, len(left_art)+len(right_art), good_reads
+        if len(left_art)+len(right_art) > max(1,good_reads * MAX_ARTEFACT_FRACTION):
+            return GT_ARTEFACT, len(left_art)+len(right_art), good_reads
+        if len(double_alt):
+            return GT_ARTEFACT, len(left_art)+len(right_art)+len(double_alt), good_reads-2*len(double_alt)
+
+        # specify insertions
+        if len(left_alt) and len(right_alt) and len(left_alt)+len(right_alt)>2:
+            if len(double_ref): return GT_HETEROZYGOUS, len(left_alt)+len(right_alt), len(left_ref)+len(right_ref)
             else:
-                return GT_HETEROZYGOUS, q_alt, q_ref
-        if q_ref > q_art:
-            return GT_WILDTYPE, q_ref, q_alt
-        return GT_ARTEFACT, 0, 0
+                if len(left_alt)+len(right_alt) < 0.5 * len(left_ref)+len(right_ref):
+                    return GT_HETEROZYGOUS, len(left_alt)+len(right_alt), len(left_ref)+len(right_ref)
+                else:
+                    return GT_HOMOZYGOUS, len(left_alt)+len(right_alt), len(left_ref)+len(right_ref)
+        if len(left_alt)>0 or len(right_alt)>0:
+            return GT_INSERTION, len(left_alt)+len(right_alt), len(left_ref) + len(right_ref)
+        if len(left_ref)>1 and len(right_ref)>1 and not len(left_alt) and not len(right_alt):
+            return GT_WILDTYPE, 0, len(left_ref) + len(right_ref)
+        elif len(left_ref) and len(right_ref) and not len(left_alt) and not len(right_alt):
+            return GT_POSSIBLE_WILDTYPE,  0, len(left_ref) + len(right_ref),
+        return GT_UNKNOWN, len(left_alt) + len(right_alt), len(left_ref)+ len(right_ref)

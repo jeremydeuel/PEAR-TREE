@@ -1,2 +1,8 @@
 /venv/
 /venv3.9/
+.DS_Store
+.idea/
+__pycache__/
+*.bai
+*.log
+test/genotypes/

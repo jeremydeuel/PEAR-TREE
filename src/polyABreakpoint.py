@@ -22,6 +22,7 @@ class PolyABreakpoint:
         self.firstInside: int|None= None #first base inside the RE
         self.firstOutside: int|None = None #first base outside the RE
         self.find_parts()
+        self.barcode = None
         assert self.polyA_len >= POLYA_CUTOFF, f"poly{'A' if self.polyA else 'T'} is {self.polyA_len}, should be at least {POLYA_CUTOFF}, seq = {read.query_sequence}"
 
         self.reference_name: str |None = None

@@ -50,8 +50,8 @@ def mc_process_insertion(input_queue: Queue, output_queue: Queue, bam_file: str)
             i.right_ref = right_ref
             i.left_ref = left_ref
             read_count = bam.count(i.chr, min(i.left_pos, i.right_pos), max(i.left_pos, i.right_pos)+1)
-            if read_count > CONFIG['genotyping']['reads_for_high_coverage']:
-                gt, score_gt, score_other = GT_ARTEFACT, 0, 0
+            if read_count > 10*CONFIG['genotyping']['reads_for_high_coverage']:
+                gt, score_gt, score_other = GT_ARTEFACT, read_count, -1
             else:
                 i.genotype(bam)
                 gt, score_gt, score_other = i.summarise_evidence()
@@ -67,7 +67,7 @@ def mc_output(output_queue: Queue, output_file: str, output_list_queue: Queue):
     output_buffer = {}
     output_list = []
     with gzip.open(output_file, 'wt') as out:
-        out.write('insertion\tgenotype\tscore_genotype\tscore_alternative\n')
+        out.write('insertion\tgenotype\talt_counts\tref_counts\n')
         while o := output_queue.get():
             if o is TERMINATION_SIGNAL:
                 return

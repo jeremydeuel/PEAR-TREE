@@ -5,8 +5,9 @@ searchstrings_file = 'searchstrings.txt'
 
 if __name__ == '__main__':
     found_stats = {}
-    for peartree_file in os.listdir("."):
-        if ".gz" in peartree_file:
+    for peartree_file in os.listdir("/Users/jeremy/Documents/spar/mouse/pear-tree/data/discovery"):
+
+        if "txt.gz" in peartree_file and "MD7180" in peartree_file:
             searchstrings = set()
             with open(searchstrings_file, 'r') as f:
                 for l in f:
@@ -16,7 +17,8 @@ if __name__ == '__main__':
                         start, end = pos.split("-")
                         searchstrings.add((seqname, int(end), int(start)))
             ident = set()
-            with gzip.open(peartree_file, 'rt') as f:
+            polyA = set()
+            with gzip.open(os.path.join("/Users/jeremy/Documents/spar/mouse/pear-tree/data/discovery",peartree_file), 'rt') as f:
                 for l in f:
                     l = l.strip()
                     if len(l):
@@ -25,7 +27,10 @@ if __name__ == '__main__':
                                 seqname, pos, side, clip = l[1:].split(":")
                             except Exception as e:
                                 continue #probably a quality string
-                            start, end = pos.split("-")
+                            try:
+                                start, end = pos.split("-")
+                            except Exception as e:
+                                continue
                             try:
                                 start = int(start)
                             except:
@@ -37,6 +42,11 @@ if __name__ == '__main__':
                                 end = None
                                 pass
                             ident.add((seqname, start, end))
+                            if start is None or end is None:
+                                polyA.add((seqname, start, end))
+                            else:
+                                if start <= end:
+                                    ident.add((seqname, start, end))
             searchstrings = set()
             found = 0
             not_found = 0
@@ -66,7 +76,7 @@ if __name__ == '__main__':
                             #print(f"  did not find {seqname}:{end}-{start}")
                             not_found += 1
                             found_stats[l][0] += 1
-            print(f"{peartree_file} found {100*found/(not_found+found):.0f}%, total {len(ident)} insertions")
+            print(f"{peartree_file} found {100*found/(not_found+found):.0f}%, total {len(ident)} insertions, thereof {len(polyA)} are polyA and {len(ident)-len(polyA)} are not.")
     print(f"\nsensitivity stats:")
     for insertion, (not_found, found, polyA) in found_stats.items():
         print(f"{insertion}: {found}/{not_found+found} = {100*found/(not_found+found):.0f}%, thereof {100*polyA/found if found>0 else 0:.0f}% as polyA rescues.")
