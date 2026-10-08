@@ -2,6 +2,7 @@
 
 import { h, fmtInt, fmtNum, initTooltip, debounce, elementKey } from "./util.js";
 import * as api from "./api.js";
+import { renderTreePage } from "./treeview.js";
 import { header, site400, window40k, clipCard, discordant, annotationTable, somaticTable } from "./views.js";
 
 const $main = document.getElementById("main");
@@ -30,6 +31,7 @@ function parseHash() {
   for (const k of ["q", "cls", "call", "min_carriers", "reviewed", "somatic", "sort"]) if (p.get(k)) filters[k] = p.get(k);
   const offset = +(p.get("offset") || 0);
   if (path.startsWith("locus/")) return { view: "locus", id: decodeURIComponent(path.slice(6)), filters };
+  if (path === "tree") return { view: "tree", filters };
   return { view: "list", filters, offset };
 }
 export function go(view, id, filters, offset) {
@@ -43,6 +45,7 @@ function setStatus(text, cls = "") { $status.textContent = text; $status.classNa
 async function route() {
   state.route = parseHash();
   if (state.route.view === "locus") await showLocus(state.route.id, state.route.filters);
+  else if (state.route.view === "tree") await showTree();
   else await showList(state.route.filters, state.route.offset || 0);
 }
 
@@ -56,6 +59,7 @@ function renderNav() {
     h("span", { class: "muted" }, state.meta ? `${state.meta.patient} · ${state.meta.assembly} · ${fmtInt(state.meta.n_loci)} loci` : ""),
     api.isFixture() ? h("span", { class: "pill warn", "data-tip": window.__apiError ? `API error: ${window.__apiError}` : "?fixture=1" }, "FIXTURE MODE") : null,
     activeFilterChips(r.filters || {}),
+    h("a", { class: "navlink", href: "#/tree", "data-tip": "phylogeny with the reviewed insertions + TP53 clades (t)" }, "tree"),
     state.meta?.somatic ? h("a", { class: "navlink", href: "#/list?somatic=all", "data-tip": "only the loci of <P>.somatic.xlsx (s)" }, `somatic (${state.meta.somatic.n})`) : null,
     h("span", { class: "spacer" }),
     isLocus ? [
@@ -71,6 +75,15 @@ function activeFilterChips(f) {
   const ks = Object.entries(f).filter(([, v]) => v);
   if (!ks.length) return null;
   return h("span", { class: "chips" }, ks.map(([k, v]) => h("span", { class: "chip" }, `${k}=${v}`)));
+}
+
+// ------------------------------------------------------------------ tree view
+async function showTree() {
+  ++state.token;
+  state.locus = null;
+  renderNav();
+  // keep the reviewed-only filter so prev/next on the opened locus walks the reviewed loci
+  await renderTreePage($main, (id) => go("locus", id, { reviewed: "yes" }), setStatus);
 }
 
 // ------------------------------------------------------------------ list view
@@ -257,7 +270,7 @@ function errorBox(e, id) {
 }
 
 const HELP = [["j / →", "next locus"], ["k / ←", "previous locus"], ["1 / 2 / 3", "verdict TP / FP / unsure"], ["0", "clear verdict"],
-  ["n", "focus note (Ctrl+Enter saves)"], ["g", "collapse transcripts to genes"], ["l", "back to list"], ["s", "somatic-xlsx loci only"],
+  ["n", "focus note (Ctrl+Enter saves)"], ["g", "collapse transcripts to genes"], ["l", "back to list"], ["s", "somatic-xlsx loci only"], ["t", "phylogeny with reviewed insertions"],
   ["list: j / k, Enter", "move selection, open"], ["?", "toggle this help"]];
 function toggleHelp() {
   const ex = document.getElementById("help");
@@ -277,6 +290,8 @@ document.addEventListener("keydown", (e) => {
   const k = e.key;
   if (k === "?") { toggleHelp(); return; }
   if (k === "Escape") { document.getElementById("help")?.remove(); return; }
+  if (k === "t") { location.hash = "#/tree"; return; }
+  if (r.view === "tree") { if (k === "l") go("list", null, {}, 0); else if (k === "s" && state.meta?.somatic) go("list", null, { somatic: "all" }, 0); return; }
   if (r.view === "list") {
     if (k === "j" || k === "ArrowDown") { e.preventDefault(); moveListSel(1); }
     else if (k === "k" || k === "ArrowUp") { e.preventDefault(); moveListSel(-1); }

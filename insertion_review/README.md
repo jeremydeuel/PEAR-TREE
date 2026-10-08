@@ -30,4 +30,8 @@ Somatic filter: list `somatic = all tiers / tier X` (or nav link / key `s`) show
 (sheet `somatic`, in xlsx order), including combined-only loci; each page shows the tier and the full xlsx row.
 Needs openpyxl in the venv.
 
-Tests: `venv/bin/python tests/test_genome.py`, `tests/test_align.py`, `tests/test_data.py`.
+Tree page (`#/tree`, nav link or key `t`): the patient tree (`patients/*/<P>/<P>.tree`) with every reviewed
+insertion (TP by default; unsure/FP toggles) on the branch above its carriers' MRCA (joint.tsv carriers, else the
+somatic xlsx), non-monophyletic carrier sets flagged, and the TP53 clades from ~/Documents/TP53_HSPC_trees/index.tsv shaded.
+
+Tests: `venv/bin/python tests/test_genome.py`, `tests/test_align.py`, `tests/test_data.py`, `tests/test_tree.py`.

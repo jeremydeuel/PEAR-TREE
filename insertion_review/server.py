@@ -145,6 +145,12 @@ def create_app(results_dir, cfg=config.DEFAULT, warm=True, prefetch=True):
             pre.submit(_safe, cache.get, next_id)
         return jsonify(obj)
 
+    @app.get("/api/tree")
+    def tree_view():
+        from . import tree
+        v = [x for x in (request.args.get("verdicts") or "TP").split(",") if x]
+        return jsonify(tree.build(ds, verdicts=v, cfg=cfg))
+
     @app.post("/api/review/<path:locus_id>")
     def review(locus_id):
         if not ds.has(locus_id):

@@ -250,3 +250,29 @@ html, body { overflow-x: hidden; }   /* wide content scrolls inside its own pane
 .sw.hit-cmate { background: var(--h-cmate); }
 .hit-cmate path { fill: var(--h-cmate); opacity: .7; }
 .rte-warn { margin: 4px 0 6px; padding: 4px 8px; border-left: 3px solid var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+
+/* ---- tree page */
+svg.tree { font: 10px var(--mono); }
+.tree-edges line { stroke: var(--fg); stroke-width: 1; }
+.tip-labels text { fill: var(--muted); }
+.tip-labels text.carrier-tip { fill: var(--fg); font-weight: 700; }
+.tip-labels text.tp53-tip { fill: var(--bad); }
+.tp53-band { fill: color-mix(in srgb, var(--bad) 12%, transparent); stroke: var(--bad); stroke-width: 1; }
+.tp53-band.noncoding { stroke-dasharray: 4 3; fill: color-mix(in srgb, var(--bad) 6%, transparent); }
+.tp53-label { fill: var(--bad); font-weight: 700; font-size: 10px; }
+.sw.tp53-sw { background: color-mix(in srgb, var(--bad) 25%, transparent); border: 1px solid var(--bad); }
+.pill.tp53 { background: color-mix(in srgb, var(--bad) 15%, transparent); color: var(--bad); }
+.ins-mk { cursor: pointer; stroke: var(--card); stroke-width: 1.2; }
+.ins-mk.el-fill-L1 { fill: var(--c-L1); } .ins-mk.el-fill-Alu { fill: var(--c-Alu); } .ins-mk.el-fill-SVA { fill: var(--c-SVA); }
+.ins-mk.el-fill-ERV { fill: var(--c-ERV); } .ins-mk.el-fill-other { fill: var(--c-other); }
+.ins-mk.v-unsure { fill-opacity: .35; stroke: var(--fg); stroke-width: 1; }
+path.ins-mk.v-FP { fill: none; stroke-width: 2.2; }
+path.ins-mk.v-FP.el-fill-L1 { stroke: var(--c-L1); } path.ins-mk.v-FP.el-fill-Alu { stroke: var(--c-Alu); }
+path.ins-mk.v-FP.el-fill-SVA { stroke: var(--c-SVA); } path.ins-mk.v-FP.el-fill-other { stroke: var(--c-other); }
+circle.ins-mk.nonmono { stroke: var(--warn); stroke-width: 2.5; }
+.ins-label { fill: var(--fg); cursor: pointer; }
+.ins-label:hover { text-decoration: underline; }
+.ins-leader { stroke: var(--line); stroke-width: .7; stroke-dasharray: 2 2; }
+.scalebar { stroke: var(--fg); stroke-width: 1.5; } .scale-txt { fill: var(--muted); }
+.tree-controls { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+tr.clickrow { cursor: pointer; } tr.clickrow:hover { background: var(--line2); }

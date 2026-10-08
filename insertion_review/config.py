@@ -17,6 +17,8 @@ class Config:
     gtf: Path = REFS / "hs1.ncbiRefSeq.gtf.gz"
     rte_library: Path = REPO / "resources" / "rte_library"
     prepared_dir: Path = REFS / "prepared"
+    patients_dir: Path = REPO / "patients"            # patients/<organ>/<P>/<P>.tree
+    tp53_index: Path = Path.home() / "Documents" / "TP53_HSPC_trees" / "index.tsv"
     view400: int = 400
     view40k: int = 40_000
     clip_window: int = 20_000

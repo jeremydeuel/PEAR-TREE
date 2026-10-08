@@ -671,6 +671,13 @@ class Dataset:
             return (None, ids[0] if ids else None, None, len(ids))
         return (ids[i - 1] if i > 0 else None, ids[i + 1] if i + 1 < len(ids) else None, i, len(ids))
 
+    def reviews(self, verdicts=None) -> list[dict]:
+        """Reviewed loci (verdict in `verdicts`, default any non-empty), oldest first."""
+        con = self._con()
+        rows = con.execute("SELECT locus, verdict, note, updated FROM rv.reviews WHERE verdict != '' "
+                           "ORDER BY updated").fetchall()
+        return [dict(r) for r in rows if not verdicts or r["verdict"] in verdicts]
+
     def get_somatic(self, locus_id) -> dict | None:
         """The locus's row of <P>.somatic.xlsx (all columns), or None."""
         r = self._con().execute("SELECT row_json FROM so.somatic WHERE locus=?", (locus_id,)).fetchone()
