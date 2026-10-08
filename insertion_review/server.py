@@ -13,7 +13,7 @@ from werkzeug.exceptions import HTTPException
 from . import config
 
 STATIC = Path(__file__).resolve().parent / "static"
-FILTERS = ("q", "cls", "call", "min_carriers", "reviewed", "sort")
+FILTERS = ("q", "cls", "call", "min_carriers", "reviewed", "sort", "somatic")
 
 
 class LocusCache:
@@ -138,7 +138,8 @@ def create_app(results_dir, cfg=config.DEFAULT, warm=True, prefetch=True):
         obj = dict(cache.get(locus_id))
         prev_id, next_id, idx, total = ds.neighbours(locus_id, **f)
         obj.update(prev_id=prev_id, next_id=next_id, index=idx, total=total,
-                   review=ds.get_review(locus_id) or {"verdict": "", "note": ""})
+                   review=ds.get_review(locus_id) or {"verdict": "", "note": ""},
+                   somatic=ds.get_somatic(locus_id))
         obj["timings"] = dict(obj.get("timings", {}), request_ms=round((time.time() - t) * 1000), cached=cached)
         if prefetch and next_id and not cache.has(next_id):
             pre.submit(_safe, cache.get, next_id)

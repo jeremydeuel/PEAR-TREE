@@ -244,3 +244,6 @@ section.card[id] { scroll-margin-top: 180px; }
   section.card[id] { scroll-margin-top: 45px; }
 }
 html, body { overflow-x: hidden; }   /* wide content scrolls inside its own panel (.seqwrap, alignments) */
+.pill.tier { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--fg); border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent); }
+.pill.tier-A, .pill.tier-B { background: color-mix(in srgb, var(--ok) 20%, transparent); border-color: color-mix(in srgb, var(--ok) 60%, transparent); }
+.navlink { font-size: 13px; text-decoration: none; padding: 2px 8px; border: 1px solid var(--line); border-radius: 10px; }

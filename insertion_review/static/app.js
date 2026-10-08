@@ -2,7 +2,7 @@
 
 import { h, fmtInt, fmtNum, initTooltip, debounce, elementKey } from "./util.js";
 import * as api from "./api.js";
-import { header, site400, window40k, clipCard, discordant, annotationTable } from "./views.js";
+import { header, site400, window40k, clipCard, discordant, annotationTable, somaticTable } from "./views.js";
 
 const $main = document.getElementById("main");
 const $nav = document.getElementById("nav");
@@ -27,7 +27,7 @@ function parseHash() {
   const [path, qs] = raw.split("?");
   const p = new URLSearchParams(qs || "");
   const filters = {};
-  for (const k of ["q", "cls", "call", "min_carriers", "reviewed", "sort"]) if (p.get(k)) filters[k] = p.get(k);
+  for (const k of ["q", "cls", "call", "min_carriers", "reviewed", "somatic", "sort"]) if (p.get(k)) filters[k] = p.get(k);
   const offset = +(p.get("offset") || 0);
   if (path.startsWith("locus/")) return { view: "locus", id: decodeURIComponent(path.slice(6)), filters };
   return { view: "list", filters, offset };
@@ -56,6 +56,7 @@ function renderNav() {
     h("span", { class: "muted" }, state.meta ? `${state.meta.patient} · ${state.meta.assembly} · ${fmtInt(state.meta.n_loci)} loci` : ""),
     api.isFixture() ? h("span", { class: "pill warn", "data-tip": window.__apiError ? `API error: ${window.__apiError}` : "?fixture=1" }, "FIXTURE MODE") : null,
     activeFilterChips(r.filters || {}),
+    state.meta?.somatic ? h("a", { class: "navlink", href: "#/list?somatic=all", "data-tip": "only the loci of <P>.somatic.xlsx (s)" }, `somatic (${state.meta.somatic.n})`) : null,
     h("span", { class: "spacer" }),
     isLocus ? [
       h("button", { class: "navbtn", disabled: !L?.prev_id, onclick: () => nav(-1), "data-tip": "previous locus (k / ←)" }, "◀ prev"),
@@ -91,11 +92,13 @@ async function showList(filters, offset) {
     h("button", { disabled: offset <= 0, onclick: () => go("list", null, filters, Math.max(0, offset - limit)) }, "◀"),
     h("span", {}, res.total ? `${fmtInt(offset + 1)}–${fmtInt(Math.min(offset + limit, res.total))} of ${fmtInt(res.total)}` : "no matching loci"),
     h("button", { disabled: offset + limit >= res.total, onclick: () => go("list", null, filters, offset + limit) }, "▶"));
+  const showTier = state.listRows.some((r) => r.tier);
   const tbl = h("table", { class: "tbl list" },
-    h("thead", {}, h("tr", {}, ["locus", "class", "element", "conclusion", "kind", "gap", "TPRT", "score", "joint best", "carriers", "review"].map((x) => h("th", {}, x)))),
+    h("thead", {}, h("tr", {}, [showTier ? "tier" : null, "locus", "class", "element", "conclusion", "kind", "gap", "TPRT", "score", "joint best", "carriers", "review"].filter(Boolean).map((x) => h("th", {}, x)))),
     h("tbody", {}, state.listRows.map((r, i) => {
       const v = r.review?.verdict || "";
       return h("tr", { class: i === 0 ? "sel" : "", dataset: { i }, onclick: () => go("locus", r.id, filters) },
+        showTier ? h("td", {}, r.tier ? h("span", { class: `pill tier tier-${r.tier}`, "data-tip": r.tier_note || "" }, r.tier, r.tier_note ? " *" : "") : "") : null,
         h("td", { class: "mono" }, h("a", { href: `#/locus/${encodeURIComponent(r.id)}${api.filterQS(filters) ? "?" + api.filterQS(filters) : ""}` }, r.id)),
         h("td", {}, h("span", { class: `pill cls el-${elementKey(r.class)}` }, r.class || "?")),
         h("td", {}, r.element || ""), h("td", { class: "concl-cell" }, r.conclusion || ""), h("td", {}, r.kind || ""),
@@ -122,8 +125,10 @@ function listForm(f) {
     h("label", {}, "class ", sel("cls", meta.classes || [], f.cls)),
     h("label", {}, "TPRT call ", sel("call", meta.calls || [], f.call)),
     h("label", {}, "reviewed ", sel("reviewed", [["yes", "reviewed"], ["no", "not reviewed"], ["TP", "TP"], ["FP", "FP"], ["unsure", "unsure"]], f.reviewed)),
+    meta.somatic ? h("label", { "data-tip": "rows of <P>.somatic.xlsx; default order = the xlsx order" }, "somatic ",
+      sel("somatic", [["all", `all tiers (${meta.somatic.n})`], ...Object.entries(meta.somatic.tiers).map(([t, n]) => [t, `tier ${t} (${n})`])], f.somatic)) : null,
     h("label", {}, "min carriers ", h("input", { name: "min_carriers", type: "number", min: 0, value: f.min_carriers || "", style: { width: "5em" } })),
-    h("label", {}, "sort ", h("select", { name: "sort" }, [["order", "genome order"], ["carriers", "carriers ↓"], ["tprt", "TPRT score ↓"]].map(([v, t]) => h("option", { value: v, selected: (f.sort || "order") === v }, t)))),
+    h("label", {}, "sort ", h("select", { name: "sort" }, [["order", f.somatic ? "xlsx order" : "genome order"], ["position", "position"], ["tier", "tier"], ["carriers", "carriers ↓"], ["tprt", "TPRT score ↓"]].map(([v, t]) => h("option", { value: v, selected: (f.sort || "order") === v }, t)))),
     h("button", { type: "submit" }, "apply"),
     h("button", { type: "button", onclick: () => go("list", null, {}, 0) }, "reset"));
   return form;
@@ -192,6 +197,7 @@ function renderLocus() {
       .map((c) => clipCard(L, c, c.side === "R" ? byS.L : byS.R, w - 2, state.collapse)),
     clips.length ? null : h("section", { class: "card" }, h("h2", {}, "Clips"), h("span", { class: "na" }, "no clips")),
     discordant(L),
+    somaticTable(L),
     annotationTable(L));
   $main.replaceChildren(page);
   $main.dataset.locus = L.id;
@@ -251,7 +257,7 @@ function errorBox(e, id) {
 }
 
 const HELP = [["j / →", "next locus"], ["k / ←", "previous locus"], ["1 / 2 / 3", "verdict TP / FP / unsure"], ["0", "clear verdict"],
-  ["n", "focus note (Ctrl+Enter saves)"], ["g", "collapse transcripts to genes"], ["l", "back to list"],
+  ["n", "focus note (Ctrl+Enter saves)"], ["g", "collapse transcripts to genes"], ["l", "back to list"], ["s", "somatic-xlsx loci only"],
   ["list: j / k, Enter", "move selection, open"], ["?", "toggle this help"]];
 function toggleHelp() {
   const ex = document.getElementById("help");
@@ -287,6 +293,7 @@ document.addEventListener("keydown", (e) => {
   else if (k === "n") { e.preventDefault(); document.getElementById("note")?.focus(); }
   else if (k === "g") setCollapse(!state.collapse);
   else if (k === "l") go("list", null, r.filters, 0);
+  else if (k === "s" && state.meta?.somatic) go("list", null, { somatic: "all" }, 0);
 });
 
 let lastW = 0;

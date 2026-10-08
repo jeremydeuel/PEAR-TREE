@@ -26,4 +26,8 @@ Caveats:
 - Orientation: `<P>.fq.gz` / insertionsonly `:L` sequences are the reverse complement of the combined clip.
   On a − strand hg38→hs1 chain, clip sides are relabelled by hs1 position (`discovery_side` keeps the original).
 
+Somatic filter: list `somatic = all tiers / tier X` (or nav link / key `s`) shows only the rows of `<P>.somatic.xlsx`
+(sheet `somatic`, in xlsx order), including combined-only loci; each page shows the tier and the full xlsx row.
+Needs openpyxl in the venv.
+
 Tests: `venv/bin/python tests/test_genome.py`, `tests/test_align.py`, `tests/test_data.py`.

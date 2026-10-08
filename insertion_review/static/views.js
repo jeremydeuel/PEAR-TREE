@@ -17,8 +17,9 @@ export function section(id, title, ...body) {
 // ------------------------------------------------------------------ header
 export function header(L, meta) {
   const d = L.discovery || {}, lift = L.lift, a = L.annotation || {}, gt = L.genotype || {};
-  const cls = a.class || "?";
-  const call = a.tprt_call || null;
+  const so = L.somatic || null;      // row of <P>.somatic.xlsx
+  const cls = a.class || so?.element_class || "?";
+  const call = a.tprt_call || so?.tprt_call || null;
   const liftTxt = !lift ? na("no hs1 lift")
     : h("span", {},
       fmtSpan(lift.contig, lift.start, lift.end), " ",
@@ -35,11 +36,15 @@ export function header(L, meta) {
       h("span", { class: `pill cls el-${elementKey(cls)}` }, cls),
       call ? h("span", { class: `pill call call-${call}` }, call, isNum(+a.tprt_score) && a.tprt_score !== "" ? ` ${fmtNum(+a.tprt_score, 1)}` : "") : null,
       h("span", { class: "pill kind" }, kindTxt),
+      so ? h("span", { class: `pill tier tier-${so.tier}`, "data-tip": so.tier_note || "row of the somatic xlsx" }, `somatic tier ${so.tier}`, so.tier_note ? ` · ${so.tier_note}` : "") : null,
     ),
     h("div", { class: "lhead-grid" },
       kv(`discovery (${d.assembly || "?"})`, d.contig ? h("span", {}, fmtSpan(d.contig, d.start, d.end), " ", copyBtn(plainSpan(d.contig, d.start, d.end))) : null),
       kv("hs1 lift", liftTxt),
-      kv("conclusion", a.conclusion ? h("span", { class: "concl" }, a.conclusion) : null, "wide"),
+      kv("conclusion", (a.conclusion || so?.conclusion) ? h("span", { class: "concl" }, a.conclusion || so.conclusion) : null, "wide"),
+      so ? kv("somatic call", `${so.joint_class || "?"} · ${so.joint_best || "?"} · ${so.n_carriers ?? "?"} carrier(s)` +
+        (so.treefit_v2_label ? ` · tree_fit ${so.treefit_v2_label}` : "") +
+        (so.carrier_vaf_mean != null ? ` · carrier VAF ${fmtNum(+so.carrier_vaf_mean, 2)}` : ""), "wide") : null,
       kv("carriers", isNum(gt.n_carriers) ? `${gt.n_carriers}${isNum(gt.n_colonies) ? " / " + gt.n_colonies : ""} colonies` : null),
       kv("joint best", gt.joint_best || a.joint_best || null),
       gt.carriers && gt.carriers.length ? h("details", { class: "carriers wide" },
@@ -443,4 +448,14 @@ export function annotationTable(L) {
     h("details", {}, h("summary", {}, `${keys.length} columns`),
       h("table", { class: "tbl small kvtbl" }, h("tbody", {}, keys.map((k) => h("tr", {}, h("th", {}, k), h("td", { class: "mono wrap" }, a[k] == null ? "" : String(a[k]))))))),
     L.timings ? h("div", { class: "muted small" }, `server: ${Object.entries(L.timings).map(([k, v]) => `${k} ${v}`).join(" · ")}`) : null);
+}
+
+// ------------------------------------------------------------------ somatic xlsx row
+export function somaticTable(L) {
+  const so = L.somatic;
+  if (!so) return null;
+  const keys = Object.keys(so);
+  return section("somatic", `Somatic table · tier ${so.tier}`,
+    h("details", { open: true }, h("summary", {}, `${keys.length} columns of the somatic xlsx`),
+      h("table", { class: "tbl small kvtbl" }, h("tbody", {}, keys.map((k) => h("tr", {}, h("th", {}, k), h("td", { class: "mono wrap" }, so[k] == null ? "" : String(so[k]))))))));
 }

@@ -11,7 +11,7 @@ export const isFixture = () => fixtureMode;
 
 export function filterQS(f) {
   const p = new URLSearchParams();
-  for (const k of ["q", "cls", "call", "min_carriers", "reviewed", "sort"]) if (f[k] != null && f[k] !== "") p.set(k, f[k]);
+  for (const k of ["q", "cls", "call", "min_carriers", "reviewed", "somatic", "sort"]) if (f[k] != null && f[k] !== "") p.set(k, f[k]);
   return p.toString();
 }
 

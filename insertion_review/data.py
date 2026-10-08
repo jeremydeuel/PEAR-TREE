@@ -451,7 +451,83 @@ SORTS = {
     "-tprt_score": "l.tprt_score ASC, l.ord",
     "class": "l.class, l.ord",
     "gap": "l.gap DESC, l.ord",
+    "tier": "s.tier, s.row",
+    "excel": "s.row",
 }
+
+# list columns: annotated value, else the somatic xlsx's (52/102 PD51635 somatic loci are combined-only)
+_COLS = {"class": "COALESCE(l.class, s.class)", "conclusion": "COALESCE(l.conclusion, s.conclusion)",
+         "element": "COALESCE(l.element, s.element)", "tprt_call": "COALESCE(l.tprt_call, s.tprt_call)",
+         "tprt_score": "COALESCE(l.tprt_score, s.tprt_score)", "joint_best": "COALESCE(l.joint_best, s.joint_best)",
+         "n_carriers": "COALESCE(s.n_carriers, l.n_carriers)",
+         "kind": "COALESCE(json_extract(s.row_json, '$.kind'), l.kind)"}
+
+
+def _somatic_tiers(somatic):
+    """None = no somatic filter; [] = every somatic row; ['B','C'] = those tiers ('BC', 'B,C' or 'B')."""
+    if somatic in (None, "", "0", "no", "false"):
+        return None
+    v = str(somatic).strip()
+    if v.lower() in ("1", "yes", "true", "all"):
+        return []
+    return sorted({t for t in v.upper() if t.isalpha()})
+
+
+def _order(sort, somatic):
+    if _somatic_tiers(somatic) is not None and (sort or "order") == "order":
+        return SORTS["excel"]      # the xlsx order (tier, then its own ranking)
+    return SORTS.get(sort or "order", SORTS["order"])
+
+
+SOMATIC_SCHEMA = """CREATE TABLE somatic (
+  locus TEXT PRIMARY KEY, row INTEGER, tier TEXT, tier_note TEXT, class TEXT, conclusion TEXT,
+  element TEXT, tprt_call TEXT, tprt_score REAL, joint_best TEXT, n_carriers INTEGER, row_json TEXT)"""
+
+
+def find_somatic_xlsx(results_dir, patient):
+    p = Path(results_dir) / f"{patient}.somatic.xlsx"
+    return p if p.exists() else None
+
+
+def build_somatic(results_dir, patient, out_path):
+    """Sidecar sqlite of <P>.somatic.xlsx sheet 'somatic' (cluster/somatic_table.py), rebuilt when the
+    xlsx changes. Empty table when there is no xlsx, so the somatic filter just lists nothing."""
+    out_path = Path(out_path)
+    xlsx = find_somatic_xlsx(results_dir, patient)
+    stamp = f"{xlsx.stat().st_size}:{xlsx.stat().st_mtime_ns}" if xlsx else "none"
+    if out_path.exists():
+        try:
+            con = sqlite3.connect(str(out_path))
+            ok = con.execute("SELECT value FROM meta WHERE key='stamp'").fetchone() == (stamp,)
+            con.close()
+            if ok:
+                return
+        except sqlite3.Error:
+            pass
+    rows = []
+    if xlsx:
+        import openpyxl
+        wb = openpyxl.load_workbook(str(xlsx), read_only=True, data_only=True)
+        it = wb["somatic"].iter_rows(values_only=True)
+        header = [str(h) if h is not None else "" for h in next(it)]
+        for i, vals in enumerate(it):
+            d = {h: v for h, v in zip(header, vals) if h}
+            if not d.get("locus"):
+                continue
+            num = lambda k: d.get(k) if isinstance(d.get(k), (int, float)) else None
+            rows.append((str(d["locus"]), i, d.get("tier"), d.get("tier_note"), d.get("element_class"),
+                         d.get("conclusion"), d.get("element"), d.get("tprt_call"), num("tprt_score"),
+                         d.get("joint_best"), num("n_carriers"), json.dumps(d, default=str)))
+    tmp = out_path.with_suffix(".tmp")
+    tmp.unlink(missing_ok=True)
+    con = sqlite3.connect(str(tmp))
+    con.execute(SOMATIC_SCHEMA)
+    con.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+    con.execute("INSERT INTO meta VALUES ('stamp', ?)", (stamp,))
+    con.executemany("INSERT OR IGNORE INTO somatic VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    con.commit()
+    con.close()
+    tmp.replace(out_path)
 
 
 class Dataset:
@@ -479,6 +555,8 @@ class Dataset:
         self._local = threading.local()
         if rebuild or not self._fresh():
             build_cache(self.results_dir, self.db_path, self.patient, self.sources)
+        self.somatic_path = self.cache_dir / f"{self.patient}.somatic.sqlite"
+        build_somatic(self.results_dir, self.patient, self.somatic_path)
         rv = sqlite3.connect(str(self.reviews_path))
         rv.execute(REVIEW_SCHEMA)
         rv.commit()
@@ -504,6 +582,7 @@ class Dataset:
         if con is None:
             con = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True, check_same_thread=False)
             con.execute("ATTACH DATABASE ? AS rv", (str(self.reviews_path),))
+            con.execute("ATTACH DATABASE ? AS so", (str(self.somatic_path),))
             con.row_factory = sqlite3.Row
             self._local.con = con
         return con
@@ -517,23 +596,32 @@ class Dataset:
         calls = [r[0] for r in con.execute(
             "SELECT tprt_call, COUNT(*) n FROM loci WHERE ord IS NOT NULL AND tprt_call IS NOT NULL "
             "GROUP BY tprt_call ORDER BY n DESC")]
+        tiers = {r[0]: r[1] for r in con.execute(
+            "SELECT tier, COUNT(*) FROM so.somatic GROUP BY tier ORDER BY tier")}
         return {"patient": self.patient, "assembly": self.assembly, "n_loci": self.n_loci,
-                "classes": cls, "calls": calls}
+                "classes": cls, "calls": calls,
+                "somatic": {"n": sum(tiers.values()), "tiers": tiers} if tiers else None}
 
-    def _where(self, q=None, cls=None, call=None, min_carriers=None, reviewed=None):
-        w, a = ["l.ord IS NOT NULL"], []
+    def _where(self, q=None, cls=None, call=None, min_carriers=None, reviewed=None, somatic=None):
+        tiers = _somatic_tiers(somatic)
+        if tiers is None:
+            w, a = ["l.ord IS NOT NULL"], []
+        elif tiers:
+            w, a = [f"s.tier IN ({','.join('?' * len(tiers))})"], list(tiers)
+        else:               # every row of the somatic xlsx, annotated or combined-only
+            w, a = ["s.locus IS NOT NULL"], []
         if q:
-            w.append("(l.id LIKE ? OR l.class LIKE ? OR l.conclusion LIKE ? OR l.element LIKE ? "
-                     "OR l.tprt_call LIKE ?)")
+            w.append(f"(l.id LIKE ? OR {_COLS['class']} LIKE ? OR {_COLS['conclusion']} LIKE ? "
+                     f"OR {_COLS['element']} LIKE ? OR {_COLS['tprt_call']} LIKE ?)")
             a += [f"%{q}%"] * 5
         if cls:
-            w.append("l.class = ?")
+            w.append(f"{_COLS['class']} = ?")
             a.append(cls)
         if call:
-            w.append("l.tprt_call = ?")
+            w.append(f"{_COLS['tprt_call']} = ?")
             a.append(call)
         if min_carriers not in (None, ""):
-            w.append("l.n_carriers >= ?")
+            w.append(f"{_COLS['n_carriers']} >= ?")
             a.append(int(min_carriers))
         if reviewed not in (None, ""):
             r = str(reviewed)
@@ -546,22 +634,25 @@ class Dataset:
                 a.append(r)
         return " AND ".join(w), a
 
-    _FROM = "FROM loci l LEFT JOIN rv.reviews r ON r.locus = l.id"
+    _FROM = ("FROM loci l LEFT JOIN rv.reviews r ON r.locus = l.id "
+             "LEFT JOIN so.somatic s ON s.locus = l.id")
 
     def list_loci(self, q=None, cls=None, call=None, min_carriers=None, reviewed=None,
-                  sort="order", offset=0, limit=100):
-        where, args = self._where(q, cls, call, min_carriers, reviewed)
+                  sort="order", offset=0, limit=100, somatic=None):
+        where, args = self._where(q, cls, call, min_carriers, reviewed, somatic)
         con = self._con()
         total = con.execute(f"SELECT COUNT(*) {self._FROM} WHERE {where}", args).fetchone()[0]
-        order = SORTS.get(sort or "order", SORTS["order"])
+        order = _order(sort, somatic)
+        cols = ", ".join(f"{_COLS.get(k, 'l.' + k)} AS {k}" for k in
+                         ("class", "conclusion", "kind", "gap", "tprt_call", "tprt_score", "joint_best",
+                          "n_carriers", "element"))
         cur = con.execute(
-            f"SELECT l.id, l.class, l.conclusion, l.kind, l.gap, l.tprt_call, l.tprt_score, l.joint_best, "
-            f"l.n_carriers, l.element, r.verdict, r.note {self._FROM} WHERE {where} ORDER BY {order} "
-            f"LIMIT ? OFFSET ?", args + [int(limit), int(offset)])
+            f"SELECT l.id, {cols}, s.tier, s.tier_note, r.verdict, r.note {self._FROM} WHERE {where} "
+            f"ORDER BY {order} LIMIT ? OFFSET ?", args + [int(limit), int(offset)])
         rows = []
         for r in cur:
             d = {k: r[k] for k in ("id", "class", "conclusion", "kind", "gap", "tprt_call", "tprt_score",
-                                   "joint_best", "n_carriers", "element")}
+                                   "joint_best", "n_carriers", "element", "tier", "tier_note")}
             d["review"] = {"verdict": r["verdict"] or "", "note": r["note"] or ""} if r["verdict"] is not None else None
             rows.append(d)
         return total, rows
@@ -571,7 +662,7 @@ class Dataset:
         filters.pop("offset", None)
         filters.pop("limit", None)
         where, args = self._where(**filters)
-        order = SORTS.get(sort or "order", SORTS["order"])
+        order = _order(sort, filters.get("somatic"))
         con = self._con()
         ids = [r[0] for r in con.execute(f"SELECT l.id {self._FROM} WHERE {where} ORDER BY {order}", args)]
         try:
@@ -579,6 +670,11 @@ class Dataset:
         except ValueError:
             return (None, ids[0] if ids else None, None, len(ids))
         return (ids[i - 1] if i > 0 else None, ids[i + 1] if i + 1 < len(ids) else None, i, len(ids))
+
+    def get_somatic(self, locus_id) -> dict | None:
+        """The locus's row of <P>.somatic.xlsx (all columns), or None."""
+        r = self._con().execute("SELECT row_json FROM so.somatic WHERE locus=?", (locus_id,)).fetchone()
+        return json.loads(r[0]) if r else None
 
     # ---- one locus
     def has(self, locus_id) -> bool:
