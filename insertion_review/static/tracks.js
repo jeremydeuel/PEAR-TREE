@@ -28,7 +28,7 @@ export function genomeTracks(opts) {
   const hits = (opts.hits || []).filter((d) => isNum(d.start) && isNum(d.end));
   if (opts.hits) {
     y += 4;
-    const order = { this: 0, other: 1, mate: 2 };
+    const order = { this: 0, other: 1, mate: 2, cmate: 3 };
     hits.sort((a, b) => (order[a.colour] ?? 3) - (order[b.colour] ?? 3) || a.start - b.start);
     // pack on pixel extent so tiny hits do not overdraw
     const pk = pack(hits, (d) => x(d.start), (d) => Math.max(x(d.end), x(d.start) + 9), 3, 12);

@@ -287,24 +287,37 @@ export function clipCard(L, clip, other, width, collapse) {
       const q = String(d.query || "");
       const isMate = q.startsWith("mate");
       const isThis = !isMate && (d.side === side || q.startsWith(side + " "));
-      return { ...d, colour: isMate ? "mate" : isThis ? "this" : "other", label: isMate ? `mate (${d.side || "?"} side)` : q };
+      // discordant mates come from inside the inserted element; clip-read mates come from the genomic
+      // flank at the insertion site, so they must never be drawn as if they were element evidence
+      const mateKind = q.includes("clip") ? "cmate" : "mate";
+      return { ...d, colour: isMate ? mateKind : isThis ? "this" : "other",
+        label: isMate ? `${mateKind === "cmate" ? "clip-read mate" : "discordant mate"} (${d.side || "?"} side)` : q };
     });
     const markers = [];
     if (isNum(w.centre)) markers.push({ start: w.centre, kind: "centre", label: `window centre ${fmtInt(w.centre)}` });
     const lift = L.lift || {};
     if (w.site_in_window && isNum(lift.start) && lift.contig === w.contig) markers.push({ start: lift.start, end: Math.max(lift.end ?? lift.start, lift.start + 1), kind: "site", label: "insertion site" });
     const nThis = hits.filter((x) => x.colour === "this").length, nOther = hits.filter((x) => x.colour === "other").length, nMate = hits.filter((x) => x.colour === "mate").length;
+    const nCmate = hits.filter((x) => x.colour === "cmate").length;
+    const shown = () => (showClipMates() ? hits : hits.filter((x) => x.colour !== "cmate"));
+    const trackHost = h("div", {});
+    const drawTracks = () => trackHost.replaceChildren(...[
+      h("div", { class: "trackbox" }, genomeTracks({ contig: w.contig, start: w.start, end: w.end, width, rmsk: w.rmsk, transcripts: w.transcripts, collapse, markers, hits: shown() })),
+      zoomOnHits(w, shown(), markers, width, collapse)].filter(Boolean));
+    drawTracks();
     winEl = h("div", {},
       h("div", { class: "subhead" }, `20 kb around hit · ${fmtSpan(w.contig, w.start, w.end)}`,
         w.site_in_window ? h("span", { class: "pill warn" }, "insertion site inside window") : null),
       h("div", { class: "legend small" },
         h("span", { class: "lg" }, h("i", { class: "sw hit-this" }), `this clip (${side}) ×${nThis}`),
         h("span", { class: "lg" }, h("i", { class: "sw hit-other" }), `other clip (${side === "R" ? "L" : "R"}) ×${nOther}${other && !other.seq ? "" : ""}`),
-        h("span", { class: "lg" }, h("i", { class: "sw hit-mate" }), `discordant/clip mates ×${nMate}`),
+        h("span", { class: "lg", "data-tip": "mate of a DISC read: lies inside the inserted element (= the pairs table below)" }, h("i", { class: "sw hit-mate" }), `discordant mates ×${nMate}`),
+        nCmate ? h("label", { class: "lg chk", "data-tip": "mate of a junction (CLIP) read: comes from the genomic flank at the insertion site, NOT from the element; hidden by default" },
+          h("input", { type: "checkbox", checked: showClipMates(), onchange: (e) => { setShowClipMates(e.target.checked); drawTracks(); } }),
+          h("i", { class: "sw hit-cmate" }), `clip-read mates (site flank) ×${nCmate}`) : null,
         h("span", { class: "muted" }, "arrow = direction of the hs1-site-forward read on hs1")),
-      h("div", { class: "trackbox" }, genomeTracks({ contig: w.contig, start: w.start, end: w.end, width, rmsk: w.rmsk, transcripts: w.transcripts, collapse, markers, hits })),
-      zoomOnHits(w, hits, markers, width, collapse),
-      hits.length ? hitTable(hits, w.contig) : null);
+      trackHost,
+      hits.length ? hitTable(hits, w.contig, w) : null);
   } else {
     winEl = h("div", { class: "unmapped" }, "unmapped — no 20 kb window (clip has no genome hit)");
   }
@@ -351,15 +364,16 @@ function zoomOnHits(w, hits, markers, width, collapse) {
     h("div", { class: "trackbox" }, genomeTracks({ contig: w.contig, start: a, end: b, width, rmsk: w.rmsk, transcripts: w.transcripts, collapse, markers, hits })));
 }
 
-function hitTable(hits, contig) {
+function hitTable(hits, contig, w) {
   return h("details", { class: "hits-details" }, h("summary", {}, `hit list (${hits.length})`),
     h("table", { class: "tbl small" },
-      h("thead", {}, h("tr", {}, ["query", "sample", "frag", "position", "strand", "identity", "score", "q range"].map((x) => h("th", {}, x)))),
+      h("thead", {}, h("tr", {}, ["query", "sample", "frag", "position", "strand", "identity", "score", "q range", "repeat under hit"].map((x) => h("th", {}, x)))),
       h("tbody", {}, hits.map((d) => h("tr", {},
         h("td", {}, h("i", { class: `sw hit-${d.colour}` }), " ", d.label), h("td", {}, d.sample || ""), h("td", { class: "mono" }, d.frag || ""),
         h("td", { class: "mono" }, fmtSpan(contig, d.start, d.end)), h("td", { class: "strand" }, `${strandArrow(d.strand)} ${strandSym(d.strand)}`),
         h("td", {}, fmtPct(d.identity)), h("td", {}, fmtNum(d.score)),
-        h("td", {}, isNum(d.q_start) ? `${d.q_start}-${d.q_end}/${d.qlen ?? "?"}` : ""))))));
+        h("td", {}, isNum(d.q_start) ? `${d.q_start}-${d.q_end}/${d.qlen ?? "?"}` : ""),
+        h("td", {}, repeatUnder(w, d.start, d.end)))))));
 }
 
 // ------------------------------------------------------------------ RTE best fit
@@ -425,7 +439,8 @@ function pairTable(pairs, L) {
       seqCell(p.anchor_seq), seqCell(p.mate_seq), h("td", {}, fmtNum(p.mate_len ?? p.mate_seq?.length)),
       h("td", {}, (p.window_hits || []).length ? (p.window_hits || []).map((wh) => h("div", { class: "nowrap" },
         `${wh.clip_side} win `, h("span", { class: "mono" }, fmtSpan(winOf[wh.clip_side]?.contig || "", wh.start, wh.end)),
-        ` ${strandArrow(wh.strand)}${strandSym(wh.strand)} ${fmtPct(wh.identity)}`)) : na("–")),
+        ` ${strandArrow(wh.strand)}${strandSym(wh.strand)} ${fmtPct(wh.identity)} `,
+        repeatUnder(winOf[wh.clip_side], wh.start, wh.end))) : na("–")),
       h("td", {}, p.mate_rte ? h("span", {}, h("span", { class: `pill cls el-${elementKey(p.mate_rte.name)}` }, p.mate_rte.name), ` ${strandArrow(p.mate_rte.strand)}${strandSym(p.mate_rte.strand)} ${fmtPct(p.mate_rte.identity)}`) : na("–")),
     ))));
 }
@@ -458,4 +473,18 @@ export function somaticTable(L) {
   return section("somatic", `Somatic table · tier ${so.tier}`,
     h("details", { open: true }, h("summary", {}, `${keys.length} columns of the somatic xlsx`),
       h("table", { class: "tbl small kvtbl" }, h("tbody", {}, keys.map((k) => h("tr", {}, h("th", {}, k), h("td", { class: "mono wrap" }, so[k] == null ? "" : String(so[k]))))))));
+}
+
+// clip-read mates on/off (per viewer, remembered)
+function showClipMates() { try { return localStorage.getItem("ir-clipmates") === "1"; } catch { return false; } }
+function setShowClipMates(v) { try { localStorage.setItem("ir-clipmates", v ? "1" : "0"); } catch { /* private mode */ } }
+
+// RepeatMasker elements under [start,end) of a window, largest overlap first: "L1HS + 130bp · ALR/Alpha 22bp"
+function repeatUnder(w, start, end) {
+  if (!w || !isNum(start)) return "";
+  const ov = (w.rmsk || []).map((r) => ({ r, n: Math.min(end, r.end) - Math.max(start, r.start) }))
+    .filter((o) => o.n > 0).sort((a, b) => b.n - a.n).slice(0, 2);
+  if (!ov.length) return h("span", { class: "muted small" }, "no repeat");
+  return h("span", { class: "small" }, ov.map((o, i) => h("span", { class: `rep el-${elementKey(o.r.name)}` },
+    i ? " · " : "", `${o.r.name} ${strandSym(o.r.strand)} ${o.n}bp`)));
 }
