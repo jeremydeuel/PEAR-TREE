@@ -1,0 +1,674 @@
+"""Patient results dir -> SQLite cache -> raw per-locus records (DISCOVERY orientation).
+
+``Dataset(results_dir)`` opens (building on first use) ``<results_dir>/.review/<P>.sqlite``;
+reviews live in a separate ``<P>.reviews.sqlite`` next to it that a re-prep never touches.
+
+Reviewable set = the rows of ``<P>.annotated.csv.gz`` (file order = ``sort="order"``);
+``get()`` works for every locus of ``<P>.combined.txt.gz``.
+
+LEFT/RIGHT <-> :L/:R (verified on PD51635, GRCh38, all 63,939 combined loci)
+---------------------------------------------------------------------------
+The evidence/reads ``side`` names the clipped side of the read and is the SAME thing as the
+combined record suffix:
+
+* evidence ``LEFT`` == combined ``:L`` -- ``clip + ALIGNED``: lowercase insert first, then the
+  DOWNSTREAM reference flank that starts at ``start``;
+* evidence ``RIGHT`` == combined ``:R`` -- ``ALIGNED + clip``: UPSTREAM flank ending at ``end``,
+  then the lowercase insert.
+
+Check (``verify_sides()``, run in tests/test_data.py) on PD51635: of 86,096 evidence sides with a
+reference flank, the first 30 flank bases agree with the same-named combined record in 86,086
+(99.99 %; the 10 misses are poly-A homopolymer boundary shifts of a few bp at one-sided loci) and with
+the opposite record in 3 (swapped hypothesis rejected). Every evidence consensus that has a clip has
+the matching case pattern (82,901/82,901: LEFT lowercase-first, RIGHT uppercase-first); 3,195 are
+all-uppercase (no clip, flank only) and are kept verbatim. One-sided loci with a token in
+``end`` (``chrN:123-oneside_123``) carry only ``:L`` / ``LEFT``; a token in ``start`` only ``:R``.
+In the dict returned by ``get()`` everything is keyed by ``"L"`` / ``"R"`` (LEFT->L, RIGHT->R).
+Reads (``reads.fa.gz``) are allele-forward = discovery + strand.
+"""
+from __future__ import annotations
+
+import gzip
+import json
+import math
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import zlib
+from pathlib import Path
+
+SCHEMA_VERSION = 4
+SIDE = {"LEFT": "L", "RIGHT": "R", "L": "L", "R": "R"}
+ONE_SIDED_PREFIXES = ("polyA_", "disc_", "oneside_")
+_TOKEN_RE = re.compile(r"^(polyA|disc|oneside)_(\d+)$")
+
+
+# --------------------------------------------------------------------------- helpers
+
+def parse_locus_id(locus_id: str) -> dict:
+    """``chr5:75418-75446`` -> contig/start/end/gap/kind/one_sided_token (discovery coords).
+
+    Contig may itself contain ':' (HLA alts) -> split on the LAST ':'. One-sided tokens replace a
+    coordinate; the numeric position inside the token is used for that coordinate.
+    kind: TSD (end>start), BLUNT (==), DELETION (end<start), ONE_SIDED (token)."""
+    contig, coords = locus_id.rsplit(":", 1)
+    a, b = coords.split("-", 1)
+    token = None
+    vals = []
+    for x in (a, b):
+        m = _TOKEN_RE.match(x)
+        if m:
+            token = x
+            vals.append(int(m.group(2)))
+        else:
+            vals.append(int(x))
+    start, end = vals
+    if token is not None:
+        kind, gap = "ONE_SIDED", None
+        token_on = "start" if _TOKEN_RE.match(a) else "end"
+    else:
+        gap = end - start
+        kind = "TSD" if gap > 0 else ("BLUNT" if gap == 0 else "DELETION")
+        token_on = None
+    return {"id": locus_id, "contig": contig, "start": start, "end": end, "gap": gap,
+            "kind": kind, "one_sided_token": token, "token_on": token_on}
+
+
+def _num(v):
+    """'' -> None, numeric strings -> int/float (finite only), else the string."""
+    if v is None or v == "":
+        return None
+    try:
+        return int(v)
+    except ValueError:
+        pass
+    try:
+        f = float(v)
+        return f if math.isfinite(f) else v
+    except ValueError:
+        return v
+
+
+def _open_text(path):
+    """Stream a .gz as text lines, via pigz when present (2-3x faster on the 269 MB reads file)."""
+    pigz = shutil.which("pigz")
+    if pigz and str(path).endswith(".gz"):
+        p = subprocess.Popen([pigz, "-dc", str(path)], stdout=subprocess.PIPE, bufsize=1 << 20)
+        return p.stdout, p
+    if str(path).endswith(".gz"):
+        return gzip.open(path, "rb"), None
+    return open(path, "rb"), None
+
+
+def _split_case(seq: str, side: str):
+    """combined/evidence record -> (insert lowercase part, flank uppercase part)."""
+    if side == "R":                       # ALIGNED + clip
+        i = len(seq)
+        while i > 0 and seq[i - 1].islower():
+            i -= 1
+        return seq[i:], seq[:i]
+    i = 0                                 # L: clip + ALIGNED
+    while i < len(seq) and seq[i].islower():
+        i += 1
+    return seq[:i], seq[i:]
+
+
+def _natkey(contig):
+    c = contig[3:] if contig.startswith("chr") else contig
+    if c.isdigit():
+        return (0, int(c), "")
+    return (1, {"X": 0, "Y": 1, "M": 2, "MT": 2}.get(c, 9), c)
+
+
+def find_patient(results_dir: Path) -> str:
+    hits = sorted(Path(results_dir).glob("*.combined.txt.gz"))
+    if not hits:
+        raise FileNotFoundError(f"no *.combined.txt.gz in {results_dir}")
+    return hits[0].name[: -len(".combined.txt.gz")]
+
+
+# --------------------------------------------------------------------------- prep
+
+def _log(msg, t0):
+    print(f"[prep {time.time() - t0:6.1f}s] {msg}", file=sys.stderr, flush=True)
+
+
+def _sources(rd: Path, P: str) -> dict:
+    return {
+        "combined": rd / f"{P}.combined.txt.gz",
+        "annotated": rd / f"{P}.annotated.csv.gz",
+        "evidence": rd / f"{P}.insertions.evidence.tsv.gz",
+        "reads": rd / f"{P}.insertions.reads.fa.gz",
+        "farm_bam": rd / f"{P}.insertionsonly.bam",
+        "full_bam": rd / f"{P}.bam",
+        "genotypes": rd / f"{P}.genotypes.csv.gz",
+        "joint": rd / f"{P}.joint.tsv",
+    }
+
+
+def _fingerprint(src: dict) -> str:
+    fp = {"schema": SCHEMA_VERSION}
+    for k, p in src.items():
+        fp[k] = [p.stat().st_size, int(p.stat().st_mtime)] if p.exists() else None
+    return json.dumps(fp, sort_keys=True)
+
+
+SCHEMA = """
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE loci (
+  id TEXT PRIMARY KEY, ord INTEGER, pos_ord INTEGER, contig TEXT, start INTEGER, "end" INTEGER,
+  gap INTEGER, kind TEXT, token TEXT,
+  class TEXT, conclusion TEXT, element TEXT, tprt_call TEXT, tprt_score REAL, joint_best TEXT,
+  n_carriers INTEGER,
+  ann_json TEXT, rec_json TEXT, ev_json TEXT, farm_json TEXT, full_json TEXT,
+  joint_json TEXT, geno_json TEXT);
+CREATE TABLE reads (locus TEXT, blob BLOB);
+"""
+
+
+_RC = str.maketrans("ACGTNacgtn", "TGCANtgcan")
+
+
+def _rc(x):
+    return x.translate(_RC)[::-1]
+
+
+def _bam_hits(path: Path, keep: set, recs: dict, which: str, t0=None) -> dict:
+    """Primary hits per (locus, side) from insertionsonly.bam (which="clip") or <P>.bam ("full").
+
+    <P>.fq.gz (the insertionsonly.bam input) has duplicate qnames (several clip pieces per side;
+    14,699 of 107,848 on PD51635); we keep the record whose query equals the combined clip
+    (else the best AS), and report ``n_records``.
+
+    QUERY ORIENTATION (verified on PD51635): in <P>.fq.gz the ``:R`` clip is the combined lowercase
+    clip as is (35,847 same / 0 rc), the ``:L`` clip is its REVERSE COMPLEMENT (38,811 rc / 6 same);
+    the remaining records are the extra clip pieces. Every BAM record's query (un-reversed when the
+    0x10 flag is set) equals one of its fq records. Hence ``query_is_rc_of_clip`` is True for
+    insertionsonly ``:L`` hits: the strand of the DISCOVERY-site-forward clip is the flipped BAM
+    strand. <P>.bam full records are the combined records as is (``query_is_rc_of_clip`` False).
+    ``seq`` is the BAM query_sequence (hs1 + strand)."""
+    import pysam
+    out = {}
+    if not path.exists():
+        return out
+    stats = {}
+    with pysam.AlignmentFile(str(path), "rb", check_sq=False) as b:
+        for r in b.fetch(until_eof=True):
+            if r.is_unmapped or r.is_secondary or r.is_supplementary:
+                continue
+            q = r.query_name
+            locus, _, side = q.rpartition(":")
+            if locus not in keep or side not in ("L", "R"):
+                continue
+            rec = (recs.get(locus) or {}).get(side)
+            qs = r.query_sequence or ""
+            q0 = _rc(qs) if r.is_reverse else qs          # as fed to the mapper
+            rc_flag = which == "clip" and side == "L"
+            if rec:
+                want = rec["insert"].upper() if which == "clip" else (rec["insert"] + rec["flank"]).upper() \
+                    if side == "L" else (rec["flank"] + rec["insert"]).upper()
+                if rc_flag:
+                    want = _rc(want)
+                match = q0.upper() == want
+            else:
+                match = False
+            k = (side, "match" if match else ("rc" if rec and q0.upper() == _rc(want) else "other"))
+            stats[k] = stats.get(k, 0) + 1
+            tags = dict(r.get_tags())
+            cig = r.cigartuples or []
+            hit = {
+                "contig": r.reference_name, "pos": r.reference_start, "end": r.reference_end,
+                "strand": "-" if r.is_reverse else "+", "mapq": r.mapping_quality,
+                "as": tags.get("AS"), "xs": tags.get("XS"), "nm": tags.get("NM"),
+                "cigar": r.cigarstring, "seq": qs, "qlen": r.query_length,
+                "clip_left": cig[0][1] if cig and cig[0][0] == 4 else 0,
+                "clip_right": cig[-1][1] if cig and cig[-1][0] == 4 else 0,
+                "query_is_rc_of_clip": rc_flag, "matches_record": match, "n_records": 1,
+            }
+            d = out.setdefault(locus, {})
+            old = d.get(side)
+            if old is None:
+                d[side] = hit
+                continue
+            n = old["n_records"] + 1
+            better = (match and not old["matches_record"]) or (
+                match == old["matches_record"] and (hit["as"] or -10**9) > (old["as"] or -10**9))
+            if better:
+                d[side] = hit
+            d[side]["n_records"] = n
+    if t0 is not None:
+        _log(f"{path.name}: query vs combined record orientation {sorted(stats.items())}", t0)
+    return out
+
+
+def build_cache(results_dir, db_path: Path, P: str, src: dict) -> None:
+    t0 = time.time()
+    tmp = db_path.with_suffix(".sqlite.tmp")
+    if tmp.exists():
+        tmp.unlink()
+    con = sqlite3.connect(str(tmp))
+    con.executescript("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;" + SCHEMA)
+    _log(f"building {db_path} for {P}", t0)
+
+    # combined records ----------------------------------------------------------
+    recs: dict[str, dict] = {}
+    fh, proc = _open_text(src["combined"])
+    with fh:
+        while True:
+            h = fh.readline()
+            if not h:
+                break
+            seq = fh.readline().decode().rstrip("\n")
+            fh.readline()
+            fh.readline()
+            name = h.decode()[1:].rstrip("\n")
+            locus, _, side = name.rpartition(":")
+            ins, flank = _split_case(seq, side)
+            recs.setdefault(locus, {"L": None, "R": None}).setdefault(side, None)
+            if recs[locus].get(side) is None:
+                recs[locus][side] = {"insert": ins, "flank": flank}
+    if proc:
+        proc.wait()
+    keep = set(recs)
+    _log(f"combined: {len(keep):,} loci", t0)
+
+    # annotated -----------------------------------------------------------------
+    ann: dict[str, dict] = {}
+    order: dict[str, int] = {}
+    with gzip.open(src["annotated"], "rt") as fh:
+        cols = fh.readline().rstrip("\n").split("\t")
+        for i, line in enumerate(fh):
+            v = line.rstrip("\n").split("\t")
+            row = {c: _num(x) for c, x in zip(cols, v)}
+            row["locus"] = v[0]
+            ann[v[0]] = row
+            order[v[0]] = i
+    missing = [k for k in ann if k not in keep]
+    if missing:
+        _log(f"WARNING {len(missing)} annotated loci not in combined (kept anyway, no records)", t0)
+        for k in missing:
+            recs[k] = {"L": None, "R": None}
+        keep |= set(missing)
+    _log(f"annotated: {len(ann):,} rows", t0)
+
+    # evidence ------------------------------------------------------------------
+    ev: dict[str, dict] = {}
+    with gzip.open(src["evidence"], "rt") as fh:
+        cols = fh.readline().rstrip("\n").split("\t")
+        for line in fh:
+            v = line.rstrip("\n").split("\t")
+            if v[0] not in keep:
+                continue
+            s = SIDE.get(v[1])
+            if s is None:
+                continue
+            d = ev.setdefault(v[0], {})
+            if s not in d:
+                row = {c: _num(x) for c, x in zip(cols, v)}
+                row["clip_consensus"] = v[cols.index("clip_consensus")]
+                d[s] = row
+    _log(f"evidence: {len(ev):,} loci", t0)
+
+    # BAMs ------------------------------------------------------------------------
+    farm = _bam_hits(src["farm_bam"], keep, recs, "clip", t0)
+    full = _bam_hits(src["full_bam"], keep, recs, "full", t0)
+    _log(f"bams: insertionsonly {len(farm):,} loci, full {len(full):,} loci", t0)
+
+    # joint -----------------------------------------------------------------------
+    joint: dict[str, dict] = {}
+    if src["joint"].exists():
+        with open(src["joint"]) as fh:
+            cols = fh.readline().rstrip("\n").split("\t")
+            idx = [i for i, c in enumerate(cols) if not c.startswith("p_")]
+            for line in fh:
+                v = line.rstrip("\n").split("\t")
+                if v[0] not in keep:
+                    continue
+                row = {cols[i]: _num(v[i]) if i < len(v) else None for i in idx}
+                row["locus"] = v[0]
+                c = v[cols.index("carriers")] if "carriers" in cols else ""
+                row["carriers"] = [x for x in c.split(",") if x and x != "."]
+                joint[v[0]] = row
+    _log(f"joint: {len(joint):,} loci", t0)
+
+    # genotypes -------------------------------------------------------------------
+    geno: dict[str, str] = {}
+    if src["genotypes"].exists():
+        with gzip.open(src["genotypes"], "rt") as fh:
+            cols = fh.readline().rstrip("\n").split(";")[1:]
+            for line in fh:
+                v = line.rstrip("\n").split(";")
+                if v[0] not in keep:
+                    continue
+                geno[v[0]] = json.dumps({c: _num(x) for c, x in zip(cols, v[1:])})
+    _log(f"genotypes: {len(geno):,} loci", t0)
+
+    # loci rows -------------------------------------------------------------------
+    parsed = {k: parse_locus_id(k) for k in keep}
+    by_pos = sorted(keep, key=lambda k: (_natkey(parsed[k]["contig"]), parsed[k]["contig"],
+                                         parsed[k]["start"], parsed[k]["end"], k))
+    pos_ord = {k: i for i, k in enumerate(by_pos)}
+    rows = []
+    for k in keep:
+        p, a, j = parsed[k], ann.get(k), joint.get(k)
+        n_car = None
+        if a and isinstance(a.get("joint_n_carriers"), int):
+            n_car = a["joint_n_carriers"]
+        elif j and isinstance(j.get("n_carriers"), int):
+            n_car = j["n_carriers"]
+        jb = (a or {}).get("joint_best")
+        if jb in (None, ".") and j:
+            jb = j.get("best")
+        ts = (a or {}).get("tprt_score")
+        rows.append((
+            k, order.get(k), pos_ord[k], p["contig"], p["start"], p["end"], p["gap"], p["kind"],
+            p["one_sided_token"],
+            (a or {}).get("class"), (a or {}).get("conclusion"), (a or {}).get("element"),
+            (a or {}).get("tprt_call"), ts if isinstance(ts, (int, float)) else None, jb, n_car,
+            json.dumps(a) if a else None, json.dumps(recs.get(k)), json.dumps(ev.get(k)) if k in ev else None,
+            json.dumps(farm.get(k)) if k in farm else None, json.dumps(full.get(k)) if k in full else None,
+            json.dumps(j) if j else None, geno.get(k)))
+    con.executemany("INSERT INTO loci VALUES (" + ",".join("?" * 23) + ")", rows)
+    con.commit()
+    del rows, ev, farm, full, joint, geno
+    _log("loci table written", t0)
+
+    # reads -------------------------------------------------------------------------
+    # The file is grouped by locus but not perfectly contiguous -> one blob per contiguous run;
+    # get() fetches all runs of a locus with one indexed query.
+    fh, proc = _open_text(src["reads"])
+    keep_b = {k.encode() for k in keep}
+    batch, buf, cur, n_reads, n_blobs = [], [], None, 0, 0
+
+    def flush():
+        nonlocal buf, n_blobs
+        if cur is not None and buf:
+            batch.append((cur.decode(), zlib.compress(b"".join(buf), 3)))
+            n_blobs += 1
+        buf = []
+
+    with fh:
+        header = None
+        for line in fh:
+            if line[:1] == b">":
+                header = line[1:-1]
+                continue
+            if header is None:
+                continue
+            parts = header.split(b"|")
+            header = None
+            locus = parts[0]
+            if locus != cur:
+                flush()
+                cur = locus
+                if len(batch) >= 2000:
+                    con.executemany("INSERT INTO reads VALUES (?,?)", batch)
+                    batch.clear()
+            if locus not in keep_b or len(parts) < 6:
+                continue
+            side = b"L" if parts[1] == b"LEFT" else (b"R" if parts[1] == b"RIGHT" else parts[1])
+            buf.append(b"\t".join((side, parts[2], parts[3], parts[4], parts[5], line.rstrip(b"\n"))) + b"\n")
+            n_reads += 1
+            if n_reads % 2_000_000 == 0:
+                _log(f"reads: {n_reads:,}", t0)
+        flush()
+    if batch:
+        con.executemany("INSERT INTO reads VALUES (?,?)", batch)
+    if proc:
+        proc.wait()
+    _log(f"reads: {n_reads:,} kept in {n_blobs:,} blobs", t0)
+    con.execute("CREATE INDEX reads_locus ON reads(locus)")
+    con.execute("CREATE INDEX loci_ord ON loci(ord)")
+    con.execute("CREATE INDEX loci_pos ON loci(pos_ord)")
+    assembly = "GRCh38" if all(parsed[k]["contig"].startswith("chr") for k in list(keep)[:200]) else "GRCh37"
+    con.executemany("INSERT INTO meta VALUES (?,?)", [
+        ("patient", P), ("assembly", assembly), ("fingerprint", _fingerprint(src)),
+        ("built", time.strftime("%Y-%m-%d %H:%M:%S")), ("schema", str(SCHEMA_VERSION))])
+    con.commit()
+    con.close()
+    os.replace(tmp, db_path)
+    _log(f"done: {db_path} ({db_path.stat().st_size / 1e6:.0f} MB)", t0)
+
+
+# --------------------------------------------------------------------------- Dataset
+
+REVIEW_SCHEMA = """CREATE TABLE IF NOT EXISTS reviews (
+  locus TEXT PRIMARY KEY, verdict TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+  updated TEXT)"""
+
+SORTS = {
+    "order": "l.ord",
+    "position": "l.pos_ord",
+    "carriers": "l.n_carriers DESC, l.ord",
+    "-carriers": "l.n_carriers ASC, l.ord",
+    "tprt_score": "l.tprt_score DESC, l.ord",
+    "tprt": "l.tprt_score DESC, l.ord",
+    "-tprt_score": "l.tprt_score ASC, l.ord",
+    "class": "l.class, l.ord",
+    "gap": "l.gap DESC, l.ord",
+}
+
+
+class Dataset:
+    """Read-only view of one patient results dir (+ the writable reviews file).
+
+    list_loci filters (all optional, AND-ed):
+      q            substring (case-insensitive) of id, class, conclusion, element or tprt_call
+      cls          exact annotated ``class``
+      call         exact ``tprt_call`` (TPRT, LIKELY_TPRT, UNCERTAIN, ...)
+      min_carriers ``n_carriers >= min_carriers`` (annotated joint_n_carriers, else joint n_carriers)
+      reviewed     "yes"/"1"/"true" = any verdict, "no"/"0"/"false" = no verdict,
+                   or a verdict "TP"/"FP"/"unsure" = exactly that verdict
+      sort         one of SORTS: order (annotated file order, default), position, carriers,
+                   -carriers, tprt (= tprt_score, descending), tprt_score, -tprt_score, class, gap
+    """
+
+    def __init__(self, results_dir, cache_dir=None, rebuild=False):
+        self.results_dir = Path(results_dir).resolve()
+        self.patient = find_patient(self.results_dir)
+        self.cache_dir = Path(cache_dir) if cache_dir else self.results_dir / ".review"
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.db_path = self.cache_dir / f"{self.patient}.sqlite"
+        self.reviews_path = self.cache_dir / f"{self.patient}.reviews.sqlite"
+        self.sources = _sources(self.results_dir, self.patient)
+        self._local = threading.local()
+        if rebuild or not self._fresh():
+            build_cache(self.results_dir, self.db_path, self.patient, self.sources)
+        rv = sqlite3.connect(str(self.reviews_path))
+        rv.execute(REVIEW_SCHEMA)
+        rv.commit()
+        rv.close()
+        con = self._con()
+        meta = dict(con.execute("SELECT key, value FROM meta"))
+        self.assembly = meta["assembly"]
+        self.n_loci = con.execute("SELECT COUNT(*) FROM loci WHERE ord IS NOT NULL").fetchone()[0]
+
+    def _fresh(self) -> bool:
+        if not self.db_path.exists():
+            return False
+        try:
+            con = sqlite3.connect(str(self.db_path))
+            fp = con.execute("SELECT value FROM meta WHERE key='fingerprint'").fetchone()
+            con.close()
+        except sqlite3.Error:
+            return False
+        return bool(fp) and fp[0] == _fingerprint(self.sources)
+
+    def _con(self) -> sqlite3.Connection:
+        con = getattr(self._local, "con", None)
+        if con is None:
+            con = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True, check_same_thread=False)
+            con.execute("ATTACH DATABASE ? AS rv", (str(self.reviews_path),))
+            con.row_factory = sqlite3.Row
+            self._local.con = con
+        return con
+
+    # ---- listing
+    def meta(self) -> dict:
+        con = self._con()
+        cls = [r[0] for r in con.execute(
+            "SELECT class, COUNT(*) n FROM loci WHERE ord IS NOT NULL AND class IS NOT NULL "
+            "GROUP BY class ORDER BY n DESC")]
+        calls = [r[0] for r in con.execute(
+            "SELECT tprt_call, COUNT(*) n FROM loci WHERE ord IS NOT NULL AND tprt_call IS NOT NULL "
+            "GROUP BY tprt_call ORDER BY n DESC")]
+        return {"patient": self.patient, "assembly": self.assembly, "n_loci": self.n_loci,
+                "classes": cls, "calls": calls}
+
+    def _where(self, q=None, cls=None, call=None, min_carriers=None, reviewed=None):
+        w, a = ["l.ord IS NOT NULL"], []
+        if q:
+            w.append("(l.id LIKE ? OR l.class LIKE ? OR l.conclusion LIKE ? OR l.element LIKE ? "
+                     "OR l.tprt_call LIKE ?)")
+            a += [f"%{q}%"] * 5
+        if cls:
+            w.append("l.class = ?")
+            a.append(cls)
+        if call:
+            w.append("l.tprt_call = ?")
+            a.append(call)
+        if min_carriers not in (None, ""):
+            w.append("l.n_carriers >= ?")
+            a.append(int(min_carriers))
+        if reviewed not in (None, ""):
+            r = str(reviewed)
+            if r.lower() in ("yes", "1", "true"):
+                w.append("COALESCE(r.verdict,'') != ''")
+            elif r.lower() in ("no", "0", "false"):
+                w.append("COALESCE(r.verdict,'') = ''")
+            else:
+                w.append("r.verdict = ?")
+                a.append(r)
+        return " AND ".join(w), a
+
+    _FROM = "FROM loci l LEFT JOIN rv.reviews r ON r.locus = l.id"
+
+    def list_loci(self, q=None, cls=None, call=None, min_carriers=None, reviewed=None,
+                  sort="order", offset=0, limit=100):
+        where, args = self._where(q, cls, call, min_carriers, reviewed)
+        con = self._con()
+        total = con.execute(f"SELECT COUNT(*) {self._FROM} WHERE {where}", args).fetchone()[0]
+        order = SORTS.get(sort or "order", SORTS["order"])
+        cur = con.execute(
+            f"SELECT l.id, l.class, l.conclusion, l.kind, l.gap, l.tprt_call, l.tprt_score, l.joint_best, "
+            f"l.n_carriers, l.element, r.verdict, r.note {self._FROM} WHERE {where} ORDER BY {order} "
+            f"LIMIT ? OFFSET ?", args + [int(limit), int(offset)])
+        rows = []
+        for r in cur:
+            d = {k: r[k] for k in ("id", "class", "conclusion", "kind", "gap", "tprt_call", "tprt_score",
+                                   "joint_best", "n_carriers", "element")}
+            d["review"] = {"verdict": r["verdict"] or "", "note": r["note"] or ""} if r["verdict"] is not None else None
+            rows.append(d)
+        return total, rows
+
+    def neighbours(self, locus_id, sort="order", **filters):
+        """(prev_id, next_id, index, total) in the filtered+sorted list; index is 0-based or None."""
+        filters.pop("offset", None)
+        filters.pop("limit", None)
+        where, args = self._where(**filters)
+        order = SORTS.get(sort or "order", SORTS["order"])
+        con = self._con()
+        ids = [r[0] for r in con.execute(f"SELECT l.id {self._FROM} WHERE {where} ORDER BY {order}", args)]
+        try:
+            i = ids.index(locus_id)
+        except ValueError:
+            return (None, ids[0] if ids else None, None, len(ids))
+        return (ids[i - 1] if i > 0 else None, ids[i + 1] if i + 1 < len(ids) else None, i, len(ids))
+
+    # ---- one locus
+    def has(self, locus_id) -> bool:
+        return self._con().execute("SELECT 1 FROM loci WHERE id=?", (locus_id,)).fetchone() is not None
+
+    def get(self, locus_id) -> dict:
+        con = self._con()
+        r = con.execute("SELECT * FROM loci WHERE id=?", (locus_id,)).fetchone()
+        if r is None:
+            raise KeyError(locus_id)
+        p = parse_locus_id(locus_id)
+        lr = {"L": None, "R": None}
+
+        def js(col, default=None):
+            return json.loads(r[col]) if r[col] else default
+
+        recs = {**lr, **js("rec_json", {})}
+        reads = []
+        for (blob,) in con.execute("SELECT blob FROM reads WHERE locus=? ORDER BY rowid", (locus_id,)):
+            for line in zlib.decompress(blob).decode().splitlines():
+                side, role, sample, frag, r12, seq = line.split("\t")
+                reads.append({"side": side, "role": role, "sample": sample, "frag": frag,
+                              "r12": int(r12) if r12.isdigit() else r12, "seq": seq})
+        return {
+            **p,
+            "annotation": js("ann_json", {}),
+            "annotated": r["ord"] is not None,
+            "index": r["ord"],
+            "joint": js("joint_json"),
+            "genotypes": js("geno_json"),
+            "records": recs,
+            "evidence": {**lr, **js("ev_json", {})},
+            "reads": reads,
+            "farm_hits": {**lr, **js("farm_json", {})},
+            "full_hits": {**lr, **js("full_json", {})},
+        }
+
+    # ---- reviews
+    def get_review(self, locus_id):
+        r = self._con().execute("SELECT verdict, note, updated FROM rv.reviews WHERE locus=?",
+                                (locus_id,)).fetchone()
+        return {"verdict": r[0], "note": r[1], "updated": r[2]} if r else None
+
+    def set_review(self, locus_id, verdict, note) -> None:
+        if verdict not in ("TP", "FP", "unsure", ""):
+            raise ValueError(f"bad verdict {verdict!r}")
+        con = sqlite3.connect(str(self.reviews_path), timeout=10)
+        with con:
+            con.execute(
+                "INSERT INTO reviews(locus, verdict, note, updated) VALUES (?,?,?,datetime('now')) "
+                "ON CONFLICT(locus) DO UPDATE SET verdict=excluded.verdict, note=excluded.note, "
+                "updated=excluded.updated", (locus_id, verdict, note or ""))
+        con.close()
+
+
+# --------------------------------------------------------------------------- verification
+
+def verify_sides(ds: Dataset, limit=None) -> dict:
+    """Count how often evidence LEFT/RIGHT agrees with combined :L/:R (case pattern + flank),
+    under the direct hypothesis (LEFT==:L) and the swapped one (LEFT==:R)."""
+    con = ds._con()
+    stats = {"compared": 0, "direct": 0, "swapped": 0, "with_clip": 0, "case_ok": 0}
+    q = "SELECT rec_json, ev_json FROM loci WHERE ev_json IS NOT NULL"
+    if limit:
+        q += f" LIMIT {int(limit)}"
+
+    def agree(ev_seq, rec, side):
+        ins, flank = _split_case(ev_seq, side)
+        if not flank or not rec or not rec["flank"]:
+            return False
+        k = min(len(flank), len(rec["flank"]), 30)
+        if side == "L":
+            return flank[:k] == rec["flank"][:k]
+        return flank[-k:] == rec["flank"][-k:]
+
+    for rj, ej in con.execute(q):
+        recs, ev = json.loads(rj), json.loads(ej)
+        for s, row in ev.items():
+            seq = row.get("clip_consensus") or ""
+            if not seq or not recs.get(s) and not recs.get("L" if s == "R" else "R"):
+                continue
+            if not any(c.isupper() for c in seq):
+                continue
+            stats["compared"] += 1
+            if any(c.islower() for c in seq):
+                stats["with_clip"] += 1
+            other = "L" if s == "R" else "R"
+            lower_first = seq[0].islower()
+            if any(c.islower() for c in seq):
+                stats["case_ok"] += (lower_first == (s == "L"))
+            stats["direct"] += agree(seq, recs.get(s), s)
+            stats["swapped"] += agree(seq, recs.get(other), other)
+    return stats

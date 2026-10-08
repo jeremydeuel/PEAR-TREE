@@ -1,0 +1,1552 @@
+{
+ "id": "chr7:1225112-1225127",
+ "patient": "PD51635",
+ "prev_id": "chr7:1198340-1198353",
+ "next_id": "chr7:1310877-1310891",
+ "index": 1412,
+ "total": 8729,
+ "discovery": {
+  "assembly": "GRCh38",
+  "contig": "chr7",
+  "start": 1225112,
+  "end": 1225127,
+  "gap": 15,
+  "kind": "TSD",
+  "one_sided_token": null
+ },
+ "lift": {
+  "ok": true,
+  "contig": "chr7",
+  "start": 1265400,
+  "end": 1265415,
+  "strand": "+",
+  "note": ""
+ },
+ "annotation": {
+  "locus": "chr7:1225112-1225127",
+  "class": "L1",
+  "conclusion": "L1HS (antisense, 5'-truncated ~1.3 kb) TPRT",
+  "n_ins": 2,
+  "element": "L1HS",
+  "tprt_call": "TPRT",
+  "tprt_score": 8.5,
+  "tprt_points": "tsd=2;polyA=2;en_motif=1.5;both_sides=2;active_src=1",
+  "tsd_len": 15,
+  "tsd_seq": "AAAAGCACCCTGAAA",
+  "polya_len": 28,
+  "en_motif": "TTTT/AA",
+  "rte_detail": "L1HS(-) 4720-6019 id=0.994 src=UID-37",
+  "joint_best": "clade_214",
+  "joint_n_carriers": 5,
+  "joint_log10_bf_tree": 6.82
+ },
+ "genotype": {
+  "n_carriers": 5,
+  "joint_best": "clade_214",
+  "carriers": [
+   "PD51635b_lo0003",
+   "PD51635b_lo0017",
+   "PD51635b_lo0042",
+   "PD51635b_lo0058",
+   "PD51635b_lo0061"
+  ],
+  "n_colonies": 117
+ },
+ "review": {
+  "verdict": "",
+  "note": ""
+ },
+ "view400": {
+  "contig": "chr7",
+  "start": 1265200,
+  "end": 1265600,
+  "seq": "TGCGGGTACTATAGTACAGGGCGTTTAGCCTAGTTAACTATCGTACAACGGATGATTATTAATTATTGTTCTTCGGTGAAGATTAGGATTCAATCTAACTAATAGAAGTCCACATTTGGACAATACATGCCTTCGTAAAGTACTCCTTCAGTTGCGACCTTTCTATGTCTATTCTATCCATTATACCGTTGCAAGGTTTTAAAAGCACCCTGAAACTTATCGGAAGGCTTCAGGAACATGACAAATCTCTGGCGATGGGACATACTTTCAGCTCTGTTCTATAGCTCATGTCATACAAGTGCTGAGGTACCACTGATATAAAGATTATGGATTACCACTATCATAAACAAAGCCGTTCTTGCCATGATTAGAGTCCGAGCTATAAAAGATAGTAATCTCC",
+  "highlights": [
+   {
+    "start": 1265400,
+    "end": 1265415,
+    "type": "TSD",
+    "label": "TSD 15 bp"
+   }
+  ],
+  "rmsk": [
+   {
+    "start": 1265080,
+    "end": 1265340,
+    "strand": "-",
+    "name": "AluSx1",
+    "class": "SINE",
+    "family": "Alu",
+    "div": 11.4,
+    "rep_start": 3,
+    "rep_end": 312,
+    "rep_left": 0,
+    "id": 88123
+   },
+   {
+    "start": 1265360,
+    "end": 1265396,
+    "strand": "+",
+    "name": "(TG)n",
+    "class": "Simple_repeat",
+    "family": "Simple_repeat",
+    "div": 6.2,
+    "rep_start": 1,
+    "rep_end": 36,
+    "rep_left": 0,
+    "id": 88124
+   },
+   {
+    "start": 1265441,
+    "end": 1265720,
+    "strand": "+",
+    "name": "L1MC4a",
+    "class": "LINE",
+    "family": "L1",
+    "div": 24.8,
+    "rep_start": 5600,
+    "rep_end": 5880,
+    "rep_left": 120,
+    "id": 88125
+   }
+  ],
+  "junctions": [
+   {
+    "side": "R",
+    "flank_end": 1265415,
+    "insert_head": "ttttttttttttttttttttttttttttacgtacacacgc"
+   },
+   {
+    "side": "L",
+    "flank_start": 1265400,
+    "insert_tail": "gggtaattgcagccaagtaacctggacgaatcatgcgggg"
+   }
+  ]
+ },
+ "view40k": {
+  "contig": "chr7",
+  "start": 1245400,
+  "end": 1285400,
+  "site": 1265400,
+  "rmsk": [
+   {
+    "start": 1245550,
+    "end": 1246350,
+    "strand": "+",
+    "name": "LTR12C",
+    "class": "LTR",
+    "family": "ERV1",
+    "div": 9.9,
+    "rep_start": 1,
+    "rep_end": 800,
+    "rep_left": 235,
+    "id": 90000
+   },
+   {
+    "start": 1246889,
+    "end": 1247095,
+    "strand": "-",
+    "name": "AluJb",
+    "class": "SINE",
+    "family": "Alu",
+    "div": 14.6,
+    "rep_start": 1,
+    "rep_end": 206,
+    "rep_left": 40,
+    "id": 90001
+   },
+   {
+    "start": 1248015,
+    "end": 1248273,
+    "strand": "-",
+    "name": "AluJb",
+    "class": "SINE",
+    "family": "Alu",
+    "div": 15.1,
+    "rep_start": 1,
+    "rep_end": 258,
+    "rep_left": 175,
+    "id": 90002
+   },
+   {
+    "start": 1248969,
+    "end": 1250369,
+    "strand": "+",
+    "name": "SVA_D",
+    "class": "Retroposon",
+    "family": "SVA",
+    "div": 4.7,
+    "rep_start": 1,
+    "rep_end": 1400,
+    "rep_left": 297,
+    "id": 90003
+   },
+   {
+    "start": 1251319,
+    "end": 1251779,
+    "strand": "+",
+    "name": "L1MB3",
+    "class": "LINE",
+    "family": "L1",
+    "div": 21.7,
+    "rep_start": 1,
+    "rep_end": 460,
+    "rep_left": 8,
+    "id": 90004
+   },
+   {
+    "start": 1252937,
+    "end": 1252963,
+    "strand": "-",
+    "name": "(CA)n",
+    "class": "Simple_repeat",
+    "family": "Simple_repeat",
+    "div": 9.7,
+    "rep_start": 1,
+    "rep_end": 26,
+    "rep_left": 138,
+    "id": 90005
+   },
+   {
+    "start": 1254124,
+    "end": 1254313,
+    "strand": "+",
+    "name": "AluSx",
+    "class": "SINE",
+    "family": "Alu",
+    "div": 8.4,
+    "rep_start": 1,
+    "rep_end": 189,
+    "rep_left": 298,
+    "id": 90006
+   },
+   {
+    "start": 1254945,
+    "end": 1255189,
+    "strand": "-",
+    "name": "MIRb",
+    "class": "SINE",
+    "family": "MIR",
+    "div": 28.7,
+    "rep_start": 1,
+    "rep_end": 244,
+    "rep_left": 29,
+    "id": 90007
+   },
+   {
+    "start": 1256305,
+    "end": 1256552,
+    "strand": "-",
+    "name": "AluJb",
+    "class": "SINE",
+    "family": "Alu",
+    "div": 16.3,
+    "rep_start": 1,
+    "rep_end": 247,
+    "rep_left": 89,
+    "id": 90008
+   },
+   {
+    "start": 1256929,
+    "end": 1256980,
+    "strand": "-",
+    "name": "A-rich",
+    "class": "Low_complexity",
+    "family": "Low_complexity",
+    "div": 11.1,
+    "rep_start": 1,
+    "rep_end": 51,
+    "rep_left": 122,
+    "id": 90009
+   },
+   {
+    "start": 1257296,
+    "end": 1257471,
+    "strand": "+",
+    "name": "Charlie1a",
+    "class": "DNA",
+    "family": "hAT-Charlie",
+    "div": 27.0,
+    "rep_start": 1,
+    "rep_end": 175,
+    "rep_left": 110,
+    "id": 90010
+   },
+   {
+    "start": 1257832,
+    "end": 1257975,
+    "strand": "+",
+    "name": "AluY",
+    "class": "SINE",
+    "family": "Alu",
+    "div": 2.3,
+    "rep_start": 1,
+    "rep_end": 143,
+    "rep_left": 92,
+    "id": 90011
+   },
+   {
+    "start": 1258125,
+    "end": 1258367,
+    "strand": "-",
+    "name": "AluSz6",
+    "class": "SINE",
+    "family": "Alu",
+    "div": 9.7,
+    "rep_start": 1,
+    "rep_end": 242,
+    "rep_left": 105,
+    "id": 90012
+   },
+   {
+    "start": 1258740,
+    "end": 1260140,
+    "strand": "+",
+    "name": "SVA_D",
+    "class": "Retroposon",
+    "family": "SVA",
+    "div": 2.7,
+    "rep_start": 1,
+    "rep_end": 1400,
+    "rep_left": 106,
+    "id": 90013
+   },
+   {
+    "start": 1260904,
+    "end": 1261211,
+    "strand": "-",
+    "name": "AluJb",
+    "class": "SINE",
+    "family": "Alu",
+    "div": 15.8,
+    "rep_start": 1,
+    "rep_end": 307,
+    "rep_left": 264,
+    "id": 90014
+   },
+   {
+    "start": 1262476,
+    "end": 1263876,
+    "strand": "-",
+    "name": "SVA_D",
+    "class": "Retroposon",
+    "family": "SVA",
+    "div": 3.6,
+    "rep_start": 1,
+    "rep_end": 1400,
+    "rep_left": 215,
+    "id": 90015
+   },
+   {
+    "start": 1265080,
+    "end": 1265340,
+    "strand": "-",
+    "name": "AluSx1",
+    "class": "SINE",
+    "family": "Alu",
+    "div": 11.4,
+    "rep_start": 3,
+    "rep_end": 312,
+    "rep_left": 0,
+    "id": 88123
+   },
+   {
+    "start": 1265360,
+    "end": 1265396,
+    "strand": "+",
+    "name": "(TG)n",
+    "class": "Simple_repeat",
+    "family": "Simple_repeat",
+    "div": 6.2,
+    "rep_start": 1,
+    "rep_end": 36,
+    "rep_left": 0,
+    "id": 88124
+   },
+   {
+    "start": 1265441,
+    "end": 1265720,
+    "strand": "+",
+    "name": "L1MC4a",
+    "class": "LINE",
+    "family": "L1",
+    "div": 24.8,
+    "rep_start": 5600,
+    "rep_end": 5880,
+    "rep_left": 120,
+    "id": 88125
+   },
+   {
+    "start": 1266424,
+    "end": 1266874,
+    "strand": "-",
+    "name": "LTR12C",
+    "class": "LTR",
+    "family": "ERV1",
+    "div": 8.3,
+    "rep_start": 1,
+    "rep_end": 450,
+    "rep_left": 46,
+    "id": 90017
+   },
+   {
+    "start": 1267856,
+    "end": 1268058,
+    "strand": "+",
+    "name": "AluY",
+    "class": "SINE",
+    "family": "Alu",
+    "div": 4.5,
+    "rep_start": 1,
+    "rep_end": 202,
+    "rep_left": 187,
+    "id": 90018
+   },
+   {
+    "start": 1268213,
+    "end": 1268475,
+    "strand": "-",
+    "name": "L1ME1",
+    "class": "LINE",
+    "family": "L1",
+    "div": 28.6,
+    "rep_start": 1,
+    "rep_end": 262,
+    "rep_left": 165,
+    "id": 90019
+   },
+   {
+    "start": 1268674,
+    "end": 1269861,
+    "strand": "-",
+    "name": "L1ME1",
+    "class": "LINE",
+    "family": "L1",
+    "div": 26.6,
+    "rep_start": 1,
+    "rep_end": 1187,
+    "rep_left": 119,
+    "id": 90020
+   },
+   {
+    "start": 1270322,
+    "end": 1271229,
+    "strand": "+",
+    "name": "LTR12C",
+    "class": "LTR",
+    "family": "ERV1",
+    "div": 11.0,
+    "rep_start": 1,
+    "rep_end": 907,
+    "rep_left": 217,
+    "id": 90021
+   },
+   {
+    "start": 1271750,
+    "end": 1272055,
+    "strand": "+",
+    "name": "AluSz6",
+    "class": "SINE",
+    "family": "Alu",
+    "div": 8.9,
+    "rep_start": 1,
+    "rep_end": 305,
+    "rep_left": 4,
+    "id": 90022
+   },
+   {
+    "start": 1272997,
+    "end": 1273333,
+    "strand": "+",
+    "name": "MER5A",
+    "class": "DNA",
+    "family": "hAT-Charlie",
+    "div": 19.8,
+    "rep_start": 1,
+    "rep_end": 336,
+    "rep_left": 111,
+    "id": 90023
+   },
+   {
+    "start": 1274586,
+    "end": 1275512,
+    "strand": "-",
+    "name": "THE1B",
+    "class": "LTR",
+    "family": "ERVL-MaLR",
+    "div": 15.9,
+    "rep_start": 1,
+    "rep_end": 926,
+    "rep_left": 33,
+    "id": 90024
+   },
+   {
+    "start": 1276262,
+    "end": 1276410,
+    "strand": "-",
+    "name": "AluY",
+    "class": "SINE",
+    "family": "Alu",
+    "div": 5.5,
+    "rep_start": 1,
+    "rep_end": 148,
+    "rep_left": 229,
+    "id": 90025
+   },
+   {
+    "start": 1276744,
+    "end": 1277219,
+    "strand": "+",
+    "name": "THE1B",
+    "class": "LTR",
+    "family": "ERVL-MaLR",
+    "div": 15.6,
+    "rep_start": 1,
+    "rep_end": 475,
+    "rep_left": 263,
+    "id": 90026
+   },
+   {
+    "start": 1277846,
+    "end": 1279175,
+    "strand": "-",
+    "name": "L2a",
+    "class": "LINE",
+    "family": "L2",
+    "div": 30.0,
+    "rep_start": 1,
+    "rep_end": 1329,
+    "rep_left": 224,
+    "id": 90027
+   },
+   {
+    "start": 1279690,
+    "end": 1280677,
+    "strand": "-",
+    "name": "L1PA7",
+    "class": "LINE",
+    "family": "L1",
+    "div": 6.6,
+    "rep_start": 1,
+    "rep_end": 987,
+    "rep_left": 156,
+    "id": 90028
+   },
+   {
+    "start": 1281583,
+    "end": 1281611,
+    "strand": "-",
+    "name": "(CA)n",
+    "class": "Simple_repeat",
+    "family": "Simple_repeat",
+    "div": 9.3,
+    "rep_start": 1,
+    "rep_end": 28,
+    "rep_left": 128,
+    "id": 90029
+   },
+   {
+    "start": 1282052,
+    "end": 1282085,
+    "strand": "+",
+    "name": "A-rich",
+    "class": "Low_complexity",
+    "family": "Low_complexity",
+    "div": 13.5,
+    "rep_start": 1,
+    "rep_end": 33,
+    "rep_left": 184,
+    "id": 90030
+   },
+   {
+    "start": 1283108,
+    "end": 1283154,
+    "strand": "-",
+    "name": "A-rich",
+    "class": "Low_complexity",
+    "family": "Low_complexity",
+    "div": 10.0,
+    "rep_start": 1,
+    "rep_end": 46,
+    "rep_left": 221,
+    "id": 90031
+   },
+   {
+    "start": 1283615,
+    "end": 1283801,
+    "strand": "-",
+    "name": "AluSz6",
+    "class": "SINE",
+    "family": "Alu",
+    "div": 9.8,
+    "rep_start": 1,
+    "rep_end": 186,
+    "rep_left": 127,
+    "id": 90032
+   },
+   {
+    "start": 1284477,
+    "end": 1284899,
+    "strand": "+",
+    "name": "L2a",
+    "class": "LINE",
+    "family": "L2",
+    "div": 29.1,
+    "rep_start": 1,
+    "rep_end": 422,
+    "rep_left": 289,
+    "id": 90033
+   }
+  ],
+  "transcripts": [
+   {
+    "id": "NM_001300.4",
+    "gene": "MAD1L1",
+    "strand": "+",
+    "start": 1247500,
+    "end": 1276600,
+    "exons": [
+     [
+      1247500,
+      1247800
+     ],
+     [
+      1251600,
+      1251730
+     ],
+     [
+      1256450,
+      1256590
+     ],
+     [
+      1260900,
+      1261020
+     ],
+     [
+      1269800,
+      1269960
+     ],
+     [
+      1275200,
+      1276600
+     ]
+    ],
+    "cds": [
+     1247710,
+     1275500
+    ],
+    "biotype": "protein_coding"
+   },
+   {
+    "id": "XM_047420011.1",
+    "gene": "MAD1L1",
+    "strand": "+",
+    "start": 1247500,
+    "end": 1276300,
+    "exons": [
+     [
+      1247500,
+      1247800
+     ],
+     [
+      1256450,
+      1256590
+     ],
+     [
+      1260900,
+      1261020
+     ],
+     [
+      1269800,
+      1269960
+     ],
+     [
+      1275200,
+      1276300
+     ]
+    ],
+    "cds": [
+     1256500,
+     1275450
+    ],
+    "biotype": "protein_coding"
+   },
+   {
+    "id": "NM_018112.3",
+    "gene": "FTSJ2",
+    "strand": "-",
+    "start": 1278400,
+    "end": 1285350,
+    "exons": [
+     [
+      1278400,
+      1279300
+     ],
+     [
+      1280500,
+      1280640
+     ],
+     [
+      1283000,
+      1283210
+     ],
+     [
+      1284600,
+      1285350
+     ]
+    ],
+    "cds": [
+     1279100,
+     1284800
+    ],
+    "biotype": "protein_coding"
+   },
+   {
+    "id": "NR_110222.1",
+    "gene": "LINC02851",
+    "strand": "-",
+    "start": 1242400,
+    "end": 1249200,
+    "exons": [
+     [
+      1242400,
+      1246300
+     ],
+     [
+      1248900,
+      1249200
+     ]
+    ],
+    "cds": null,
+    "biotype": "lncRNA"
+   }
+  ]
+ },
+ "clips": [
+  {
+   "side": "R",
+   "label": "5' junction (upstream flank, reads into insert)",
+   "seq": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTACGTACACACGCATGCTAAATCATAAACTCAATGGGCTCTGTCCAACAGTTTGTACGC",
+   "len": 86,
+   "source": "evidence",
+   "n_reads": 23,
+   "n_fragments": 19,
+   "polya_len": 28,
+   "genome_hit": null,
+   "window": null,
+   "fit": null,
+   "rte": {
+    "library": "consensus",
+    "name": "L1HS",
+    "subfamily": "L1HS",
+    "active": null,
+    "strand": "-",
+    "ref_start": 5961,
+    "ref_end": 6019,
+    "ref_len": 6019,
+    "identity": 0.983,
+    "score": 104,
+    "q_start": 28,
+    "q_end": 86,
+    "qcov": 0.674,
+    "alignment": {
+     "q": "GCGTACAAACTGTTGGACAGAGCCCATTGAGTTTATGAGTTAGCATGCGTGTGTACGT",
+     "m": "||||||||||||||||||||||||||||||||||||||.|||||||||||||||||||",
+     "r": "GCGTACAAACTGTTGGACAGAGCCCATTGAGTTTATGATTTAGCATGCGTGTGTACGT"
+    },
+    "landmarks": [
+     {
+      "name": "5UTR",
+      "start": 0,
+      "end": 906
+     },
+     {
+      "name": "ORF1",
+      "start": 906,
+      "end": 1923
+     },
+     {
+      "name": "INTER_ORF",
+      "start": 1923,
+      "end": 1986
+     },
+     {
+      "name": "ORF2",
+      "start": 1986,
+      "end": 5814
+     },
+     {
+      "name": "ORF2_EN",
+      "start": 1986,
+      "end": 2703
+     },
+     {
+      "name": "ORF2_RT",
+      "start": 3477,
+      "end": 4305
+     },
+     {
+      "name": "3UTR",
+      "start": 5814,
+      "end": 6019
+     },
+     {
+      "name": "POLYA_SIGNAL",
+      "start": 6016,
+      "end": 6019
+     }
+    ],
+    "consensus": null,
+    "alternatives": [
+     {
+      "library": "l1_intact",
+      "name": "UID-37 L1HS Ta chr22:29052210(+)",
+      "subfamily": "L1HS",
+      "identity": 0.983,
+      "score": 104,
+      "strand": "-",
+      "qcov": 0.674
+     },
+     {
+      "library": "consensus",
+      "name": "L1PA2",
+      "subfamily": "L1PA2",
+      "identity": 0.948,
+      "score": 92,
+      "strand": "-",
+      "qcov": 0.674
+     },
+     {
+      "library": "alu_y_intact",
+      "name": "AluYa5_chr3:1182233(+)",
+      "subfamily": "AluYa5",
+      "identity": 0.8,
+      "score": 41,
+      "strand": "+",
+      "qcov": 0.35
+     },
+     {
+      "library": "consensus",
+      "name": "SVA_E",
+      "subfamily": "SVA_E",
+      "identity": 0.78,
+      "score": 33,
+      "strand": "-",
+      "qcov": 0.42
+     }
+    ]
+   }
+  },
+  {
+   "side": "L",
+   "label": "3' junction (insert, then downstream flank)",
+   "seq": "CTAGCAAAAATGGCAAAGACCGATCAATCGTTCAAAGGCAGCAGTCCTAGTTTAAATTGGAGACCTTTCATTTTACAATGAATGATACAAAATTTTATTTCTAGTCAGGGTACGGGCACGAGGGGTAATTGCAGCCAAGTAACCTGGACGAATCATGCGGGG",
+   "len": 162,
+   "source": "evidence",
+   "n_reads": 31,
+   "n_fragments": 27,
+   "polya_len": 0,
+   "genome_hit": {
+    "contig": "chr22",
+    "start": 29056930,
+    "end": 29057092,
+    "strand": "-",
+    "mapq": 42,
+    "as": -9,
+    "xs": null,
+    "multi": "unique",
+    "cigar": "162M",
+    "source": "insertionsonly.bam"
+   },
+   "window": {
+    "contig": "chr22",
+    "start": 29047010,
+    "end": 29067010,
+    "centre": 29057010,
+    "rmsk": [
+     {
+      "start": 29047310,
+      "end": 29047970,
+      "strand": "+",
+      "name": "A-rich",
+      "class": "Low_complexity",
+      "family": "Low_complexity",
+      "div": 12.0,
+      "rep_start": 1,
+      "rep_end": 660,
+      "rep_left": 0,
+      "id": 51002
+     },
+     {
+      "start": 29049469,
+      "end": 29050029,
+      "strand": "+",
+      "name": "A-rich",
+      "class": "Low_complexity",
+      "family": "Low_complexity",
+      "div": 12.0,
+      "rep_start": 1,
+      "rep_end": 560,
+      "rep_left": 0,
+      "id": 51003
+     },
+     {
+      "start": 29050824,
+      "end": 29051501,
+      "strand": "-",
+      "name": "L1ME1",
+      "class": "LINE",
+      "family": "L1",
+      "div": 27.1,
+      "rep_start": 1,
+      "rep_end": 677,
+      "rep_left": 0,
+      "id": 51004
+     },
+     {
+      "start": 29052210,
+      "end": 29058229,
+      "strand": "+",
+      "name": "L1HS",
+      "class": "LINE",
+      "family": "L1",
+      "div": 0.4,
+      "rep_start": 1,
+      "rep_end": 6019,
+      "rep_left": 0,
+      "id": 51000
+     },
+     {
+      "start": 29058260,
+      "end": 29058280,
+      "strand": "+",
+      "name": "(A)n",
+      "class": "Simple_repeat",
+      "family": "Simple_repeat",
+      "div": 3.0,
+      "rep_start": 1,
+      "rep_end": 20,
+      "rep_left": 0,
+      "id": 51001
+     },
+     {
+      "start": 29058671,
+      "end": 29059103,
+      "strand": "-",
+      "name": "A-rich",
+      "class": "Low_complexity",
+      "family": "Low_complexity",
+      "div": 12.0,
+      "rep_start": 1,
+      "rep_end": 432,
+      "rep_left": 0,
+      "id": 51005
+     },
+     {
+      "start": 29059643,
+      "end": 29060431,
+      "strand": "-",
+      "name": "L1MB3",
+      "class": "LINE",
+      "family": "L1",
+      "div": 21.3,
+      "rep_start": 1,
+      "rep_end": 788,
+      "rep_left": 0,
+      "id": 51006
+     },
+     {
+      "start": 29061863,
+      "end": 29062709,
+      "strand": "+",
+      "name": "MIRb",
+      "class": "SINE",
+      "family": "MIR",
+      "div": 29.0,
+      "rep_start": 1,
+      "rep_end": 846,
+      "rep_left": 0,
+      "id": 51007
+     },
+     {
+      "start": 29063416,
+      "end": 29063456,
+      "strand": "-",
+      "name": "(CA)n",
+      "class": "Simple_repeat",
+      "family": "Simple_repeat",
+      "div": 8.0,
+      "rep_start": 1,
+      "rep_end": 40,
+      "rep_left": 0,
+      "id": 51008
+     },
+     {
+      "start": 29064333,
+      "end": 29064732,
+      "strand": "+",
+      "name": "MIRb",
+      "class": "SINE",
+      "family": "MIR",
+      "div": 29.0,
+      "rep_start": 1,
+      "rep_end": 399,
+      "rep_left": 0,
+      "id": 51009
+     },
+     {
+      "start": 29065511,
+      "end": 29065551,
+      "strand": "+",
+      "name": "(CA)n",
+      "class": "Simple_repeat",
+      "family": "Simple_repeat",
+      "div": 8.0,
+      "rep_start": 1,
+      "rep_end": 40,
+      "rep_left": 0,
+      "id": 51010
+     },
+     {
+      "start": 29066024,
+      "end": 29066535,
+      "strand": "-",
+      "name": "MLT1C",
+      "class": "LTR",
+      "family": "ERVL-MaLR",
+      "div": 22.5,
+      "rep_start": 1,
+      "rep_end": 511,
+      "rep_left": 0,
+      "id": 51011
+     }
+    ],
+    "transcripts": [
+     {
+      "id": "NM_014271.4",
+      "gene": "IL1RAPL1",
+      "strand": "-",
+      "start": 29038010,
+      "end": 29063710,
+      "exons": [
+       [
+        29038010,
+        29048210
+       ],
+       [
+        29063510,
+        29063710
+       ]
+      ],
+      "cds": [
+       29047910,
+       29063660
+      ],
+      "biotype": "protein_coding"
+     }
+    ],
+    "hits": [
+     {
+      "query": "L clip",
+      "side": "L",
+      "sample": null,
+      "frag": null,
+      "start": 29056930,
+      "end": 29057092,
+      "strand": "-",
+      "identity": 0.9693,
+      "score": 299,
+      "q_start": 0,
+      "q_end": 162,
+      "qlen": 162,
+      "second_best_score": 248
+     },
+     {
+      "query": "R clip",
+      "side": "R",
+      "sample": null,
+      "frag": null,
+      "start": 29058171,
+      "end": 29058229,
+      "strand": "-",
+      "identity": 1.0,
+      "score": 116,
+      "q_start": 28,
+      "q_end": 86,
+      "qlen": 86,
+      "second_best_score": 104
+     },
+     {
+      "query": "mate",
+      "side": "L",
+      "sample": "PD51635b_lo0003",
+      "frag": "2ec3a91f",
+      "start": 29056110,
+      "end": 29056261,
+      "strand": "-",
+      "identity": 0.998,
+      "score": 274,
+      "q_start": 0,
+      "q_end": 151,
+      "qlen": 151
+     },
+     {
+      "query": "mate",
+      "side": "L",
+      "sample": "PD51635b_lo0003",
+      "frag": "77b1d0c2",
+      "start": 29056420,
+      "end": 29056571,
+      "strand": "+",
+      "identity": 0.983,
+      "score": 289,
+      "q_start": 0,
+      "q_end": 151,
+      "qlen": 151
+     },
+     {
+      "query": "mate",
+      "side": "L",
+      "sample": "PD51635b_lo0017",
+      "frag": "0a9e44d1",
+      "start": 29056625,
+      "end": 29056776,
+      "strand": "-",
+      "identity": 0.988,
+      "score": 277,
+      "q_start": 0,
+      "q_end": 151,
+      "qlen": 151
+     },
+     {
+      "query": "mate",
+      "side": "L",
+      "sample": "PD51635b_lo0017",
+      "frag": "c1f7e021",
+      "start": 29057230,
+      "end": 29057381,
+      "strand": "-",
+      "identity": 1.0,
+      "score": 290,
+      "q_start": 0,
+      "q_end": 151,
+      "qlen": 151
+     },
+     {
+      "query": "mate",
+      "side": "L",
+      "sample": "PD51635b_lo0017",
+      "frag": "9d0b33aa",
+      "start": 29057520,
+      "end": 29057671,
+      "strand": "+",
+      "identity": 0.987,
+      "score": 274,
+      "q_start": 0,
+      "q_end": 151,
+      "qlen": 151
+     },
+     {
+      "query": "mate",
+      "side": "R",
+      "sample": "PD51635b_lo0042",
+      "frag": "41ee8c5b",
+      "start": 29057787,
+      "end": 29057938,
+      "strand": "-",
+      "identity": 0.993,
+      "score": 279,
+      "q_start": 0,
+      "q_end": 151,
+      "qlen": 151
+     }
+    ],
+    "site_in_window": false
+   },
+   "fit": {
+    "q": "CCCCGCATGATTCGTCCAGGTTACTTGGCTGCAATTACCCCTCGTGCCCGTACC-CTGACTAGAAATAAAATTTTGTATCATTCATTGTAAAATGAAAGGTCTCCAATTTAAACTAGGACTGCTGCCTTTGAACGATTGATCTGTCCTTGCCATTTTTGCTAG",
+    "m": "|||||||||||||||||||||||||||||||||||||||||||||||||||||| |||||||||||||||||||||||||||||||||||||||||||||||||||||  ||||||||||||||||||||||||||||||||.|||.||||||||||||||||",
+    "r": "CCCCGCATGATTCGTCCAGGTTACTTGGCTGCAATTACCCCTCGTGCCCGTACCTCTGACTAGAAATAAAATTTTGTATCATTCATTGTAAAATGAAAGGTCTCCAAT--AAACTAGGACTGCTGCCTTTGAACGATTGATCGGTCTTTGCCATTTTTGCTAG",
+    "r_start": 29056930,
+    "r_end": 29057092,
+    "strand": "-",
+    "identity": 0.9693,
+    "score": 299,
+    "second_best_score": 248,
+    "cigar": "162M",
+    "q_start": 0,
+    "q_end": 162,
+    "qlen": 162
+   },
+   "rte": {
+    "library": "l1_intact",
+    "name": "UID-37 L1HS Ta chr22:29052210(+)",
+    "subfamily": "L1HS",
+    "active": true,
+    "strand": "-",
+    "ref_start": 4720,
+    "ref_end": 4882,
+    "ref_len": 6019,
+    "identity": 0.994,
+    "score": 312,
+    "q_start": 0,
+    "q_end": 162,
+    "qcov": 1.0,
+    "alignment": {
+     "q": "CCCCGCATGATTCGTCCAGGTTACTTGGCTGCAATTACCCCTCGTGCCCGTACC-CTGACTAGAAATAAAATCTTGTATCATTCATTGTAAAATGAAAGGTCTCCAATTTAAACTAGGACTGCTGCCTTTGAACGATTGATCGGTCTTTGCCATTTTTGCTAG",
+     "m": "|||||||||||||||||||||||||||||||||||||||||||||||||||||| |||||||||||||||||.|||||||||||||||||||||||||||||||||||  |||||||||||||||||||||||||||||||||||||||||||||||||||||",
+     "r": "CCCCGCATGATTCGTCCAGGTTACTTGGCTGCAATTACCCCTCGTGCCCGTACCTCTGACTAGAAATAAAATTTTGTATCATTCATTGTAAAATGAAAGGTCTCCAAT--AAACTAGGACTGCTGCCTTTGAACGATTGATCGGTCTTTGCCATTTTTGCTAG"
+    },
+    "landmarks": [
+     {
+      "name": "5UTR",
+      "start": 0,
+      "end": 906
+     },
+     {
+      "name": "ORF1",
+      "start": 906,
+      "end": 1923
+     },
+     {
+      "name": "INTER_ORF",
+      "start": 1923,
+      "end": 1986
+     },
+     {
+      "name": "ORF2",
+      "start": 1986,
+      "end": 5814
+     },
+     {
+      "name": "ORF2_EN",
+      "start": 1986,
+      "end": 2703
+     },
+     {
+      "name": "ORF2_RT",
+      "start": 3477,
+      "end": 4305
+     },
+     {
+      "name": "3UTR",
+      "start": 5814,
+      "end": 6019
+     },
+     {
+      "name": "POLYA_SIGNAL",
+      "start": 6016,
+      "end": 6019
+     }
+    ],
+    "consensus": {
+     "library": "consensus",
+     "name": "L1HS",
+     "subfamily": "L1HS",
+     "active": null,
+     "strand": "-",
+     "ref_start": 4720,
+     "ref_end": 4882,
+     "ref_len": 6019,
+     "identity": 0.99,
+     "score": 306,
+     "q_start": 0,
+     "q_end": 162,
+     "qcov": 1.0,
+     "landmarks": [
+      {
+       "name": "5UTR",
+       "start": 0,
+       "end": 906
+      },
+      {
+       "name": "ORF1",
+       "start": 906,
+       "end": 1923
+      },
+      {
+       "name": "INTER_ORF",
+       "start": 1923,
+       "end": 1986
+      },
+      {
+       "name": "ORF2",
+       "start": 1986,
+       "end": 5814
+      },
+      {
+       "name": "ORF2_EN",
+       "start": 1986,
+       "end": 2703
+      },
+      {
+       "name": "ORF2_RT",
+       "start": 3477,
+       "end": 4305
+      },
+      {
+       "name": "3UTR",
+       "start": 5814,
+       "end": 6019
+      },
+      {
+       "name": "POLYA_SIGNAL",
+       "start": 6016,
+       "end": 6019
+      }
+     ]
+    },
+    "alternatives": [
+     {
+      "library": "l1_intact",
+      "name": "UID-1 L1HS Ta chr8:135194759(-)",
+      "subfamily": "L1HS",
+      "identity": 0.988,
+      "score": 306,
+      "strand": "-",
+      "qcov": 1.0
+     },
+     {
+      "library": "consensus",
+      "name": "L1HS",
+      "subfamily": "L1HS",
+      "identity": 0.99,
+      "score": 306,
+      "strand": "-",
+      "qcov": 1.0
+     },
+     {
+      "library": "consensus",
+      "name": "L1PA2",
+      "subfamily": "L1PA2",
+      "identity": 0.957,
+      "score": 271,
+      "strand": "-",
+      "qcov": 1.0
+     },
+     {
+      "library": "consensus",
+      "name": "L1PA3",
+      "subfamily": "L1PA3",
+      "identity": 0.938,
+      "score": 252,
+      "strand": "-",
+      "qcov": 0.98
+     },
+     {
+      "library": "dfam_young",
+      "name": "L1PA4_3end",
+      "subfamily": "L1PA4",
+      "identity": 0.902,
+      "score": 214,
+      "strand": "-",
+      "qcov": 0.96
+     }
+    ]
+   }
+  }
+ ],
+ "discordant_pairs": [
+  {
+   "side": "L",
+   "sample": "PD51635b_lo0003",
+   "frag": "2ec3a91f",
+   "anchor_seq": "CTTATCGGCAGGCTTCAGGAACATGACAAATCTCTGGCGATGGGACATACTTTCAGCTCTGTTCTATAACTCATGTCATACAAGTGCTGAGGTACCACTGATATAAAGATTATGGATTACCACTATCATAAACAAAGCCGTTCTTGCCATG",
+   "mate_seq": "ATTTCAATATAGATAGCGGTTATCAGTTGTTTGCCCCCATTCTTTAACCGTAATTATTTACAGACCCTACGCGATCAAAAGAATTGTTAAAAACAGTGGGTAGATAGACTAAAAAACCGGCCCTTTAACTAGGTAAATGCATGTCTGAATA",
+   "mate_len": 151,
+   "window_hits": [
+    {
+     "clip_side": "L",
+     "start": 29056110,
+     "end": 29056261,
+     "strand": "-",
+     "identity": 0.998
+    }
+   ],
+   "mate_rte": {
+    "name": "L1HS",
+    "strand": "-",
+    "identity": 0.967
+   }
+  },
+  {
+   "side": "L",
+   "sample": "PD51635b_lo0003",
+   "frag": "77b1d0c2",
+   "anchor_seq": "CTTATCGGCAGGCTTCAGGAACATGACAAATCTCTGGCGATGGGACATACTTTCAGCTCTGTTCTATAGCTCATGTCATACAAGTGCTGAGGTACCACTGATATAAAGATTATGGATTACCACTATCATAAACAAAGCCGTTCTTGCCATG",
+   "mate_seq": "TAAAGCCTGTTATCATAAAATTCGTTGGAAGGTTTAATGAGAACGGATGCGTACGTGATTACTACTTATCGTAAAAAACCAGTGCTCACAGACTTTGGTTATCATGTTGAAGTAAAAGAAATTAATTACGCCCAAAAAGGATTCCATGAAG",
+   "mate_len": 151,
+   "window_hits": [
+    {
+     "clip_side": "L",
+     "start": 29056420,
+     "end": 29056571,
+     "strand": "+",
+     "identity": 0.983
+    }
+   ],
+   "mate_rte": {
+    "name": "L1HS",
+    "strand": "+",
+    "identity": 0.977
+   }
+  },
+  {
+   "side": "L",
+   "sample": "PD51635b_lo0017",
+   "frag": "0a9e44d1",
+   "anchor_seq": "ATTATCGGAAGGCTTCAGGAACATGACAAATCTCTGGCGATGGGACATACTTTCAGCTCTGTTCTATAGCTCATGTCATACAAGTGCTGAGGTACCACTGATATAAAGATTATGGATTACCACTATCATAAACAAAGCCGTTCTTGCCATG",
+   "mate_seq": "TTGTAAAGGCATCCAATAAAGAGCTAGCTAAAAAATAACGATTGGGGTAAGAACATCAAGTGATGATAGTTGATATTAAGTCAGAAATTATTGGATTACTTTTATTATGTGAATTCGTAATTCGTCAAGGAAGGTCTGGTTACAGCCTTGA",
+   "mate_len": 151,
+   "window_hits": [
+    {
+     "clip_side": "L",
+     "start": 29056625,
+     "end": 29056776,
+     "strand": "-",
+     "identity": 0.988
+    }
+   ],
+   "mate_rte": {
+    "name": "L1HS",
+    "strand": "-",
+    "identity": 0.968
+   }
+  },
+  {
+   "side": "L",
+   "sample": "PD51635b_lo0017",
+   "frag": "c1f7e021",
+   "anchor_seq": "CTTATCGGAAGGCTTCAGGAACATGACAAATCTCTGGCGATGGGACATACTTTCAGCTCTGTTCTATAGCTCATGTCATACAAGTGCTGAGGTACCACTGATATAAAGATTATGGATTACCACTATCATAAACAAAGCCGTTCTTGCCATG",
+   "mate_seq": "ACTTGCGTCTGACTTGTTATCGCTCAATGCTCTCATTTGAAGGTTACGGCTGTTTCACGACTAGGGTTATATGTTCGCCCTACTTTTAGCATCCAAACGTTATAATCGAGCATATATTTACAGTCGAGTTACAACCATCTCTTATAGCGCA",
+   "mate_len": 151,
+   "window_hits": [
+    {
+     "clip_side": "L",
+     "start": 29057230,
+     "end": 29057381,
+     "strand": "-",
+     "identity": 1.0
+    }
+   ],
+   "mate_rte": {
+    "name": "L1HS",
+    "strand": "-",
+    "identity": 0.975
+   }
+  },
+  {
+   "side": "L",
+   "sample": "PD51635b_lo0017",
+   "frag": "9d0b33aa",
+   "anchor_seq": "CTTATCGGAAGGCTTCAGGAACATGACAAATCTCTGGCGATGGGACATACTTTCAGCTCTGTTCTATAGCTCATGTCATACAAGTGCTGAGGTACCACTGATATAAAGATTATGGATTACCACTATCATAAACAAAGCCGTTCTTGCCATG",
+   "mate_seq": "TCATCCGAACCACTCGGAAGGAATTAGGCACGGGAACCCTATATAGCATTATCTACAGTTGCTAATCTACAAAACCGATGTAGCCTATCCGGAATCAGGCCTCCTCCAGGCCATCTCTAATGGCCAAGGAGAGAGCGACGACGGGTGACTG",
+   "mate_len": 151,
+   "window_hits": [
+    {
+     "clip_side": "L",
+     "start": 29057520,
+     "end": 29057671,
+     "strand": "+",
+     "identity": 0.987
+    }
+   ],
+   "mate_rte": {
+    "name": "L1HS",
+    "strand": "+",
+    "identity": 0.973
+   }
+  },
+  {
+   "side": "R",
+   "sample": "PD51635b_lo0042",
+   "frag": "41ee8c5b",
+   "anchor_seq": "GGATGATTATTAATTATTGTTCTTCGGTGAAGATTAGGATTCAATCTAACTAATAGAAGTCCACATTTGGACAATACATGCCTTCGTAAAGTACTCCTTCAGTTGCGACCTTTCTATGTCTATTCTATCCATTATACCGTTGCAAGGTTTT",
+   "mate_seq": "TTAGTAGTTTAGACGATGGAGCTGCGTGATATATACGATCTGCGGTCCCTAAGTGACCTAAGTACTCGCCGAGTGAAGGCATGGAGATTAACTGTTTAAGGGTGTTTTTAATACTCCTGGCCTAGATCCATTATACGCGTCTTGATTCGTT",
+   "mate_len": 151,
+   "window_hits": [
+    {
+     "clip_side": "L",
+     "start": 29057787,
+     "end": 29057938,
+     "strand": "-",
+     "identity": 0.993
+    }
+   ],
+   "mate_rte": {
+    "name": "L1HS",
+    "strand": "-",
+    "identity": 0.968
+   }
+  },
+  {
+   "side": "R",
+   "sample": "PD51635b_lo0042",
+   "frag": "e6a2fb19",
+   "anchor_seq": "GGATGATTATTAATTATTGTTCTTCGGTGAAGATTAGGATTCAATCTAACTAATAGAAGTCCACATTTGGACAATACATGCCTTCGTAAAGTACTCCTTCAGTTGCGACCTTTCTATGTCTATTCTATCCATTATACCGTTGCAAGGTTTT",
+   "mate_seq": "AGACAGGTTGCGGATTGTTGGAGGTGCGCCAAGCAAATGCCAAACTAACCTCTTCTTAGTGCTGGCGGTTCATGTCAGATGGCATTAACTGTAACCATGCTCTATTTCAGTTCATACTCTAAAGTACAGATAACACAGATTCTGTTATACA",
+   "mate_len": 151,
+   "window_hits": [],
+   "mate_rte": {
+    "name": "L1HS",
+    "strand": "-",
+    "identity": 0.981
+   }
+  },
+  {
+   "side": "R",
+   "sample": "PD51635b_lo0058",
+   "frag": "5c0d7e88",
+   "anchor_seq": "GGATGATTATTAATTATTGTTCTTCGGTGAAGATTAGGATTCAATCTAACTAATAGAAGTCCACATTTGGACAATACATGCCTTCGTAGAGTACTCCTTCAGTTGCGACCTTTCTATGTCTATTCTATCCATTATACCGTTGCAAGGTTTT",
+   "mate_seq": "AAAATTACTTTTCAAGAACGAACAAATTATTGCTAATATTAAGAGGACATGGGATTGGCTGAGAAGTTAGGGCGGTGTGAACCCATTCGTAGTCTTCATCCCTTTTACAACACAGCAGCATTTAAGATGGAACTAGATTTTAAAGAAA",
+   "mate_len": 148,
+   "window_hits": [],
+   "mate_rte": null
+  }
+ ],
+ "clip_mates": [
+  {
+   "side": "L",
+   "sample": "PD51635b_lo0003",
+   "frag": "f0a7c30e",
+   "anchor_seq": "AGTCAGGGTACGGGCACGAGGGGTAATTGCAGCCAAGTAACCTGGACGAATCATGCGGGGCTTATCGGAAGGCTTCAGGAACATGACAAATCTCTGGCGATGGGACATACTTTCAGCTCTGTTCTATAGCTCATGTCATACAAGTGCTGAG",
+   "mate_seq": "CATACTTTCAGCTCTGTTCTATAGCTCATGTCATACAAGTGCTGAGGTACCACTGATATAAAGATTATGGATTACCACTATCATAAACAAAGCCGTTCTTGCCATGATTAGAGTCCGAGCTATAAAAGATAGTAATCTCCTTATAACTATG",
+   "mate_len": 151,
+   "window_hits": [],
+   "mate_rte": null
+  },
+  {
+   "side": "R",
+   "sample": "PD51635b_lo0017",
+   "frag": "f1a7c31e",
+   "anchor_seq": "CACATTTGGACAATACATGCCTTCGTAAAGTACTCCTTCAGTTGCGACCTTTCTATGTCTATTCTATCCATTATACCGTTGCAAGGTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTACGTACACACGCATGCTAAATCATAAACTCAAT",
+   "mate_seq": "TCAATGTAAATTGCGGGTACTATAGTACAGGGCGTTTAGCCTAGTTAACTATCGTACAACGGATGATTATTAATTATTGTTCTTCGGTGAAGATTAGGATTCAATCTAACTAATAGAAGTCCACATTTGGACAATACATGCCTTCGTAAAG",
+   "mate_len": 151,
+   "window_hits": [],
+   "mate_rte": null
+  },
+  {
+   "side": "L",
+   "sample": "PD51635b_lo0017",
+   "frag": "f2a7c32e",
+   "anchor_seq": "AGTCAGGGTACGGGCACGAGGGGTAATTGCAGCCAAGTAACCTGGACGAATCATGCGGGGCTTATCGGAAGGCTTCAGGAACATGACAAATCTCTGGCGATGGGACATACTTTCAGCTCTGTTCTATAGCTCATGTCATACAAGTGCTGAG",
+   "mate_seq": "CATACTTTCAGCTCTGTTCTATAGCTCATGTCATACAAGTGCTGAGGTACCACTGATATAAAGATTATGGATTACCACTATCATAAACAAAGCCGTTCTTGCCATGATTAGAGTCCGAGCTATAAAAGATAGTAATCTCCGATACATTGAA",
+   "mate_len": 151,
+   "window_hits": [],
+   "mate_rte": null
+  },
+  {
+   "side": "R",
+   "sample": "PD51635b_lo0042",
+   "frag": "f3a7c33e",
+   "anchor_seq": "CACATTTGGACAATACATGCCTTCGTAAAGTACTCCTTCAGTTGCGACCTTTCTATGTCTATTCTATCCATTATACCGTTGCAAGGTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTACGTACACACGCATGCTAAATCATAAACTCAAT",
+   "mate_seq": "GGATTCGGTGGTGCGGGTACTATAGTACAGGGCGTTTAGCCTAGTTAACTATCGTACAACGGATGATTATTAATTATTGTTCTTCGGTGAAGATTAGGATTCAATCTAACTAATAGAAGTCCACATTTGGACAATACATGCCTTCGTAAAG",
+   "mate_len": 151,
+   "window_hits": [],
+   "mate_rte": null
+  }
+ ],
+ "timings": {
+  "total_ms": 912
+ }
+}
