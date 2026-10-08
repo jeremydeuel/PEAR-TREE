@@ -249,3 +249,4 @@ html, body { overflow-x: hidden; }   /* wide content scrolls inside its own pane
 .navlink { font-size: 13px; text-decoration: none; padding: 2px 8px; border: 1px solid var(--line); border-radius: 10px; }
 .sw.hit-cmate { background: var(--h-cmate); }
 .hit-cmate path { fill: var(--h-cmate); opacity: .7; }
+.rte-warn { margin: 4px 0 6px; padding: 4px 8px; border-left: 3px solid var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }

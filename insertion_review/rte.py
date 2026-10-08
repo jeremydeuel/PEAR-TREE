@@ -288,13 +288,21 @@ class RteLibrary:
             aln.qlen = qlen
             return aln
 
+        # short clips (< min_aligned, e.g. a 23 bp Alu end) can never reach the long-clip floors;
+        # accept them only as a near-exact end-to-end match (>= 15 bp, >= 95 % identity, >= 90 %
+        # of the clip) and flag them: such a k-mer sits in thousands of copies (family-level only)
+        short = len(core) < min_aligned
+
         def keep(a):
+            n = a.q_end - a.q_start
+            if short:
+                return n >= max(15, 0.9 * len(core)) and a.identity >= 0.95
             # random 100-200 bp sequences reach score ~40 at ~80 % identity over ~1/3 of the
             # query against the k-mer candidates; demand high identity, or a long divergent
             # hit (old elements, e.g. L1PB at ~76 % over most of the clip)
-            if a.score < min_score or (a.q_end - a.q_start) < min_aligned:
+            if a.score < min_score or n < min_aligned:
                 return False
-            return a.identity >= 0.85 or (a.score >= 60 and (a.q_end - a.q_start) >= 0.6 * len(core))
+            return a.identity >= 0.85 or (a.score >= 60 and n >= 0.6 * len(core))
 
         good = [(i, shift(a)) for i, a in results.items() if keep(a)]
         if not good:
@@ -311,7 +319,12 @@ class RteLibrary:
         good.sort(key=lambda t: (-t[1].score, -t[1].identity, not self.is_consensus[t[0]], t[0]))
         bi, ba = good[0]
         out = self._hit(bi, ba, qlen)
-        out["confident"] = bool(ba.identity >= 0.85 and out["qcov"] >= 0.5)
+        out["confident"] = bool(ba.identity >= 0.85 and out["qcov"] >= 0.5 and not short)
+        out["short_clip"] = short
+        out["qlen"] = qlen
+        # distinct subfamilies sharing the best score: > 1 = the clip cannot tell them apart
+        out["n_tied_subfamilies"] = len({self.entries[i]["subfamily"] for i, a in good
+                                         if a.score == ba.score})
         cons = [(i, a) for i, a in good if self.is_consensus[i]]
         if cons:
             ci, ca = cons[0]
