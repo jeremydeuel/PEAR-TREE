@@ -326,15 +326,18 @@ export function clipCard(L, clip, other, width, collapse) {
   const fitEl = h("div", { class: "panel" }, h("h3", {}, "Goodness of fit (clip vs hit window)"),
     f ? [
       h("div", { class: "kvrow" },
-        kv("identity", fmtPct(f.identity)), kv("score", fmtNum(f.score)),
+        kv("identity (whole clip)", fmtPct(f.identity)), f.local ? kv("local identity", `${fmtPct(f.local.identity)} over ${f.local.q_start}–${f.local.q_end}`) : null,
+        kv("score (local)", fmtNum(f.score)),
         kv("ref", h("span", {}, fmtSpan(w?.contig || gh?.contig, f.r_start, f.r_end), " ", strandSym(f.strand))),
         f.cigar ? kv("cigar", h("span", { class: "mono small" }, f.cigar)) : null),
       scoreBar(f.score, f.second_best_score),
+      f.mode === "glocal" ? h("div", { class: "muted small" }, "alignment: global for the clip (every clip base shown), local on hs1 — unmatched clip bases appear as mismatches / gaps; score bar = local placement vs 2nd-best in the window") : null,
       alignmentText(f, { qStart: f.q_start ?? 0, qEnd: f.q_end ?? clip.len, qStrand: f.strand, rStart: f.r_start, qName: "clip", rName: "hs1", width: 60 }),
       f.strand === "-" ? h("div", { class: "muted small" }, "strand −: clip shown reverse-complemented, in hs1 + orientation of the hit") : null,
     ] : na(w ? "no alignment in window" : "unmapped"));
 
   const rteEl = rtePanel(clip.rte, side);
+  if (clip.rte_partner) rteEl.append(partnerFit(clip.rte_partner, side));
 
   return section(`clip-${side}`,
     h("span", {}, `Clip ${sideName(side)} `, h("span", { class: "muted small" }, clip.label || "")),
@@ -401,7 +404,9 @@ export function rtePanel(rte, side) {
       h("span", { class: `bigarrow ${rte.strand === "-" ? "anti" : "sense"}` }, rte.strand === "-" ? "⟵" : "⟶"),
       h("div", {}, h("b", {}, `strand ${strandSym(rte.strand)} vs hs1 +`), h("div", { class: "small muted" }, strandExplain(rte.strand, side)))),
     h("div", { class: "kvrow" },
-      kv("identity", fmtPct(rte.identity)), kv("qcov", fmtPct(rte.qcov, 0)), kv("score", fmtNum(rte.score)),
+      kv(rte.mode === "glocal" ? "identity (whole clip)" : "identity", fmtPct(rte.identity)),
+      rte.local ? kv("local identity", `${fmtPct(rte.local.identity)} over ${rte.local.q_start}–${rte.local.q_end}`) : null,
+      kv("qcov (local)", fmtPct(rte.qcov, 0)), kv("score", fmtNum(rte.score)),
       kv("element pos", isNum(rte.ref_start) ? `${rte.ref_start + 1}–${rte.ref_end} / ${rte.ref_len ?? "?"}` : null),
       kv("clip range", isNum(rte.q_start) ? `${rte.q_start}–${rte.q_end}` : null)),
   );
@@ -491,4 +496,19 @@ function repeatUnder(w, start, end) {
   if (!ov.length) return h("span", { class: "muted small" }, "no repeat");
   return h("span", { class: "small" }, ov.map((o, i) => h("span", { class: `rep el-${elementKey(o.r.name)}` },
     i ? " · " : "", `${o.r.name} ${strandSym(o.r.strand)} ${o.n}bp`)));
+}
+
+// glocal fit of a clip to the element the OTHER clip suggests (+ shuffle baseline)
+function partnerFit(p, side) {
+  const chance = p.p_shuffle >= 0.05;
+  return h("div", { class: "partner-fit" },
+    h("h4", {}, `Fit to the other clip's element (${p.partner_side} clip → ${p.name})`),
+    h("div", { class: "kvrow" },
+      kv("identity (whole clip)", fmtPct(p.identity)), kv("mismatches / gaps", `${p.mismatches} / ${p.gaps}`),
+      kv("element pos", `${p.ref_start + 1}–${p.ref_end} / ${p.ref_len}`),
+      kv("strand", h("span", { class: p.strand_consistent ? "" : "bad-txt" }, `${strandSym(p.strand)} (other clip ${strandSym(p.partner_strand)})${p.strand_consistent ? "" : " — inconsistent"}`)),
+      kv("vs shuffled clip", h("span", { class: chance ? "bad-txt" : "ok-txt", "data-tip": `fraction of ${p.n_shuffle} composition-preserving shuffles of this clip that fit the element at least as well (either strand)` },
+        `p = ${p.p_shuffle}${chance ? " — no better than chance" : ""}`))),
+    alignmentText(p.alignment, { qStart: p.q_start, qEnd: p.q_end, qStrand: p.strand, rStart: p.ref_start, qName: "clip", rName: "elem", width: 60 }),
+    h("div", { class: "muted small" }, "global for the clip, local on the element; a real junction of the same insertion should fit on the same strand as the other clip and beat the shuffles"));
 }

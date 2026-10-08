@@ -174,6 +174,22 @@ class LocusBuilder:
                 "second_best_score": h.get("second_best_score"), "cigar": h["cigar"],
                 "q_start": h["q_start"], "q_end": h["q_end"], "qlen": h["qlen"]}
 
+    def _glocal_fit(self, qseq, wseq, ws, h):
+        """Display alignment for a window hit: the WHOLE clip end-to-end (glocal) against the hit
+        region (+/- qlen+20 bp) on the hit's strand, so unmatched clip bases are visible. `score` and
+        `second_best_score` stay local (placement / uniqueness); identity is over the whole clip."""
+        fit = self._fit(h)
+        pad = len(qseq) + 20
+        a0, a1 = max(0, h["start"] - ws - pad), min(len(wseq), h["end"] - ws + pad)
+        g = self.A.sw_align(qseq, wseq[a0:a1], mode="glocal", strand=h["strand"])
+        if g is None:
+            return fit
+        fit["local"] = {k: fit[k] for k in ("identity", "q_start", "q_end", "r_start", "r_end", "cigar")}
+        fit.update(q=g.q_aln, m=g.match, r=g.r_aln, r_start=ws + a0 + g.r_start, r_end=ws + a0 + g.r_end,
+                   identity=g.identity, cigar=g.cigar, q_start=g.q_start, q_end=g.q_end, qlen=g.qlen,
+                   glocal_score=g.score, mismatches=g.mismatches, gaps=g.gaps, mode="glocal")
+        return fit
+
     @staticmethod
     def _hit_row(h, query, side, sample=None, frag=None):
         return {"query": query, "side": side, "sample": sample, "frag": frag, "start": h["start"], "end": h["end"],
@@ -351,13 +367,25 @@ class LocusBuilder:
                             gh = c["genome_hit"]
                             ov = [h for h in hits if h["start"] < gh["end"] and gh["start"] < h["end"]]
                             best = ov[0] if ov else hits[0]
-                            c["fit"] = self._fit(best)
+                            c["fit"] = self._glocal_fit(qseq, wseq, ws, best)
                             c["fit"]["second_best_score"] = hits[0].get("second_best_score") \
                                 if best is hits[0] else hits[0]["score"]
                             c["fit"]["overlaps_genome_hit"] = bool(ov)
         for c in clips:
             if c["side"] in windows:
                 c["window"] = windows[c["side"]][2]
+        # a clip without a confident RTE fit of its own (e.g. 14 bp): does it fit the element the
+        # OTHER clip suggests? glocal against that same library entry + shuffle baseline
+        for c in clips:
+            o = next((x for x in clips if x is not c), None)
+            orte = (o or {}).get("rte") or {}
+            if not c.get("seq") or (c.get("rte") or {}).get("confident") or orte.get("library") in (None, "polyA"):
+                continue
+            pf = self.rte.fit_to(orte["library"], orte["name"], c["seq"])
+            if pf:
+                pf.update(partner_side=o["side"], partner_strand=orte.get("strand"),
+                          strand_consistent=pf["strand"] == orte.get("strand"))
+                c["rte_partner"] = pf
         tm["clip_windows_ms"] = round((time.time() - t0) * 1000)
 
         # mates

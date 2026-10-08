@@ -212,6 +212,44 @@ class RteLibrary:
                               if lm["start"] < aln.r_end and lm["end"] > aln.r_start]
         return d
 
+    def _glocal_view(self, d: dict, i: int, seq: str, strand: str) -> dict:
+        """Replace the display alignment of hit dict `d` (entry i) by a glocal one: the WHOLE clip
+        end-to-end (incl. a trimmed poly-A) against the element, so unmatched clip bases show up as
+        mismatches/gaps. The local hit is kept under d['local'] (it drives ranking/confidence)."""
+        g = A._best(A._Prepared(seq), self.seqs[i], self.codes[i], True, (strand,), A.DEFAULT_PARAMS)
+        if g is None:
+            return d
+        d["local"] = {k: d[k] for k in ("identity", "score", "q_start", "q_end", "ref_start", "ref_end", "cigar")}
+        d.update(identity=round(g.identity, 4), score=g.score, q_start=g.q_start, q_end=g.q_end,
+                 ref_start=g.r_start, ref_end=g.r_end, cigar=g.cigar, mode="glocal",
+                 alignment={"q": g.q_aln, "m": g.match, "r": g.r_aln})
+        if self.entries[i]["library"] == "consensus":
+            d["landmarks"] = [lm for lm in self.landmarks.get(self.entries[i]["name"], [])
+                              if lm["start"] < g.r_end and lm["end"] > g.r_start]
+        return d
+
+    def fit_to(self, library: str, name: str, seq: str, strands=("+", "-"), n_shuffle: int = 200) -> dict | None:
+        """Glocal fit of `seq` to one named library entry (e.g. the element the OTHER clip suggests),
+        with a composition-preserving shuffle baseline: p_shuffle = fraction of shuffled clips that
+        score >= the real one on either strand (small = better than chance)."""
+        idx = [i for i, e in enumerate(self.entries) if e["library"] == library and e["name"] == name]
+        if not idx or not seq:
+            return None
+        i, seq = idx[0], seq.upper()
+        g = A._best(A._Prepared(seq), self.seqs[i], self.codes[i], True, tuple(strands), A.DEFAULT_PARAMS)
+        if g is None:
+            return None
+        rng = np.random.default_rng(len(seq) * 7919 + sum(map(ord, seq)))
+        beat = 0
+        for _ in range(n_shuffle):
+            sh = "".join(rng.permutation(list(seq)))
+            r = A._best(A._Prepared(sh), self.seqs[i], self.codes[i], True, tuple(strands), A.DEFAULT_PARAMS)
+            beat += r is not None and r.score >= g.score
+        d = self._hit(i, g, len(seq))
+        d.update(mode="glocal", mismatches=g.mismatches, gaps=g.gaps, qlen=len(seq),
+                 p_shuffle=round(beat / n_shuffle, 3), n_shuffle=n_shuffle)
+        return d
+
     def _align(self, pq, i: int, strands) -> A.Alignment | None:
         return A._best(pq, self.seqs[i], self.codes[i], False, strands, A.DEFAULT_PARAMS)
 
@@ -318,7 +356,7 @@ class RteLibrary:
         # rank: score, then identity, then prefer consensus on ties (stable, documented)
         good.sort(key=lambda t: (-t[1].score, -t[1].identity, not self.is_consensus[t[0]], t[0]))
         bi, ba = good[0]
-        out = self._hit(bi, ba, qlen)
+        out = self._glocal_view(self._hit(bi, ba, qlen), bi, seq, ba.strand)
         out["confident"] = bool(ba.identity >= 0.85 and out["qcov"] >= 0.5 and not short)
         out["short_clip"] = short
         out["qlen"] = qlen
@@ -328,7 +366,7 @@ class RteLibrary:
         cons = [(i, a) for i, a in good if self.is_consensus[i]]
         if cons:
             ci, ca = cons[0]
-            out["consensus"] = self._hit(ci, ca, qlen)
+            out["consensus"] = self._glocal_view(self._hit(ci, ca, qlen), ci, seq, ca.strand)
         else:
             out["consensus"] = None
         alts, seen = [], {(self.entries[bi]["library"], self.entries[bi]["subfamily"])}

@@ -137,7 +137,9 @@ def test_rte_aluya5_slice():
     assert b["polyA"] and b["polyA"]["base"] == "A" and b["polyA"]["end"] == "end"
     b2 = LIB.best_fit(A.revcomp(q))
     assert b2["strand"] == "-" and b2["consensus"]["name"] == "ALU_YA5"
-    assert b2["polyA"]["base"] == "T" and b2["q_start"] >= 28
+    assert b2["polyA"]["base"] == "T" and b2["local"]["q_start"] >= 28
+    # display alignment is glocal: the whole clip, poly-T included
+    assert b2["mode"] == "glocal" and b2["q_start"] == 0 and b2["q_end"] == len(q)
 
 
 def test_rte_polya_clip():
