@@ -162,6 +162,17 @@ pub struct DiscoveryConfig {
     /// slip by the same mechanism. Periods above ~6 (SVA VNTRs, 19-48bp GC-rich VNTRs) are
     /// deliberately out of scope — see the sweep in the SPEC-8 notes.
     pub slippage_max_period: usize,
+    /// Run SPEC-8 on the breakpoint in reference orientation. Off = legacy: the gate read
+    /// `join`'s junction-outward storage as if it were reference orientation, i.e. the far
+    /// end of a reverse-complemented LEFT clip and the far end of a reverse-complemented
+    /// consensus RIGHT aligned side, so it essentially never fired except on RIGHT poly-A
+    /// rescues (and occasionally fired on an unrelated tract a read length from the
+    /// junction). Every SPEC-8 measurement above was taken on the .txt.gz (reference
+    /// orientation), i.e. it describes `slippage_oriented = true`, never the shipped binary.
+    /// PD45886 (27 colonies, max_period 6): flags 47% of discovery loci (83% of one-sided,
+    /// 21% of paired) but also one junction of 18.9% of germline ALU/L1/SVA in every colony
+    /// (both junctions: 2.6%); at max_period 1, 10.8% / 0.4%. Off by default (byte-identical).
+    pub slippage_oriented: bool,
     /// SPEC-8b: NEW clip-level slippage gate, separate from `slippage_filter` (which inspects
     /// the *aligned* side, and from `max_homopolymer_len` which inspects the mapped part
     /// adjacent to the junction). This one inspects the two breakpoint CLIP consensuses of a
@@ -435,6 +446,7 @@ impl Default for DiscoveryConfig {
             slippage_min_ref_run: 8,
             slippage_min_clip_frac: 0.6,
             slippage_max_period: 1,
+            slippage_oriented: false,
             clip_slippage_filter: true, // SHIPPED default (was false) — see doc comment
             clip_slippage_min_run: 11, // was 18 (validated operating point, analysis/mei9x10)
             clip_slippage_max_entropy: 1.95, // was 1.88
@@ -613,6 +625,7 @@ impl DiscoveryConfig {
             "slippage_min_ref_run" => self.slippage_min_ref_run = parse_num(val)?,
             "slippage_min_clip_frac" => self.slippage_min_clip_frac = parse_num(val)?,
             "slippage_max_period" => self.slippage_max_period = parse_num(val)?,
+            "slippage_oriented" => self.slippage_oriented = parse_bool(val)?,
             "clip_slippage_filter" => self.clip_slippage_filter = parse_bool(val)?,
             "clip_slippage_min_run" => self.clip_slippage_min_run = parse_num(val)?,
             "clip_slippage_max_entropy" => self.clip_slippage_max_entropy = parse_num(val)?,

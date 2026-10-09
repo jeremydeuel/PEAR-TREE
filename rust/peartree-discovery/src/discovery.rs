@@ -171,6 +171,17 @@ fn greedy_extra_pairs<F: Fn(&Breakpoint, &Breakpoint) -> bool>(
     out
 }
 
+/// SPEC-8 on a joined breakpoint. `is_slippage_clip` takes reference orientation, which a
+/// joined breakpoint does not store (see `Breakpoint::reference_oriented`); the legacy path
+/// (`slippage_oriented` off) passes the stored sequences as they are.
+fn slippage_bp(c: &DiscoveryConfig, b: &Breakpoint, max_period: usize) -> bool {
+    if !c.slippage_oriented {
+        return is_slippage_clip(b.side, &b.clipped.seq, &b.unclipped.seq, c.slippage_min_ref_run, c.slippage_min_clip_frac, max_period);
+    }
+    let (clip, aligned) = b.reference_oriented();
+    is_slippage_clip(b.side, &clip, &aligned, c.slippage_min_ref_run, c.slippage_min_clip_frac, max_period)
+}
+
 /// One-sided locus gate: fragment floor, optional poly-A/T-tail requirement, and the
 /// SPEC-8 reference-tract slippage test, applied here even when `slippage_filter` is off
 /// (a lone poly-A clip at a reference A-tract is the main FP source), plus a
@@ -186,7 +197,7 @@ fn one_sided_ok(c: &DiscoveryConfig, b: &Breakpoint) -> bool {
     if c.one_sided_min_spanning_fragments > 0 && b.n_frags_span_polya < c.one_sided_min_spanning_fragments {
         return false;
     }
-    if is_slippage_clip(b.side, &b.clipped.seq, &b.unclipped.seq, c.slippage_min_ref_run, c.slippage_min_clip_frac, c.slippage_max_period.max(1)) {
+    if slippage_bp(c, b, c.slippage_max_period.max(1)) {
         return false;
     }
     !is_low_complexity(&b.unclipped.seq, 0.8)
@@ -2235,16 +2246,7 @@ impl Discovery {
             // tract rather than an insertion junction. Poly-A-mate breakpoints (`p`) carry no
             // aligned side to judge, so they are untouched.
             if self.config.slippage_filter {
-                let keep = |b: &&Breakpoint| {
-                    !is_slippage_clip(
-                        b.side,
-                        &b.clipped.seq,
-                        &b.unclipped.seq,
-                        self.config.slippage_min_ref_run,
-                        self.config.slippage_min_clip_frac,
-                        self.config.slippage_max_period,
-                    )
-                };
+                let keep = |b: &&Breakpoint| !slippage_bp(&self.config, b, self.config.slippage_max_period);
                 l.retain(keep);
                 r.retain(keep);
             }
@@ -2614,16 +2616,7 @@ impl Discovery {
             v.retain(|b| !rm.contains(rn, b.breakpoint));
         }
         if self.config.slippage_filter {
-            v.retain(|b| {
-                !is_slippage_clip(
-                    b.side,
-                    &b.clipped.seq,
-                    &b.unclipped.seq,
-                    self.config.slippage_min_ref_run,
-                    self.config.slippage_min_clip_frac,
-                    self.config.slippage_max_period,
-                )
-            });
+            v.retain(|b| !slippage_bp(&self.config, b, self.config.slippage_max_period));
         }
         // SPEC-9: clear fold-backs only; a short `Maybe` is judged per rescued pair
         if self.foldback.is_some() {
@@ -3263,13 +3256,108 @@ mod tests {
         let cx = fbp(CLIP_RIGHT, 1000, &dna(9, 40), 3);
         assert!(!one_sided_ok(&c, &cx));
         assert!(one_sided_ok(&DiscoveryConfig { one_sided_require_polya: false, ..cfg_modes() }, &cx));
-        // SPEC-8 reference-tract slippage is always applied: LEFT clip T-run continuing a
-        // reference T-run at the junction (aligned side starts with T x 12)
+        // SPEC-8 reference-tract slippage is always applied: a LEFT clip stored T-run (an
+        // A-run in reference orientation) continuing a reference A-run at the junction
+        // (aligned side starts with A x 12)
         let mut slip = fbp(CLIP_LEFT, 1000, &polyt(20, 5), 4);
-        let mut flank = vec![b'T'; 12];
+        let mut flank = vec![b'A'; 12];
         flank.extend(dna(11, 60));
         slip.unclipped = QualitySeq::new(flank, vec![30; 72]);
+        let c = DiscoveryConfig { slippage_oriented: true, ..c };
         assert!(!one_sided_ok(&c, &slip));
+        // ... while a reference T-run there is no continuation of the stored T (A) clip
+        slip.unclipped.seq[..12].fill(b'T');
+        assert!(one_sided_ok(&c, &slip));
+    }
+
+    /// `n` raw per-read breakpoints at one junction, built in REFERENCE orientation exactly
+    /// as the BAM scan emits them (`clip_ref` / `aligned_ref` as they read on the + strand;
+    /// LEFT: [clip][aligned], RIGHT: [aligned][clip]), then joined: the result carries the
+    /// stored orientation every SPEC-8 call site sees.
+    fn joined(side: i32, clip_ref: &[u8], aligned_ref: &[u8], n: usize) -> Breakpoint {
+        let raw: Vec<Breakpoint> = (0..n)
+            .map(|i| {
+                Breakpoint::new(
+                    side,
+                    "1".into(),
+                    1000,
+                    Some(format!("q{i}")),
+                    QualitySeq::new(clip_ref.to_vec(), vec![30; clip_ref.len()]),
+                    QualitySeq::new(aligned_ref.to_vec(), vec![30; aligned_ref.len()]),
+                    Some(i % 2 == 0),
+                    Some(i % 2 == 0),
+                    false,
+                    60,
+                )
+            })
+            .collect();
+        join(raw, &DiscoveryConfig::default(), 2, &mut Stats::default()).expect("joins")
+    }
+
+    #[test]
+    fn slippage_on_joined_breakpoints_both_sides() {
+        let c = DiscoveryConfig { slippage_oriented: true, ..DiscoveryConfig::default() };
+        let a = |n| vec![b'A'; n];
+        let t = |n| vec![b'T'; n];
+        // LEFT at a reference A-tract: reference reads [..AAAAAAAAAAAAAAAA][AAAAAAAAAAAA + flank],
+        // the junction sits inside the tract. Stored: clip reverse-complemented (TTTT..).
+        let lslip = joined(CLIP_LEFT, &[dna(31, 6), a(16)].concat(), &[a(12), dna(32, 60)].concat(), 3);
+        assert!(lslip.clipped.seq.starts_with(b"TTTTTTTT"), "stored LEFT clip is junction-outward revcomp");
+        assert!(slippage_bp(&c, &lslip, 1), "LEFT A-tract slippage");
+        // RIGHT at a reference A-tract: [flank + AAAAAAAAAAAA][AAAAAAAAAAAAAAAA..]. Stored:
+        // aligned side reverse-complemented (TTTT.. from the junction).
+        let rslip = joined(CLIP_RIGHT, &[a(16), dna(33, 6)].concat(), &[dna(34, 60), a(12)].concat(), 3);
+        assert!(rslip.unclipped.seq.starts_with(b"TTTTTTTTTTTT"), "stored RIGHT aligned is junction-outward revcomp");
+        assert!(slippage_bp(&c, &rslip, 1), "RIGHT A-tract slippage");
+        // same on T-tracts (the other strand)
+        assert!(slippage_bp(&c, &joined(CLIP_LEFT, &[dna(35, 6), t(16)].concat(), &[t(12), dna(36, 60)].concat(), 3), 1));
+        assert!(slippage_bp(&c, &joined(CLIP_RIGHT, &[t(16), dna(37, 6)].concat(), &[dna(38, 60), t(12)].concat(), 3), 1));
+        // (TG)n STR, period 2, RIGHT and LEFT, continued in phase
+        let tg = |n: usize| b"TG".repeat(n);
+        assert!(slippage_bp(&c, &joined(CLIP_RIGHT, &[tg(8), dna(39, 4)].concat(), &[dna(40, 60), tg(7)].concat(), 3), 6));
+        assert!(slippage_bp(&c, &joined(CLIP_LEFT, &[dna(41, 4), tg(8)].concat(), &[tg(7), dna(42, 60)].concat(), 3), 6));
+
+        // spared: a genuine poly-A tail against ordinary reference sequence (both sides)
+        assert!(!slippage_bp(&c, &joined(CLIP_LEFT, &[dna(43, 6), a(16)].concat(), &dna(44, 72), 3), 6));
+        assert!(!slippage_bp(&c, &joined(CLIP_RIGHT, &[t(16), dna(45, 6)].concat(), &dna(46, 72), 3), 6));
+        // spared: a T-tail landing next to a reference A-tract is not a continuation
+        assert!(!slippage_bp(&c, &joined(CLIP_RIGHT, &[t(16), dna(47, 6)].concat(), &[dna(48, 60), a(12)].concat(), 3), 1));
+        // spared: element body clipped at a reference A-tract
+        assert!(!slippage_bp(&c, &joined(CLIP_LEFT, &dna(49, 30), &[a(12), dna(50, 60)].concat(), 3), 6));
+        // spared: the reference tract is at the FAR end of the aligned side, not the junction
+        assert!(!slippage_bp(&c, &joined(CLIP_RIGHT, &a(20), &[t(12), dna(51, 60)].concat(), 3), 1));
+        assert!(!slippage_bp(&c, &joined(CLIP_LEFT, &a(20), &[dna(52, 60), t(12)].concat(), 3), 1));
+    }
+
+    #[test]
+    fn slippage_on_rescued_polya_breakpoints() {
+        // a lone poly-A read is rescued by join() WITHOUT the consensus pass, so its aligned
+        // side keeps the raw (reference) orientation while its clip is oriented as usual
+        let c = DiscoveryConfig { slippage_oriented: true, ..DiscoveryConfig::default() };
+        let one = |side: i32, clip: Vec<u8>, al: Vec<u8>| {
+            let b = Breakpoint::new(side, "1".into(), 1000, Some("q".into()), QualitySeq::new(clip.clone(), vec![30; clip.len()]), QualitySeq::new(al.clone(), vec![30; al.len()]), Some(true), Some(true), false, 60);
+            join(vec![b], &DiscoveryConfig::default(), 2, &mut Stats::default()).expect("rescued")
+        };
+        // RIGHT poly-T rescue at a reference T-tract: slippage
+        let r = one(CLIP_RIGHT, [vec![b'T'; 16], dna(53, 6)].concat(), [dna(54, 60), vec![b'T'; 12]].concat());
+        assert!(slippage_bp(&c, &r, 1));
+        // ... and spared against ordinary reference
+        assert!(!slippage_bp(&c, &one(CLIP_RIGHT, [vec![b'T'; 16], dna(55, 6)].concat(), dna(56, 72)), 1));
+        // LEFT poly-A rescue at a reference A-tract: slippage
+        let l = one(CLIP_LEFT, [dna(57, 6), vec![b'A'; 16]].concat(), [vec![b'A'; 12], dna(58, 60)].concat());
+        assert!(slippage_bp(&c, &l, 1));
+        assert!(!slippage_bp(&c, &one(CLIP_LEFT, [dna(59, 6), vec![b'A'; 16]].concat(), dna(60, 72)), 1));
+    }
+
+    #[test]
+    fn slippage_legacy_orientation_is_kept_by_default() {
+        // slippage_oriented off reads the stored sequences as reference orientation: it misses
+        // real tract continuations on both sides and fires on a tract a read length away
+        let c = DiscoveryConfig::default();
+        let (a, t) = (|n| vec![b'A'; n], |n| vec![b'T'; n]);
+        assert!(!slippage_bp(&c, &joined(CLIP_LEFT, &[dna(31, 6), a(16)].concat(), &[a(12), dna(32, 60)].concat(), 3), 1));
+        assert!(!slippage_bp(&c, &joined(CLIP_RIGHT, &[a(16), dna(33, 6)].concat(), &[dna(34, 60), a(12)].concat(), 3), 1));
+        assert!(slippage_bp(&c, &joined(CLIP_RIGHT, &a(20), &[t(12), dna(51, 60)].concat(), 3), 1));
     }
 
     #[test]

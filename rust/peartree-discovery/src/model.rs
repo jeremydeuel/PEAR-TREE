@@ -91,6 +91,22 @@ impl Breakpoint {
             agree: None,
         }
     }
+
+    /// `(clip, aligned)` of a JOINED breakpoint in reference orientation (LEFT reads
+    /// `[clip][aligned]`, RIGHT `[aligned][clip]`), undoing `join`'s junction-outward storage:
+    /// the LEFT clip is stored reverse-complemented, and so is the RIGHT aligned side of a
+    /// consensus breakpoint. A poly-A rescue keeps its source read (`query_name` set; the
+    /// consensus has none) and never had its aligned side flipped, as in breakpoint.py —
+    /// `print_output` writes it reverse-complemented all the same.
+    pub fn reference_oriented(&self) -> (Vec<u8>, Vec<u8>) {
+        if self.side == CLIP_LEFT {
+            (self.clipped.revcomp().seq, self.unclipped.seq.clone())
+        } else if self.query_name.is_some() {
+            (self.clipped.seq.clone(), self.unclipped.seq.clone())
+        } else {
+            (self.clipped.seq.clone(), self.unclipped.revcomp().seq)
+        }
+    }
 }
 
 /// `disc_agree_second_fragment` agreement thresholds -- identical to cluster/somatic_table.py
