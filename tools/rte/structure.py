@@ -398,6 +398,13 @@ def classify(res, lib, ctx=None, cfg=None, novel_finder=None, premrna=None,
                               # so the TPRT hallmarks do not apply (its 5 bp TSD is integrase's,
                               # and it has no poly-A tail of its own)
                               "PROVIRUS_LTR",
+                              # same reasoning for the panel-based retroviral channel
+                              # (tools/rte/retrovirus.py): an exogenous retrovirus (HIV/HTLV) and
+                              # an LTR retroelement like HERV-K (HML-2) both integrate via
+                              # integrase, not TPRT -- no poly-A tail, and the target-site
+                              # duplication is the integrase's own, so scoring them against the
+                              # TPRT hallmarks would be scoring the wrong mechanism.
+                              "ERV_exogenous", "HERVK_HML2",
                               "templated_insertion"):
             call.element = "NON_TPRT"
     if call.element in ("POLYA_ONLY", "ORPHAN_TD", "PSEUDOGENE", "NON_TPRT", "UNKNOWN"):
