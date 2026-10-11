@@ -337,10 +337,49 @@ def test_channel_is_inert_without_a_panel():
     assert "retrovirus" not in without, without
 
 
+def test_tsd_range_parsing():
+    """`tsd=` accepts a single length or an inclusive range. A range is needed because the
+    measurements ARE ranges -- HTLV-1 shows 4-6 bp direct repeats in vivo and HML-2 is published
+    as 5 OR 6 bp -- and a single value plus +/-1 slack cannot express either."""
+    assert RV._parse_tsd("5") == (5, 5)
+    assert RV._parse_tsd("4-6") == (4, 6)
+    assert RV._parse_tsd("6-4") == (4, 6)       # normalised
+    assert RV._parse_tsd("?") is None
+    assert RV._parse_tsd("") is None
+
+
+def test_tsd_range_is_used_as_given_and_single_value_gets_slack():
+    """A single published length gets +/-1 for breakpoint ambiguity; an explicit range does not
+    get widened further, because the range already IS the measured spread."""
+    single = RV.Panel(RV.parse_panel(f">V|A|kind=exogenous|tsd=5\n{HIV1}"),
+                      seed=RV.DEFAULTS['seed'])
+    rng = RV.Panel(RV.parse_panel(f">V|A|kind=exogenous|tsd=4-6\n{HIV1}"),
+                   seed=RV.DEFAULTS['seed'])
+    li, ri = Insertion._split_inserts(*_junctions(HIV1, tsd=5)[1:])
+
+    # single value 5, slack 1 -> 4,5,6 accepted; 7 rejected
+    assert [RV.classify(li, ri, n, single) is not None for n in (4, 5, 6, 7)] \
+        == [True, True, True, False]
+    # explicit range 4-6 -> exactly 4,5,6; 3 and 7 rejected (not widened by the slack)
+    assert [RV.classify(li, ri, n, rng) is not None for n in (3, 4, 6, 7)] \
+        == [False, True, True, False]
+
+
+def test_hervk_five_or_six_bp_tsd_both_accepted():
+    """HML-2 is published as 5 OR 6 bp (Turner 2001 measured 6 bp at K113; Shin 2017 reports
+    'typically 5 or 6'), so hard-coding 6 would drop the 5 bp half of the real distribution."""
+    fa = f">HERVK-K103|AF164611|kind=hervk|tsd=5-6|desc=k103\n{K103}"
+    panel = RV.Panel(RV.parse_panel(fa), seed=RV.DEFAULTS['seed'])
+    for n in (5, 6):
+        c = _conclusion(_make(*_junctions(K103, tsd=n, left_bp=150, right_bp=150), panel=panel))
+        assert c.startswith("HERV-K HML-2 HERVK-K103 ("), f"tsd={n}: {c}"
+        assert f"TSD {n} bp" in c, c
+
+
 def test_panel_header_parsing():
     recs = {r.id: r for r in RV.parse_panel(PANEL_FA)}
-    assert recs["HIV-1"].tsd == 5 and recs["HIV-1"].kind == "exogenous"
-    assert recs["HTLV-1"].tsd == 6
+    assert recs["HIV-1"].tsd == (5, 5) and recs["HIV-1"].kind == "exogenous"
+    assert recs["HTLV-1"].tsd == (6, 6)
     assert recs["HERVK-K113"].kind == "hervk"
     assert recs["HERVK-K113"].accession == "AY037928"
     # unknown tsd -> None, and then the generic 4-6 bp window applies

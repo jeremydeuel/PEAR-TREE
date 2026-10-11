@@ -127,7 +127,13 @@ class Record:
     id: str
     accession: str
     kind: str                 # 'exogenous' | 'hervk'
-    tsd: int | None           # published TSD length, None = unknown
+    # Accepted target-site-duplication length as an inclusive (lo, hi) range, or None when
+    # nothing is published for this virus (then the generic tsd_min..tsd_max window applies).
+    # A RANGE rather than a single length because the measurements are ranges: HTLV-1 in vivo
+    # flanking-sequence work reports 4-6 bp direct repeats, and HML-2 is documented as 5 OR 6
+    # bp with a long tail of outliers. A single value plus a +/-1 tolerance cannot express
+    # either, and silently excluded the low end.
+    tsd: tuple[int, int] | None
     desc: str
     seq: str
 
@@ -257,6 +263,20 @@ class Panel:
 _HDR_KV = re.compile(r'(\w+)=(.*)')
 
 
+def _parse_tsd(v):
+    """`tsd=` header value -> inclusive (lo, hi), or None for '?' / unparseable.
+    Accepts a single length ("5") or a range ("4-6")."""
+    v = (v or '').strip()
+    m = re.fullmatch(r'(\d+)\s*-\s*(\d+)', v)
+    if m:
+        lo, hi = int(m.group(1)), int(m.group(2))
+        return (lo, hi) if lo <= hi else (hi, lo)
+    if v.isdigit():
+        n = int(v)
+        return (n, n)
+    return None
+
+
 def parse_panel(text: str):
     """Records from panel FASTA text. Malformed headers are skipped, not fatal: a panel is an
     external data file and one bad line must not take a patient's annotation down."""
@@ -290,7 +310,7 @@ def parse_panel(text: str):
                 if k == 'kind':
                     kind = v
                 elif k == 'tsd':
-                    tsd = int(v) if v.isdigit() else None
+                    tsd = _parse_tsd(v)
                 elif k == 'desc':
                     desc = v
         else:
@@ -330,11 +350,17 @@ def _tsd_ok(tsd_len, rec, conf):
         return True, 'TSD not required'
     if tsd_len is None:
         return False, 'no locus'
-    tol = cfg(conf, 'tsd_tolerance')
     if rec.tsd is not None:
-        if abs(tsd_len - rec.tsd) <= tol:
+        lo, hi = rec.tsd
+        # A single published length gets the +/-1 slack that breakpoint ambiguity needs; an
+        # explicit RANGE is already the measured spread and is used as given.
+        if lo == hi:
+            tol = cfg(conf, 'tsd_tolerance')
+            lo, hi = lo - tol, hi + tol
+        if lo <= tsd_len <= hi:
             return True, f'TSD {tsd_len} bp'
-        return False, f'TSD {tsd_len} bp != {rec.tsd} bp expected'
+        want = f'{rec.tsd[0]} bp' if rec.tsd[0] == rec.tsd[1] else f'{rec.tsd[0]}-{rec.tsd[1]} bp'
+        return False, f'TSD {tsd_len} bp != {want} expected'
     if cfg(conf, 'tsd_min') <= tsd_len <= cfg(conf, 'tsd_max'):
         return True, f'TSD {tsd_len} bp'
     return False, f'TSD {tsd_len} bp outside {cfg(conf, "tsd_min")}-{cfg(conf, "tsd_max")} bp'

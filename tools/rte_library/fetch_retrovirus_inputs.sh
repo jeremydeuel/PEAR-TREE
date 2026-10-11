@@ -21,7 +21,7 @@ mkdir -p "$D/gb"
 
 EUTILS=https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi
 n=0
-while IFS=$'\t' read -r id acc kind tsd tsd_source verify desc; do
+while IFS=$'\t' read -r id acc kind tsd tsd_source expect verify desc; do
   case "$id" in ''|\#*) continue ;; esac
   out="$D/gb/$acc.gb"
   if [ -s "$out" ]; then

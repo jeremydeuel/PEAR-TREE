@@ -48,21 +48,34 @@ def read_sources(path=SOURCES):
             if not line.strip() or line.lstrip().startswith("#"):
                 continue
             f = line.split("\t")
-            if len(f) < 7:
-                sys.exit(f"malformed row in {path}: {line!r}")
+            if len(f) < 8:
+                sys.exit(f"malformed row in {path} (expected 8 columns, got {len(f)}): {line!r}")
             rows.append(dict(id=f[0], accession=f[1], kind=f[2], tsd=f[3],
-                             tsd_source=f[4], verify=f[5].strip().lower() == "yes",
-                             desc=f[6]))
+                             tsd_source=f[4], expect=f[5].strip(),
+                             verify=f[6].strip().lower() == "yes", desc=f[7]))
     return rows
 
 
 def parse_genbank(path):
-    """(sequence, features) from a GenBank flatfile. features = [(key, location_string)]."""
+    """(sequence, features, definition) from a GenBank flatfile.
+    features = [(key, location_string)]; definition is the DEFINITION line's text (which may be
+    continued over several lines), used to check the record is what the table claims."""
     seq = []
     feats = []
-    in_feats = in_seq = False
+    defn = []
+    in_feats = in_seq = in_defn = False
     with open(path) as fh:
         for line in fh:
+            if line.startswith("DEFINITION"):
+                in_defn = True
+                defn.append(line[len("DEFINITION"):].strip())
+                continue
+            if in_defn:
+                # continuation lines of DEFINITION are indented; any new keyword ends it
+                if line[:1].isspace() and line.strip():
+                    defn.append(line.strip())
+                    continue
+                in_defn = False
             if line.startswith("FEATURES"):
                 in_feats, in_seq = True, False
                 continue
@@ -77,7 +90,7 @@ def parse_genbank(path):
                 m = _FEAT.match(line.rstrip("\n"))
                 if m:
                     feats.append((m.group(1), m.group(2).strip()))
-    return "".join(seq).upper(), feats
+    return "".join(seq).upper(), feats, " ".join(defn)
 
 
 def ltr_spans(feats, seqlen):
@@ -102,20 +115,35 @@ def ltr_spans(feats, seqlen):
 
 def build(rows, inputs, out, accept_unverified=False, min_ltr=200, max_ltr=1200):
     unverified = [r for r in rows if r["verify"]]
+    inferred = [r for r in rows if r.get("tsd_source", "").strip() == "genus"]
     records = []
     problems = []
+    wrong = []
     for r in rows:
         gb = os.path.join(inputs, "gb", r["accession"] + ".gb")
         if not os.path.exists(gb):
             problems.append(f"{r['id']}: missing {gb} (run fetch_retrovirus_inputs.sh)")
             continue
-        seq, feats = parse_genbank(gb)
+        seq, feats, defn = parse_genbank(gb)
         if not seq:
             problems.append(f"{r['id']}: no sequence parsed from {gb}")
             continue
+        # IDENTITY CHECK. The first draft of the sources table carried two accessions that were
+        # not retroviruses at all (a fish 16S rRNA and a mollusc COI gene) and two HERV-K
+        # accessions off by a few places in the AF1646xx submission block. A wrong accession
+        # must fail here, loudly, rather than become a silently bad reference that produces
+        # silently bad patient calls -- so this is fatal, not a warning.
+        want = r.get("expect") or ""
+        if want and want.lower() not in defn.lower():
+            wrong.append(f"{r['id']}: {r['accession']} DEFINITION does not contain "
+                         f"{want!r}.\n      got: {defn[:160]}")
+            print(f"  {r['id']:<14} {r['accession']:<12} *** WRONG RECORD ***")
+            continue
         spans = ltr_spans(feats, len(seq))
         plausible = [(s, e) for s, e in spans if min_ltr <= e - s + 1 <= max_ltr]
-        tsd = r["tsd"] if r["tsd"].isdigit() else "?"
+        tsd = r["tsd"].strip() or "?"
+        if not re.fullmatch(r"\d+|\d+\s*-\s*\d+|\?", tsd):
+            sys.exit(f"{r['id']}: unparseable tsd {tsd!r} (want N, N-M or ?)")
         hdr = f"kind={r['kind']}|tsd={tsd}|desc={r['desc']}"
         if len(plausible) >= 2:
             p_start, p_end = plausible[0][0], plausible[-1][1]
@@ -139,6 +167,17 @@ def build(rows, inputs, out, accept_unverified=False, min_ltr=200, max_ltr=1200)
         print(f"  {r['id']:<14} {r['accession']:<10} {geom}")
 
     print()
+    if wrong:
+        print("WRONG RECORDS -- the fetched sequence is not what the table claims:")
+        for w in wrong:
+            print(f"  ! {w}")
+        print()
+    if inferred:
+        print("TSD inferred from the genus, NOT measured for these viruses (the TSD gate is "
+              "correspondingly weaker evidence for them):")
+        for r in inferred:
+            print(f"  ~ {r['id']:<14} tsd={r['tsd']}")
+        print()
     if unverified:
         print("UNVERIFIED rows (verify=yes in retrovirus_sources.tsv) -- accession and/or TSD "
               "was not checked against the primary source:")
@@ -150,6 +189,9 @@ def build(rows, inputs, out, accept_unverified=False, min_ltr=200, max_ltr=1200)
         for p in problems:
             print(f"  ! {p}")
         print()
+    if wrong:
+        sys.exit(f"refusing to write the panel: {len(wrong)} record(s) are not what the sources "
+                 f"table claims. Fix the accession (or the `expect` string) and re-fetch.")
     if unverified and not accept_unverified:
         sys.exit("refusing to write the panel: verify the rows above against their primary "
                  "sources (then correct retrovirus_sources.tsv and set verify=no), or pass "
