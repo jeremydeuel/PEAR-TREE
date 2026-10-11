@@ -1,0 +1,44 @@
+# Reference set for the retroviral-integration panel (tools/rte/retrovirus.py), built by
+# tools/rte_library/build_retrovirus_panel.py. One row per reference; '#' lines are comments.
+#
+# COLUMNS
+#   id          panel record id. The three ids listed in
+#               tools/rte/retrovirus.DEFAULTS['named_proviruses'] are the only ones the
+#               annotator is willing to NAME; every other hervk row acts as the HML-2
+#               background that the naming margin is measured against.
+#   accession   GenBank/RefSeq nucleotide accession, fetched by fetch_retrovirus_inputs.sh
+#   kind        exogenous | hervk  (see tools/rte/retrovirus.py)
+#   tsd         target-site duplication length of that integrase, or '?' for unknown (then the
+#               generic tsd_min..tsd_max window applies instead)
+#   tsd_source  published = measured for this virus in the literature;
+#               genus = inferred from the genus's prototype, NOT measured for this isolate
+#   verify      yes = the accession and/or the TSD below was NOT verified against the primary
+#               source when this table was written and MUST be checked before the panel is
+#               trusted. build_retrovirus_panel.py prints a warning for every such row and
+#               refuses to write the panel unless --accept-unverified is passed.
+#   desc        free text
+#
+# ON THE 'verify' FLAGS: the geometry of the HIV-1 HXB2 reference (K03455, 9719 bp, LTRs
+# 1-634 / 9086-9719) and the 5 bp HIV / 6 bp HTLV-1 duplications are standard. The HTLV-3/4
+# and HERV-K provirus accessions are NOT standard knowledge and are the likeliest thing in
+# this file to be wrong -- HERV-K(HML-2) naming in particular is a thicket (K108/K113/K103 vs
+# ERVK-6 vs the locus-based 7p22.1 / 19p12 names, several of which have multiple deposited
+# sequences). The builder parses the LTR features out of whatever it fetched and reports the
+# length and LTR geometry of every record, so a wrong accession shows up as an obviously wrong
+# provirus rather than as a silently bad reference.
+#
+# NOTE ON K113: HERV-K113 (19p12) is an UNFIXED, polymorphic insertion -- absent from the
+# reference assembly in most individuals -- which is why it is worth a panel entry at all. K108
+# and K103 are reference-resident, so an "insertion" of one is only meaningful as a somatic/
+# polymorphic event, and exactness matters correspondingly more (see the module docstring).
+#
+#id	accession	kind	tsd	tsd_source	verify	desc
+HIV-1	K03455	exogenous	5	published	no	HIV-1 HXB2 (subtype B prototype)
+HIV-2	M15390	exogenous	5	genus	yes	HIV-2 ROD
+HTLV-1	J02029	exogenous	6	published	no	HTLV-1 ATK prototype
+HTLV-2	M10060	exogenous	6	genus	yes	HTLV-2
+HTLV-3	EF397068	exogenous	6	genus	yes	HTLV-3 Pyl43
+HTLV-4	EF536827	exogenous	6	genus	yes	HTLV-4 1863LE
+HERVK-K113	AY037928	hervk	6	genus	yes	HERV-K(HML-2) K113, 19p12, unfixed insertion
+HERVK-K108	AF164610	hervk	6	genus	yes	HERV-K(HML-2) K108 / ERVK-6, 7p22.1
+HERVK-K103	AF164614	hervk	6	genus	yes	HERV-K(HML-2) K103

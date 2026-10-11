@@ -290,6 +290,10 @@ class Insertion:
     # appends nothing and every existing test that asserts an exact conclusion string is
     # unaffected. See GeneModel and _site_annotation().
     gene_model = None
+    # Shared retroviral-integration panel (tools/rte/retrovirus.Panel), set once by the container
+    # from CONFIG['annotate']['retrovirus']['panel']. None => the channel is inert, so
+    # _retrovirus_conclusion() returns None and no existing call changes.
+    retrovirus = None
     def __init__(self, title, left_seq, right_seq):
         self.title = title
         self.left_seq = left_seq
@@ -365,6 +369,41 @@ class Insertion:
         return re.search(r"[ACGT]t{%d}" % self._polya_min_len(), self.right_seq)
     def has_left_polyA(self):
         return re.search(r"a{%d}[ACGT]" % self._polya_min_len(), self.left_seq)
+
+    # ------------------------------------------------------- retroviral integration (LTR)
+    def _retrovirus_conclusion(self):
+        """An exogenous-retrovirus (HIV-1/2, HTLV-1..4) or named HERV-K (HML-2) integration call,
+        or None to fall through to the ordinary element logic.
+
+        Deliberately independent of the TPRT hallmarks the rest of _element_conclusion() turns
+        on: integrase strand transfer leaves no poly-A tail, so `require_polya_hallmark` and
+        has_*_polyA() are not consulted here. The hallmarks are instead an LTR-TERMINUS-anchored
+        match to the viral panel plus the integrase's own target-site-duplication length, read
+        genome-free from the title locus (TSD = R - L in the combined.txt.gz coordinate model;
+        see tools/rte/hallmarks.py). The gating lives in tools/rte/retrovirus.classify().
+
+        Prefers the pooled combine evidence clips (clip_consensus: columns supported by >= 2
+        fragments) over the raw junction strings when present, so a single mis-sequenced read
+        cannot manufacture a viral terminus."""
+        panel = type(self).retrovirus
+        if panel is None:
+            return None
+        try:
+            try:
+                from tools.rte.retrovirus import classify
+            except ImportError:            # run as `python tools/annotate_v2.py`
+                from rte.retrovirus import classify
+        except ImportError:
+            return None
+        li, ri = self._split_inserts(self.evidence_left or self.left_seq,
+                                     self.evidence_right or self.right_seq)
+        loc = self._parse_locus()
+        tsd = (loc[2] - loc[1]) if loc else None
+        call = classify(li, ri, tsd, panel, CONFIG['annotate'].get('retrovirus'))
+        if call is None:
+            return None
+        DEBUG and print(f"    - retroviral integration: {call.label}")
+        return call.label
 
     # SVA is a composite element (CCCTCT hexamer + Alu-like region + VNTR + SINE-R + poly-A).
     # Its diagnostic 5' motif is the (CCCTCT)n hexamer (revcomp (AGAGGG)n), which Alu and L1
@@ -705,7 +744,13 @@ class Insertion:
         leading run before the first reference (upper-case) base and the right junction's
         trailing run from the first inserted (lower-case) base. These are exactly the
         substrings get_fasta() submits to Dfam / bowtie2. Returns (left_insert, right_insert)."""
-        ls, rs = self.left_seq, self.right_seq
+        return self._split_inserts(self.left_seq, self.right_seq)
+
+    @staticmethod
+    def _split_inserts(ls, rs):
+        """_insert_clips() for an arbitrary junction-string pair (so a caller can run it on the
+        pooled evidence clips instead of the raw reads)."""
+        ls, rs = ls or '', rs or ''
         li_end = next((i for i, ch in enumerate(ls) if ch.isupper()), len(ls))
         ri_start = next((i for i, ch in enumerate(rs) if ch.islower()), len(rs))
         return ls[:li_end], rs[ri_start:]
@@ -1313,6 +1358,18 @@ class Insertion:
         if self.splice_hits:
             gene, side, nex = max(self.splice_hits, key=lambda x: x[2])
             return f"processed pseudogene of {gene} (splice: {nex} exons, discovery mates)"
+        # Retroviral integration (exogenous HIV/HTLV, or a named HERV-K HML-2 provirus). Tested
+        # here -- before the all-empty artefact branch -- because that branch is exactly where
+        # such an insertion currently dies: an exogenous provirus is in neither the human
+        # assembly nor a human repeat library, so its clips get no Dfam hit and no --end-to-end
+        # remap, and the junction is written off as `artefact` / `unknown`. It also precedes the
+        # Alu/L1/SVA logic (which only runs with a Dfam or map hit) so that an integration
+        # landing inside a reference repeat is not reclassified as that repeat's element: the
+        # viral LTR-terminus anchor is the more specific explanation of the junction.
+        # Inert unless a panel is configured. See tools/rte/retrovirus.py.
+        rv = self._retrovirus_conclusion()
+        if rv is not None:
+            return rv
         if len(self.right_dfams)==0 and len(self.left_dfams)==0 and len(self.right_maps)==0 and len(self.left_maps)==0:
             # Nothing identified this junction: no Dfam hit, no clip remap, no poly-A. If BOTH
             # clips nonetheless carry substantial high-complexity inserted sequence it is a real
@@ -1570,6 +1627,7 @@ class VariantAnnotationContainer:
         self.read_gt_core()
         self.link_reciprocal_translocations()
         self.read_gene_model()
+        self.read_retrovirus_panel()
         # TPRT-hallmark annotation (tools/rte): additive columns, only when configured
         self.rte_records = self.run_rte()
 
@@ -1717,6 +1775,39 @@ class VariantAnnotationContainer:
             Insertion.gene_model = None
             return
         Insertion.gene_model = GeneModel(path, CONFIG['annotate'])
+
+    def read_retrovirus_panel(self):
+        """Load the retroviral-integration panel (CONFIG['annotate']['retrovirus']['panel']) once
+        and share it across all insertions via Insertion.retrovirus. Optional: unset or absent
+        leaves the channel inert (Insertion._retrovirus_conclusion() returns None), so a
+        deployment without the panel annotates exactly as before. Built by
+        tools/rte_library/build_retrovirus_panel.py."""
+        conf = CONFIG['annotate'].get('retrovirus') or {}
+        path = conf.get('panel')
+        Insertion.retrovirus = None
+        if not path:
+            return
+        try:
+            try:
+                from tools.rte.retrovirus import load_panel, DEFAULTS
+            except ImportError:            # run as `python tools/annotate_v2.py`
+                from rte.retrovirus import load_panel, DEFAULTS
+            root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            panel = load_panel(path, seed=conf.get('seed', DEFAULTS['seed']), repo_root=root)
+        except Exception as exc:
+            print(f"annotate: cannot load retrovirus panel {path} ({exc}); "
+                  f"retroviral-integration channel off", file=sys.stderr)
+            return
+        if panel is None:
+            print(f"annotate: retrovirus panel {path} not found/empty; channel off",
+                  file=sys.stderr)
+            return
+        Insertion.retrovirus = panel
+        kinds = {}
+        for r in panel.records:
+            kinds[r.kind] = kinds.get(r.kind, 0) + 1
+        print(f"retrovirus panel: {len(panel)} references ("
+              + ", ".join(f"{n} {k}" for k, n in sorted(kinds.items())) + ")")
 
     def link_reciprocal_translocations(self, window=100000):
         """Pair reciprocal (balanced) translocation junctions. A single junction only shows a
@@ -2404,6 +2495,13 @@ class VariantAnnotationContainer:
         # is the SV descriptor — so it still falls through to the non_RTE_SV umbrella below.
         head = conclusion.split(' [SV:', 1)[0].split(' [site:', 1)[0].split(' [gt:', 1)[0]
         u = head.upper()
+        # Retroviral integrations, tested first: these are neither retrotransposons nor
+        # rearrangements, and their labels name viruses ("HIV-1", "HTLV-1", "HERV-K HML-2")
+        # that must not be read by the element-token tests further down.
+        if head.startswith('exogenous retrovirus'):
+            return 'ERV_exogenous'
+        if head.startswith('HERV-K HML-2'):
+            return 'HERVK_HML2'
         # plain local SVs (Jeremy 2026-10-07): a deletion / duplication whose clips are only the
         # locus's own reference is its own class, not an "insertion" of any kind
         if head.startswith('SV_DELETION'):

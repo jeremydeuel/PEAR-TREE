@@ -1,0 +1,347 @@
+# PEAR-TREE - retroviral-integration annotation test
+#
+# Covers tools/rte/retrovirus.py and its hook in tools/annotate_v2.py: exogenous retroviruses
+# (HIV-1/2, HTLV-1..4) and named HERV-K (HML-2) proviruses (K108/K113/K103).
+#
+# The panel used here is SYNTHETIC - deterministic pseudo-random "provirus" sequences, not real
+# viral genomes - because what is being tested is the gating logic (terminus anchoring, TSD
+# length, identity floors, the naming margin), which is sequence-agnostic. The one piece of real
+# sequence is an SVA clip from the 9x10 benchmark, used as a negative control: SVA's SINE-R
+# region is HERV-K-LTR-derived and really does score LTR5_Hs in Dfam (see the fixture in
+# test_annotate_sva.py), so "a clip with HERV-K-ish homology must NOT be called HERV-K" is the
+# exact false-positive this channel could cause - and because _retrovirus_conclusion() runs
+# BEFORE _sva_conclusion(), such a false positive would silently steal SVA calls from the frozen
+# 9x10 benchmark.
+#
+# Run with:  python test/test_annotate_retrovirus.py     (from the repo root)
+#        or:  pytest test/test_annotate_retrovirus.py
+
+import os
+import random
+import sys
+import types
+import importlib.util
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, REPO)
+
+try:
+    import pysam  # noqa: F401
+except Exception:
+    sys.modules["pysam"] = types.ModuleType("pysam")
+
+_spec = importlib.util.spec_from_file_location(
+    "annotate_v2", os.path.join(REPO, "tools", "annotate_v2.py"))
+annotate_v2 = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(annotate_v2)
+Insertion = annotate_v2.Insertion
+CONFIG = annotate_v2.CONFIG
+
+from tools.rte import retrovirus as RV   # noqa: E402
+
+
+# --------------------------------------------------------------------------- synthetic panel
+def _seq(n, seed):
+    r = random.Random(seed)
+    return "".join(r.choice("ACGT") for _ in range(n))
+
+
+# Two exogenous viruses with different integrase TSD lengths, plus three mutually-similar HML-2
+# proviruses: K113 and K108 differ from each other by scattered substitutions (so a short clip
+# cannot tell them apart - exactly the real situation), K103 is a distinct sequence.
+HIV1 = _seq(2000, 1)
+HTLV1 = _seq(2000, 2)
+K113 = _seq(2000, 3)
+
+
+def _mutate(s, every, seed):
+    """Substitute every `every`-th base - a mutually-similar paralogue."""
+    r = random.Random(seed)
+    out = list(s)
+    for i in range(0, len(out), every):
+        out[i] = r.choice([b for b in "ACGT" if b != out[i]])
+    return "".join(out)
+
+
+K108 = _mutate(K113, 40, 4)        # ~97.5% identical to K113 over its whole length
+K103 = _seq(2000, 5)
+
+PANEL_FA = "\n".join([
+    f">HIV-1|K03455|kind=exogenous|tsd=5|desc=HIV-1 test\n{HIV1}",
+    f">HTLV-1|J02029|kind=exogenous|tsd=6|desc=HTLV-1 test\n{HTLV1}",
+    f">HERVK-K113|AY037928|kind=hervk|tsd=6|desc=K113 test\n{K113}",
+    f">HERVK-K108|AF164610|kind=hervk|tsd=6|desc=K108 test\n{K108}",
+    f">HERVK-K103|AF164614|kind=hervk|tsd=6|desc=K103 test\n{K103}",
+])
+PANEL = RV.Panel(RV.parse_panel(PANEL_FA), seed=RV.DEFAULTS["seed"])
+
+
+def _rc(s):
+    return RV.rc(s)
+
+
+def _junctions(provirus, tsd=5, left_bp=60, right_bp=60, contig="chr1", pos=1000):
+    """A junction pair for an integration of `provirus`, in the combined.txt.gz case encoding.
+
+    Coordinate model (tools/rte/hallmarks.py): the LEFT junction string is clip(lower) +
+    reference(UPPER) from L, the RIGHT is reference(UPPER) to R then clip(lower), and a
+    target-site duplication is R - L. So the title is contig:L-R with R - L = tsd.
+
+    The left clip carries the provirus 5' terminus and the right clip its 3' terminus: the two
+    clips anchor at DIFFERENT termini of the same reference, which is the two-junction
+    integration signature classify() looks for."""
+    flank = _seq(60, 99)
+    left = provirus[:left_bp].lower() + flank.upper()
+    right = flank.upper() + provirus[-right_bp:].lower()
+    title = f"{contig}:{pos}-{pos + tsd}"
+    return title, left, right
+
+
+def _make(title, left, right, panel=PANEL):
+    ins = Insertion(title, left, right)
+    Insertion.retrovirus = panel
+    return ins
+
+
+def _conclusion(ins):
+    return ins.conclusion()
+
+
+def _cls(concl):
+    return annotate_v2.VariantAnnotationContainer.element_class(concl)
+
+
+# --------------------------------------------------------------------------- the tests
+def test_hiv1_two_junction_integration():
+    """A clean HIV-1 integration: both termini anchored, 5 bp TSD -> ERV_exogenous."""
+    c = _conclusion(_make(*_junctions(HIV1, tsd=5)))
+    assert c.startswith("exogenous retrovirus HIV-1 ("), c
+    assert "both junctions" in c, c
+    assert "TSD 5 bp" in c, c
+    assert _cls(c) == "ERV_exogenous", c
+
+
+def test_htlv1_six_bp_tsd():
+    """HTLV-1 integrase duplicates 6 bp, and the panel's per-virus tsd= is what is enforced."""
+    c = _conclusion(_make(*_junctions(HTLV1, tsd=6)))
+    assert c.startswith("exogenous retrovirus HTLV-1 ("), c
+    assert _cls(c) == "ERV_exogenous", c
+
+
+def test_wrong_tsd_length_is_rejected():
+    """The same HIV-1 clips with a 40 bp site duplication are not an HIV integration: the
+    integrase's TSD length is a hallmark, not decoration. Falls through to the ordinary logic."""
+    c = _conclusion(_make(*_junctions(HIV1, tsd=40)))
+    assert "retrovirus" not in c, c
+    assert _cls(c) != "ERV_exogenous", c
+
+
+def test_internal_match_is_rejected():
+    """A clip from the MIDDLE of the provirus is not an integration junction - that is a
+    contaminating viral read or a chimeric library artefact. Only a terminus-anchored clip
+    counts, which is the gate doing most of the specificity work."""
+    mid = HIV1[800:860]
+    flank = _seq(60, 98)
+    title = "chr1:1000-1005"
+    left = mid.lower() + flank.upper()
+    right = flank.upper() + HIV1[900:960].lower()
+    c = _conclusion(_make(title, left, right))
+    assert "retrovirus" not in c, c
+
+
+def test_one_sided_integration_is_called_and_labelled():
+    """Only one junction produced a usable clip (the common real-data case). Allowed by default,
+    but the label says so rather than implying both breakpoints were seen."""
+    title, left, right = _junctions(HIV1, tsd=5)
+    right = _seq(60, 97).upper() + _seq(40, 96).lower()   # unrelated clip on the right
+    c = _conclusion(_make(title, left, right))
+    assert c.startswith("exogenous retrovirus HIV-1 ("), c
+    assert "both junctions" not in c, c
+
+
+def test_one_sided_can_be_switched_off():
+    title, left, right = _junctions(HIV1, tsd=5)
+    right = _seq(60, 97).upper() + _seq(40, 96).lower()
+    conf = dict(CONFIG['annotate'].get('retrovirus') or {})
+    conf['allow_one_sided'] = False
+    call = RV.classify(Insertion._split_inserts(left, right)[0],
+                       Insertion._split_inserts(left, right)[1], 5, PANEL, conf)
+    assert call is None
+
+
+def _mutate_random(s, rate, seed):
+    """Substitute bases at independent random positions - how a quasi-species actually diverges
+    from the reference isolate (unlike _mutate's periodic substitution, which is the adversarial
+    worst case for a k-mer seed: at period k no exact seed survives anywhere)."""
+    r = random.Random(seed)
+    out = list(s)
+    for i in range(len(out)):
+        if r.random() < rate:
+            out[i] = r.choice([b for b in "ACGT" if b != out[i]])
+    return "".join(out)
+
+
+def test_diverged_isolate_still_called():
+    """The patient's virus is a quasi-species, not the reference isolate: ~6% divergence over
+    the anchor must still be called (the exogenous identity floor is deliberately loose)."""
+    div = _mutate_random(HIV1, 0.06, 7)
+    title, left, right = _junctions(div, tsd=5)
+    c = _conclusion(_make(title, left, right))
+    assert c.startswith("exogenous retrovirus HIV-1 ("), c
+
+
+def test_periodic_worst_case_divergence_documented():
+    """The adversarial case the seed length cannot cover: substitutions at exactly the seed
+    period leave no exact seed anywhere, so the clip is missed. Pinned as a KNOWN LIMIT rather
+    than silently tolerated - a seed-and-extend matcher cannot see through it, and the fix if it
+    ever matters in real data is a gapped aligner, not a shorter seed."""
+    div = _mutate(HIV1, RV.DEFAULTS['seed'], 7)
+    assert PANEL.match(div[:60]) == []
+
+
+def test_unrelated_sequence_is_not_called():
+    """A high-complexity insertion that is not viral at all must not be called. It keeps its
+    ordinary conclusion (here: an unmapped complex insertion)."""
+    title, left, right = _junctions(_seq(2000, 42), tsd=5)
+    c = _conclusion(_make(title, left, right))
+    assert "retrovirus" not in c and "HERV-K" not in c, c
+
+
+def test_hervk_near_identical_clip_is_named():
+    """A long, essentially exact clip of K103 - which is NOT similar to the other two panel
+    proviruses - can be named."""
+    title, left, right = _junctions(K103, tsd=6, left_bp=150, right_bp=150)
+    c = _conclusion(_make(title, left, right))
+    assert c.startswith("HERV-K HML-2 HERVK-K103 ("), c
+    assert _cls(c) == "HERVK_HML2", c
+
+
+def test_hervk_indistinguishable_copies_stay_unnamed():
+    """K113 and K108 differ by scattered substitutions. A SHORT clip spanning too few of the
+    distinguishing positions cannot single one out, so the call must degrade to `unnamed`
+    instead of guessing - the honest outcome, and the reason a named call is rare."""
+    title, left, right = _junctions(K113, tsd=6, left_bp=30, right_bp=30)
+    c = _conclusion(_make(title, left, right))
+    assert c.startswith("HERV-K HML-2 unnamed ("), c
+    assert "copies indistinguishable here" in c, c
+    assert _cls(c) == "HERVK_HML2", c
+
+
+def test_hervk_sub_99_identity_is_not_named():
+    """Above the HML-2 floor but below the naming bar: called as HML-2, never named. `exact` was
+    the explicit requirement for a named provirus."""
+    div = _mutate(K103, 50, 8)       # ~2% divergence: >95% (called) but <99% (not named)
+    title, left, right = _junctions(div, tsd=6, left_bp=150, right_bp=150)
+    c = _conclusion(_make(title, left, right))
+    assert c.startswith("HERV-K HML-2 unnamed ("), c
+
+
+# --- the false positive that would actually hurt: a real SVA clip ---------------------------
+# SVA's 3' SINE-R region is derived from a HERV-K LTR and scores LTR5_Hs in Dfam (32.7 bits on
+# this very clip, per test_annotate_sva.py's fixture). Because _retrovirus_conclusion() is
+# consulted BEFORE _sva_conclusion(), a loose HERV-K matcher here would silently convert real
+# SVA calls into HERV-K ones and regress the frozen 9x10 benchmark. This is the guard.
+SVA_LEFT = (
+    "gaacaaaggtctctggttttcctaggcagaggaccctgcggccttggccttccgcagtgtttgtgtccctg"
+    "GGTGGGTTTTTCTTTTAAACCCTCTGATTCACAAGTACTGAAGCCAGGAGAGTTTGCTCTGACCTTAGTCC"
+    "TTCCCCCAACCCCCAGAGCACCATGCCCGGCTCTGTCCCTTTGCCAATTCAAAGCACCTGCCGCAACAGATGGCA")
+SVA_RIGHT = (
+    "GCTTCCCGGAAGCACTCCATGCACACCGCCGTCAGCTTCACCACGCTCTCGGCCAGCGGCACCAGGTTCAGG"
+    "ATGGCCCCAAATGGCTGCGCTCCCATGGAAAGACAGAGGGCGCTCAGCCACCTTACCAGGTGGGTTTTTCTTTT"
+    "tttttttttttttttttttttacggggggaagttttatttcaggaaat")
+
+
+def test_real_sva_clip_is_not_called_hervk():
+    """With the panel loaded, a real SVA junction still classifies as SVA."""
+    ins = _make("chr17:78175213-78175219", SVA_LEFT, SVA_RIGHT)
+    ins.left_dfams = [_dfam("SVA_E", 61.6, "-"), _dfam("LTR5_Hs", 32.7, "-")]
+    c = ins.conclusion()
+    assert _cls(c) == "SVA", c
+    assert "HERV-K" not in c, c
+
+
+def _dfam(model, bits, strand="-"):
+    line = [model, "ACC", "target", str(bits), "1e-10", "0.0",
+            "1", "100", strand, "1", "100", "1", "100", "1400", "desc"]
+    return annotate_v2.Dfam_Annotation(line)
+
+
+def test_provirus_and_its_solo_ltr_pool_under_one_identity():
+    """Regression: the builder emits a provirus AND its solo LTR, and a provirus starts with its
+    5' LTR / ends with its 3' LTR -- so an integration junction matches both records with an
+    IDENTICAL score. Grouping by record let the solo LTR win the tie and the call read
+    `exogenous retrovirus HIV-1-LTR`. They must pool under the virus, and the label must name
+    the virus."""
+    fa = (f">HIV-1|K03455|kind=exogenous|tsd=5|desc=p\n{HIV1}\n"
+          f">HIV-1-LTR|K03455|kind=exogenous|tsd=5|desc=l\n{HIV1[:600]}")
+    panel = RV.Panel(RV.parse_panel(fa), seed=RV.DEFAULTS['seed'])
+    c = _conclusion(_make(*_junctions(HIV1, tsd=5), panel=panel))
+    assert c.startswith("exogenous retrovirus HIV-1 ("), c
+    assert "HIV-1-LTR" not in c, c
+
+
+def test_solo_ltr_only_match_is_labelled():
+    """When ONLY the solo-LTR reference matched (the LTR-LTR-recombinant HERV-K configuration),
+    the label says so rather than implying a whole provirus was seen."""
+    solo = _seq(900, 11)
+    fa = f">HERVK-K103-LTR|AF164614|kind=hervk|tsd=6|desc=l\n{solo}"
+    panel = RV.Panel(RV.parse_panel(fa), seed=RV.DEFAULTS['seed'])
+    c = _conclusion(_make(*_junctions(solo, tsd=6, left_bp=150, right_bp=150), panel=panel))
+    assert c.startswith("HERV-K HML-2 HERVK-K103 ("), c
+    assert "solo LTR" in c, c
+
+
+def test_channel_is_inert_without_a_panel():
+    """The whole point of the default: with no panel configured, every conclusion is exactly
+    what it was before this feature existed."""
+    title, left, right = _junctions(HIV1, tsd=5)
+    with_panel = _conclusion(_make(title, left, right, panel=PANEL))
+    Insertion.retrovirus = None
+    without = _conclusion(Insertion(title, left, right))
+    assert with_panel != without
+    assert "retrovirus" not in without, without
+
+
+def test_panel_header_parsing():
+    recs = {r.id: r for r in RV.parse_panel(PANEL_FA)}
+    assert recs["HIV-1"].tsd == 5 and recs["HIV-1"].kind == "exogenous"
+    assert recs["HTLV-1"].tsd == 6
+    assert recs["HERVK-K113"].kind == "hervk"
+    assert recs["HERVK-K113"].accession == "AY037928"
+    # unknown tsd -> None, and then the generic 4-6 bp window applies
+    r = RV.parse_panel(">X|ACC|kind=exogenous|tsd=?\nACGTACGTAC")[0]
+    assert r.tsd is None
+
+
+def test_reverse_orientation_clip_matches():
+    """Clip storage orientation is a known trap in this codebase (the fold-back and SPEC-8
+    gates both shipped bugs from assuming it), so a reverse-complemented clip must match just
+    as well and report strand '-'."""
+    hits = PANEL.match(_rc(HIV1[:60]))
+    assert hits, "reverse-complemented terminus clip did not match"
+    assert hits[0].record.id == "HIV-1"
+    assert hits[0].strand == "-"
+
+
+def test_short_clip_below_min_anchor_is_ignored():
+    hits = PANEL.match(HIV1[:18])
+    assert hits == []
+
+
+if __name__ == "__main__":
+    fails = 0
+    for name, fn in sorted(list(globals().items())):
+        if name.startswith("test_") and callable(fn):
+            Insertion.retrovirus = PANEL
+            try:
+                fn()
+                print(f"ok   {name}")
+            except AssertionError as exc:
+                fails += 1
+                print(f"FAIL {name}: {exc}")
+            except Exception as exc:
+                fails += 1
+                print(f"ERROR {name}: {type(exc).__name__}: {exc}")
+    Insertion.retrovirus = None
+    print(f"\n{'FAILED' if fails else 'all passed'} ({fails} failure(s))")
+    sys.exit(1 if fails else 0)
