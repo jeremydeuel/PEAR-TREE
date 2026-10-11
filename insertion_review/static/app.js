@@ -61,6 +61,7 @@ function renderNav() {
     api.isFixture() ? h("span", { class: "pill warn", "data-tip": window.__apiError ? `API error: ${window.__apiError}` : "?fixture=1" }, "FIXTURE MODE") : null,
     activeFilterChips(r.filters || {}),
     h("a", { class: "navlink", href: "#/tree", "data-tip": "phylogeny with the reviewed insertions + TP53 clades (t)" }, "tree"),
+    api.isFixture() ? null : h("a", { class: "navlink", href: "api/reviews.tsv", download: "", "data-tip": "TSV of verdicts + reviewer annotations, with the pipeline columns" }, "export"),
     state.meta?.somatic ? h("a", { class: "navlink", href: "#/list?somatic=all", "data-tip": "only the loci of <P>.somatic.xlsx (s)" }, `somatic (${state.meta.somatic.n})`) : null,
     h("span", { class: "spacer" }),
     isLocus ? [
@@ -114,7 +115,11 @@ async function showList(filters, offset) {
       return h("tr", { class: i === 0 ? "sel" : "", dataset: { i }, onclick: () => go("locus", r.id, filters) },
         showTier ? h("td", {}, r.tier ? h("span", { class: `pill tier tier-${r.tier}`, "data-tip": r.tier_note || "" }, r.tier, r.tier_note ? " *" : "") : "") : null,
         h("td", { class: "mono" }, h("a", { href: `#/locus/${encodeURIComponent(r.id)}${api.filterQS(filters) ? "?" + api.filterQS(filters) : ""}` }, r.id)),
-        h("td", {}, h("span", { class: `pill cls el-${elementKey(r.class)}` }, r.class || "?")),
+        h("td", {}, r.annotation_override
+          ? [h("span", { class: `pill cls el-${elementKey(r.annotation_override.class)} override`,
+              "data-tip": `reviewer class (pipeline: ${r.class || "?"})${r.annotation_override.note ? " — " + r.annotation_override.note : ""}` }, "✎ ", r.annotation_override.class),
+            h("span", { class: "orig-cls", "data-tip": "pipeline class" }, r.class || "?")]
+          : h("span", { class: `pill cls el-${elementKey(r.class)}` }, r.class || "?")),
         h("td", {}, r.element || ""), h("td", { class: "concl-cell" }, r.conclusion || ""), h("td", {}, r.kind || ""),
         h("td", { class: "num" }, fmtNum(r.gap)), h("td", {}, r.tprt_call ? h("span", { class: `pill call call-${r.tprt_call}` }, r.tprt_call) : ""),
         h("td", { class: "num" }, fmtNum(r.tprt_score, 1)), h("td", {}, r.joint_best || ""), h("td", { class: "num" }, fmtNum(r.n_carriers)),
@@ -203,7 +208,7 @@ function renderLocus() {
     [["site", "site 400 bp"], ["win40k", "40 kb"], ...clips.map((c) => [`clip-${c.side}`, `clip ${c.side}`]), ["disc", "discordant"], ["annot", "annotation"]]
       .map(([a, t]) => h("a", { href: "javascript:void 0", onclick: () => document.getElementById(a)?.scrollIntoView({ behavior: "smooth", block: "start" }) }, t)));
   const page = h("div", { class: "locus" },
-    h("div", { class: "card headcard" }, header(L, state.meta), reviewWidget(L), toc),
+    h("div", { class: "card headcard" }, header(L, state.meta), reviewWidget(L), annotationWidget(L), toc),
     site400(L),
     window40k(L, w, state.collapse),
     // R (5') first, then L (3'), then anything unexpected
@@ -253,6 +258,66 @@ async function saveReview(verdict, { quiet = false, advance = false } = {}) {
   } catch (e) {
     if (msg) { msg.textContent = `save FAILED: ${e.message}`; msg.className = "rv-msg small err"; }
     setStatus("review save failed", "err");
+  }
+}
+
+// ------------------------------------------------------------------ reviewer annotation override
+// The pipeline annotation is shown read-only; the reviewer class/note are stored in the run's
+// .review/<P>.reviews.sqlite (POST api/annotation/<id>) and never touch the pipeline files.
+const OTHER = "__other__";
+function annotationWidget(L) {
+  const a = L.annotation || {}, so = L.somatic || {};
+  const ov = L.annotation_override || { class: "", note: "", updated: null };
+  const pipeCls = a.class || so.element_class || "?";
+  const known = state.meta?.annotation_classes || state.meta?.classes || [];
+  const isOther = !!ov.class && !known.includes(ov.class);
+  const sel = h("select", { id: "ao-class", "data-tip": "reviewer class (overrides the pipeline class in the list, tree and export)" },
+    h("option", { value: "" }, "— pipeline class —"),
+    known.map((c) => h("option", { value: c, selected: ov.class === c }, c)),
+    h("option", { value: OTHER, selected: isOther }, "other (free text)…"));
+  const free = h("input", { type: "text", id: "ao-free", placeholder: "free-text class", value: isOther ? ov.class : "", size: 18, maxlength: 100,
+    style: { display: isOther ? "" : "none" } });
+  sel.addEventListener("change", () => { free.style.display = sel.value === OTHER ? "" : "none"; if (sel.value === OTHER) free.focus(); });
+  const note = h("textarea", { id: "ao-note", rows: 1, placeholder: "annotation note (why the class is different)" }, ov.note || "");
+  const msg = h("span", { class: "ao-msg muted small" }, ov.class || ov.note ? `saved ${fmtStamp(ov.updated)}` : "no override");
+  const save = () => {
+    const cls = sel.value === OTHER ? free.value.trim() : sel.value;
+    if (sel.value === OTHER && !cls) { msg.textContent = "type a class first"; msg.className = "ao-msg small err"; return; }
+    saveAnnotation(cls, note.value, msg);
+  };
+  free.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
+  note.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } });
+  return h("div", { class: "annot-ov", id: "annot-ov" },
+    h("div", { class: "ao-pipe" }, h("span", { class: "muted" }, "pipeline: "),
+      h("span", { class: `pill cls el-${elementKey(pipeCls)}` }, pipeCls),
+      a.conclusion || so.conclusion ? h("span", { class: "muted small", "data-tip": a.conclusion || so.conclusion }, " ",
+        String(a.conclusion || so.conclusion).slice(0, 48), String(a.conclusion || so.conclusion).length > 48 ? "…" : "") : null),
+    h("div", { class: "ao-row" }, h("span", { class: "muted" }, "reviewer: "), sel, free,
+      h("button", { class: "rv", onclick: save, "data-tip": "save the reviewer annotation" }, "save"),
+      h("button", { class: "rv rv-clear", onclick: () => saveAnnotation("", "", msg), "data-tip": "remove the override (back to the pipeline class)" }, "clear")),
+    note, msg);
+}
+function fmtStamp(t) { return t ? String(t).replace("T", " ").replace(/\.\d+Z$/, " UTC") : ""; }
+
+async function saveAnnotation(cls, note, msg) {
+  const L = state.locus; if (!L) return;
+  msg.textContent = "saving…"; msg.className = "ao-msg small busy";
+  try {
+    const cur = await api.postAnnotation(L.id, cls, note, L.annotation_override?.updated ?? null);
+    L.annotation_override = cur;
+    setStatus(cls || note ? `annotation saved for ${L.id}` : `annotation cleared for ${L.id}`, "ok");
+    renderLocus();
+    const m = document.querySelector(".ao-msg");
+    if (m) { m.textContent = cls || note ? `saved ${fmtStamp(cur.updated)}` : "override cleared"; m.className = "ao-msg small ok"; }
+  } catch (e) {
+    if (e.status === 409 && e.current) {
+      // another tab saved first: show the stored state and say this edit was NOT applied
+      L.annotation_override = e.current;
+      renderLocus();
+      const m = document.querySelector(".ao-msg");
+      if (m) { m.textContent = `NOT saved: changed in another tab (now "${e.current.class || "none"}") — re-apply if needed`; m.className = "ao-msg small err"; }
+    } else { msg.textContent = `save FAILED: ${e.message}`; msg.className = "ao-msg small err"; }
+    setStatus("annotation save failed", "err");
   }
 }
 

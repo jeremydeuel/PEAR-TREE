@@ -126,7 +126,32 @@ class Dataset:
       #  "full_hits":{"L":{...}|None,"R":...}}                         # <P>.bam
     def get_review(self, locus_id) -> dict | None
     def set_review(self, locus_id, verdict, note) -> None   # stored in <results_dir>/.review/<P>.reviews.sqlite (separate file; never deleted by re-prep)
+    # reviewer annotation override -- same reviews.sqlite, table `reviews`, columns ann_class/ann_note/ann_updated
+    def get_annotation(self, locus_id) -> {"class": str, "note": str, "updated": str | None}   # '' / None = never set
+    def set_annotation(self, locus_id, cls, note, expected_updated=<unchecked>) -> dict        # returns the stored state
+    def annotation_classes(self) -> list[str]   # ANNOTATION_CLASSES, then this run's other annotated classes
+    def export_reviews(self) -> list[dict]      # EXPORT_COLUMNS, every locus with a verdict or an annotation
 ```
+
+### Reviewer annotation override (contract)
+- The pipeline's annotation (`<P>.annotated.csv.gz`, somatic xlsx, `.review/<P>.sqlite` cache) is **never** modified;
+  `annotation.class` in the LOCUS JSON and `class` in list rows stay the pipeline values.
+- The override lives in the existing reviews file `<results_dir>/.review/<P>.reviews.sqlite`, table `reviews`
+  (key `locus` = the locus id, e.g. `1:109660358-109660367`), columns `ann_class TEXT NOT NULL DEFAULT ''`,
+  `ann_note TEXT NOT NULL DEFAULT ''`, `ann_updated TEXT` (UTC `YYYY-MM-DDTHH:MM:SS.mmmZ`). Older reviews files gain the
+  columns in place (`ALTER TABLE`) when a Dataset opens them; their rows are untouched.
+- `ann_class == ''` means no override (the note alone may still be set); `cls` and `note` both `''` = clear.
+  It is independent of the verdict: `set_review` never touches `ann_*`, `set_annotation` never touches `verdict/note`.
+- `cls`: any text ≤ 100 chars, whitespace collapsed to single spaces (no tabs/newlines: it goes into a TSV); the
+  dropdown offers `ANNOTATION_CLASSES` (LINE1, ALU, SVA, ERV/LTR, processed_pseudogene, TPRT-related SV,
+  SV (non-TPRT), tandem/small duplication, templated_insertion, microsatellite, artefact, unknown) + the run's
+  other classes + free text. `note` ≤ 5000 chars.
+- Atomic + multi-tab safe: each write is one SQLite `BEGIN IMMEDIATE` transaction (the rollback journal makes it
+  atomic; concurrent writers serialise on the lock, 10 s busy timeout) -- the SQLite equivalent of temp+rename,
+  which would be wrong for a file other connections hold open. `ann_updated` doubles as a version token: with
+  `expected_updated` given and different from the stored value, `StaleAnnotation(current)` is raised and nothing
+  is written (HTTP 409), so a stale tab cannot silently overwrite a newer save.
+- Effective class (tree page `class`, export `class_effective`) = `ann_class` if set, else the pipeline class.
 Note: evidence/reads use LEFT/RIGHT = clipped side of the read, which matches combined `:L` / `:R`
 (LEFT ⇔ `:L` downstream flank, RIGHT ⇔ `:R` upstream flank). Verify this on real data and document it.
 
@@ -138,9 +163,20 @@ Note: evidence/reads use LEFT/RIGHT = clipped side of the read, which matches co
   URLs). A run that is not loaded answers 409, and `/p/<key>/` redirects to `/#open=<key>`.
 - `GET /p/<key>/` → static/index.html (single page app; route by `#/locus/<id>` and `#/list`)
 - `GET /api/meta` → `{"patient","assembly","n_loci","classes":[...],"calls":[...]}`
-- `GET /api/loci?q=&cls=&call=&min_carriers=&reviewed=&sort=&offset=&limit=` → `{"total", "rows":[{"id","class","conclusion","kind","gap","tprt_call","tprt_score","joint_best","n_carriers","element","review"}]}`
+- `GET /api/meta` also carries `"annotation_classes":[...]` (the reviewer-class dropdown)
+- `GET /api/loci?q=&cls=&call=&min_carriers=&reviewed=&sort=&offset=&limit=` → `{"total", "rows":[{"id","class","conclusion","kind","gap","tprt_call","tprt_score","joint_best","n_carriers","element","review","annotation_override"}]}`
+  (`annotation_override` = `{"class","note","updated"}` when a reviewer class is set, else null; `class` stays the
+  pipeline class; `q` also matches the reviewer class/note; `cls` filters on the pipeline class)
 - `GET /api/locus/<id>?<same filters>` → LOCUS JSON below (may take ~1-2 s; cache in memory LRU)
 - `POST /api/review/<id>` body `{"verdict":"TP"|"FP"|"unsure"|"","note":str}` → `{"ok":true}`
+- `POST /api/annotation/<id>` body `{"class":str,"note":str,"base_updated":str|null}` (class+note `""` = clear;
+  `base_updated` = the `annotation_override.updated` the page loaded, omit to skip the check) →
+  `{"ok":true,"annotation_override":{...}}`; 409 `{"ok":false,"error","current":{...}}` when another tab saved
+  in between; 400 on a too-long class/note
+- `GET /api/reviews.tsv` → download `<P>.reviews.tsv`: one row per locus with a verdict or reviewer annotation,
+  columns `locus verdict review_note review_updated class_pipeline element_pipeline conclusion_pipeline
+  tprt_call_pipeline class_reviewer annotation_note annotation_updated class_effective`
+- `GET /api/tree` insertions carry `class` (effective), `class_pipeline`, `class_reviewer` (null if none)
 
 ### LOCUS JSON
 ```jsonc
@@ -151,6 +187,7 @@ Note: evidence/reads use LEFT/RIGHT = clipped side of the read, which matches co
  "annotation": {"class":"...","conclusion":"...", "...": "every annotated.csv column"},
  "genotype": {"n_carriers": 117, "joint_best":"ROOT", "carriers":["PD51635b_lo0001", "..."], "n_colonies": 117},
  "review": {"verdict":"","note":""},
+ "annotation_override": {"class":"","note":"","updated":null},   // reviewer annotation; "annotation" stays the pipeline's
  "view400": {"contig":"chr5","start":65714,"end":66114,"seq":"ACGT...(400)",
    "highlights":[{"start":65900,"end":65928,"type":"TSD"|"DELETION"|"BREAKPOINT","label":"TSD 28 bp"}],
    "rmsk":[ ...rmsk dicts... ],

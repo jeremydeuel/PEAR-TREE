@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from insertion_review.data import Dataset, parse_locus_id, verify_sides  # noqa: E402
+from insertion_review.data import Dataset, StaleAnnotation, parse_locus_id, verify_sides  # noqa: E402
 
 PD51635 = Path("/Users/jeremy/Documents/hsc_results/PD51635")
 PD37580 = Path("/Users/jeremy/Documents/hsc_results/PD37580")
@@ -158,6 +158,62 @@ def test_fixture():
         except ValueError:
             pass
         assert (d / ".review" / "PDTEST.reviews.sqlite").exists()
+
+        # reviewer annotation override: same reviews file, independent of the verdict
+        ds2.set_review("chr1:1000-1010", "unsure", "looks odd")
+        assert ds2.get_annotation("chr1:1000-1010") == {"class": "", "note": "", "updated": None}
+        cur = ds2.set_annotation("chr1:1000-1010", "TPRT-related SV", "template switch", expected_updated=None)
+        assert cur["class"] == "TPRT-related SV" and cur["updated"].endswith("Z")
+        assert ds2.get_review("chr1:1000-1010")["verdict"] == "unsure"            # verdict untouched
+        assert ds2.get("chr1:1000-1010")["annotation"]["class"] == "LINE1"           # pipeline untouched
+        row = [r for r in ds2.list_loci()[1] if r["id"] == "chr1:1000-1010"][0]
+        assert row["class"] == "LINE1" and row["annotation_override"]["class"] == "TPRT-related SV"
+        assert ds2.list_loci(q="tprt-related")[0] == 1 and ds2.list_loci(q="template switch")[0] == 1
+        assert [r for r in ds2.list_loci()[1] if r["id"] == "chr1:2000-1995"][0]["annotation_override"] is None
+        # a stale tab (old version token) is refused and learns the stored state
+        try:
+            ds2.set_annotation("chr1:1000-1010", "LINE1", "", expected_updated=None)
+            raise AssertionError("expected StaleAnnotation")
+        except StaleAnnotation as e:
+            assert e.current["class"] == "TPRT-related SV"
+        cur = ds2.set_annotation("chr1:1000-1010", "my  free\ttext class", "", expected_updated=cur["updated"])
+        assert cur["class"] == "my free text class"                                 # whitespace normalised
+        ex = ds2.export_reviews()
+        assert [e["locus"] for e in ex] == ["chr1:1000-1010"] and set(ex[0]) == set(Dataset.EXPORT_COLUMNS)
+        assert ex[0]["class_pipeline"] == "LINE1" and ex[0]["class_reviewer"] == "my free text class"
+        assert ex[0]["class_effective"] == "my free text class" and ex[0]["verdict"] == "unsure"
+        assert ds2.reviews()[0]["ann_class"] == "my free text class"
+        assert ds2.annotation_classes()[:2] == ["LINE1", "ALU"] and "TPRT-related SV" in ds2.annotation_classes()
+        ds3 = Dataset(d, rebuild=True)                                             # survives a re-prep
+        assert ds3.get_annotation("chr1:1000-1010")["class"] == "my free text class"
+        ds3.set_annotation("chr1:1000-1010", "", "")                               # clear
+        assert ds3.get_annotation("chr1:1000-1010")["class"] == ""
+        assert all(r["annotation_override"] is None for r in ds3.list_loci()[1])
+        assert ds3.get_review("chr1:1000-1010")["note"] == "looks odd"
+        try:
+            ds3.set_annotation("chr1:1000-1010", "x" * 101, "")
+            raise AssertionError("expected ValueError")
+        except ValueError:
+            pass
+
+
+def test_review_migration():
+    """A reviews file from before the annotation override gains the ann_* columns, rows intact."""
+    import sqlite3
+    with tempfile.TemporaryDirectory() as td:
+        d = make_fixture(Path(td))
+        (d / ".review").mkdir()
+        con = sqlite3.connect(str(d / ".review" / "PDTEST.reviews.sqlite"))
+        con.execute("CREATE TABLE reviews (locus TEXT PRIMARY KEY, verdict TEXT NOT NULL DEFAULT '', "
+                    "note TEXT NOT NULL DEFAULT '', updated TEXT)")
+        con.execute("INSERT INTO reviews VALUES ('chr1:2000-1995', 'TP', 'old', '2026-10-01 10:00:00')")
+        con.commit()
+        con.close()
+        ds = Dataset(d)
+        assert ds.get_review("chr1:2000-1995")["note"] == "old"
+        assert ds.get_annotation("chr1:2000-1995") == {"class": "", "note": "", "updated": None}
+        ds.set_annotation("chr1:2000-1995", "artefact", "")
+        assert ds.list_loci(reviewed="TP")[1][0]["annotation_override"]["class"] == "artefact"
 
 
 def test_pd51635():

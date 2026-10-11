@@ -13,7 +13,10 @@ Then open http://127.0.0.1:5055/: the patient list (every dir under `--root`, de
 `<P>.combined.txt.gz`; a nested `X/<P>/` run is listed as `X`, e.g. `PD45886_foldback2`). A run loads on
 first open (`--open KEY ...` loads some at startup) and is served at `/p/<KEY>/`. Its first load builds
 `<results>/.review/<P>.sqlite` (~30 s for PD51635, ~1 min for PD56961). Reviews (TP/FP/unsure + note) go to `<results>/.review/<P>.reviews.sqlite`,
-which a rebuild never touches. Keys: j/k or ←/→ = prev/next, 1/2/3 = TP/FP/unsure, 0 = clear, n = note,
+which a rebuild never touches; the same file holds the reviewer annotation override (a class from the dropdown or
+free text, plus a note) set in the locus header next to the read-only pipeline class. Overrides show as a dashed
+`✎` pill (pipeline class struck through) in the list, header and tree; the nav `export` link downloads
+`api/reviews.tsv` with pipeline and reviewer columns side by side. Pipeline output files are never modified. Keys: j/k or ←/→ = prev/next, 1/2/3 = TP/FP/unsure, 0 = clear, n = note,
 l = list, ? = help. `?fixture=1` renders a mock locus without a backend.
 
 References (hs1): `/Users/jeremy/Documents/insertion_review_refs/` holds hs1.2bit, hg38ToHs1 chain,

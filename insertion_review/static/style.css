@@ -75,7 +75,7 @@ h3 { font-size: 12.5px; margin: 0 0 6px; }
 .errbox h2 { color: var(--bad); }
 
 /* ---- header */
-.headcard { position: sticky; top: var(--topbar-h, 37px); z-index: 10; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; }
+.headcard { position: sticky; top: var(--topbar-h, 37px); z-index: 10; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 16px; }
 .headcard .toc { grid-column: 1 / -1; display: flex; gap: 12px; font-size: 11.5px; border-top: 1px solid var(--line2); padding-top: 4px; }
 .lhead-row1 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .lhead h1 { font: 600 17px var(--mono); margin: 0; }
@@ -113,6 +113,14 @@ details.carriers summary { cursor: pointer; color: var(--muted); font-size: 11.5
 .rv-un.on { background: var(--warn); color: #fff; border-color: var(--warn); }
 .rv-clear { font-weight: 400; color: var(--muted); }
 .review textarea { width: 100%; resize: vertical; min-height: 34px; font-size: 12px; }
+/* ---- reviewer annotation override (pipeline class stays visible, read-only) */
+.annot-ov { display: grid; gap: 4px; align-content: start; min-width: 280px; }
+.annot-ov .ao-pipe { font-size: 12px; }
+.annot-ov .ao-row { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+.annot-ov select, .annot-ov input[type=text] { font-size: 12px; max-width: 100%; }
+.annot-ov textarea { width: 100%; resize: vertical; min-height: 28px; font-size: 12px; }
+.pill.override { outline: 2px dashed var(--accent); outline-offset: 1px; }
+.orig-cls { text-decoration: line-through; color: var(--muted); font-size: 11px; margin-left: 4px; }
 .verdict.v-TP { background: var(--ok); color: #fff; } .verdict.v-FP { background: var(--bad); color: #fff; } .verdict.v-unsure { background: var(--warn); color: #fff; }
 
 /* ---- 400 bp sequence view */

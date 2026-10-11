@@ -148,7 +148,7 @@ function treeSvg(T, ins, { width, clado, labels, onOpen }) {
       const f = (i + 1) / (list.length + 1);
       const cx = xb - xa > 14 ? xa + (xb - xa) * f : xb - 4 - i * 9;
       const cls = `ins-mk el-fill-${elementKey(d.class)} v-${d.verdict}${d.monophyletic ? "" : " nonmono"}`;
-      const tip = `${d.id} · ${d.verdict}${d.note ? " — " + d.note : ""}\n${d.class || "?"} · ${d.conclusion || ""}\n` +
+      const tip = `${d.id} · ${d.verdict}${d.note ? " — " + d.note : ""}\n${d.class || "?"}${d.class_reviewer ? ` (reviewer; pipeline ${d.class_pipeline || "?"})` : ""} · ${d.conclusion || ""}\n` +
         `${d.n_carriers} carrier(s) (${d.carriers_source})${d.monophyletic ? "" : ` · NOT monophyletic: clade also has ${d.extra.length} non-carrier tip(s)`}` +
         `${d.in_tp53_clade?.length ? "\ninside TP53 clade: " + d.in_tp53_clade.join(", ") : ""}\nclick to open`;
       const node = d.verdict === "FP"
@@ -191,7 +191,7 @@ function insertionTable(T, ins, onOpen) {
     h("tbody", {}, ins.map((d) => h("tr", { class: "clickrow", onclick: () => onOpen(d.id) },
       h("td", { class: "mono" }, d.id),
       h("td", {}, h("span", { class: `pill verdict v-${d.verdict}` }, d.verdict)),
-      h("td", {}, d.class ? h("span", { class: `pill cls el-${elementKey(d.class)}` }, d.class) : ""),
+      h("td", {}, d.class ? h("span", { class: `pill cls el-${elementKey(d.class)}${d.class_reviewer ? " override" : ""}`, "data-tip": d.class_reviewer ? `reviewer class; pipeline: ${d.class_pipeline || "?"}` : "" }, d.class_reviewer ? "✎ " : "", d.class) : ""),
       h("td", { class: "concl-cell" }, d.conclusion || ""),
       h("td", {}, d.tier || ""),
       h("td", { class: "mono small" }, d.carriers.length > 6 ? `${d.carriers.length} colonies` : d.carriers.join(", ")),

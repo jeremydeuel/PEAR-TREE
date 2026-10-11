@@ -6,6 +6,7 @@ const cache = new Map();          // key -> Promise<locus>
 let fixtureMode = new URLSearchParams(location.search).has("fixture");
 let fixture = null, fakeRows = null;
 const fakeReviews = new Map();
+const fakeAnnotations = new Map(); // fixture mode only: id -> {class, note, updated} (not persisted)
 
 export const isFixture = () => fixtureMode;
 
@@ -78,7 +79,8 @@ async function loadFixture() {
 }
 function fakeFilter(f) {
   const q = (f.q || "").toLowerCase();
-  let rows = fakeRows.map((r) => ({ ...r, review: fakeReviews.get(r.id) || null }));
+  let rows = fakeRows.map((r) => ({ ...r, review: fakeReviews.get(r.id) || null,
+    annotation_override: fakeAnnotations.get(r.id)?.class ? fakeAnnotations.get(r.id) : null }));
   if (q) rows = rows.filter((r) => (r.id + " " + r.conclusion + " " + r.element).toLowerCase().includes(q));
   if (f.cls) rows = rows.filter((r) => r.class === f.cls);
   if (f.call) rows = rows.filter((r) => r.tprt_call === f.call);
@@ -140,6 +142,7 @@ async function fetchLocus(id, f) {
     L.prev_id = i > 0 ? rows[i - 1].id : null;
     L.next_id = i >= 0 && i < rows.length - 1 ? rows[i + 1].id : null;
     L.review = fakeReviews.get(id) || { verdict: "", note: "" };
+    L.annotation_override = fakeAnnotations.get(id) || { class: "", note: "", updated: null };
     if (row) fixtureVariant(L, row, i);
     return L;
   }
@@ -181,4 +184,26 @@ export async function postReview(id, verdict, note) {
   });
   patchCache(id, review);
   return r;
+}
+
+/** Reviewer annotation override (class + note; both "" clears). baseUpdated = the "updated" the page
+ *  loaded: the server answers 409 (err.status) with err.current when another tab saved in between. */
+export async function postAnnotation(id, cls, note, baseUpdated) {
+  let cur;
+  if (fixtureMode) {
+    await sleep(120);
+    cur = { class: cls, note, updated: new Date().toISOString() };
+    fakeAnnotations.set(id, cur);
+  } else {
+    const r = await fetch(`api/annotation/${encodeURIComponent(id)}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ class: cls, note, base_updated: baseUpdated ?? null }),
+    });
+    let j = {};
+    try { j = await r.json(); } catch { /* not json */ }
+    if (!r.ok) throw Object.assign(new Error(`${r.status}: ${j.error || r.statusText}`), { status: r.status, current: j.current });
+    cur = j.annotation_override;
+  }
+  for (const [k, p] of cache) if (k.startsWith(id + "?")) cache.set(k, p.then((L) => ({ ...L, annotation_override: cur })));
+  return cur;
 }

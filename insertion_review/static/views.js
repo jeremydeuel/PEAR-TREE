@@ -19,6 +19,7 @@ export function header(L, meta) {
   const d = L.discovery || {}, lift = L.lift, a = L.annotation || {}, gt = L.genotype || {};
   const so = L.somatic || null;      // row of <P>.somatic.xlsx
   const cls = a.class || so?.element_class || "?";
+  const ov = L.annotation_override?.class || "";      // reviewer annotation override (reviews sqlite)
   const call = a.tprt_call || so?.tprt_call || null;
   const liftTxt = !lift ? na("no hs1 lift")
     : h("span", {},
@@ -33,7 +34,9 @@ export function header(L, meta) {
       h("h1", {}, L.id || "?", " ", copyBtn(L.id || "")),
       h("span", { class: "muted" }, `${L.patient || meta?.patient || ""}`),
       isNum(L.index) && isNum(L.total) ? h("span", { class: "muted" }, `#${fmtInt(L.index + 1)} / ${fmtInt(L.total)}`) : null,
-      h("span", { class: `pill cls el-${elementKey(cls)}` }, cls),
+      ov ? h("span", { class: `pill cls el-${elementKey(ov)} override`, "data-tip": `reviewer class (pipeline: ${cls})` }, "✎ ", ov) : null,
+      ov ? h("span", { class: "orig-cls", "data-tip": "pipeline class (read-only)" }, cls)
+        : h("span", { class: `pill cls el-${elementKey(cls)}` }, cls),
       call ? h("span", { class: `pill call call-${call}` }, call, isNum(+a.tprt_score) && a.tprt_score !== "" ? ` ${fmtNum(+a.tprt_score, 1)}` : "") : null,
       h("span", { class: "pill kind" }, kindTxt),
       so ? h("span", { class: `pill tier tier-${so.tier}`, "data-tip": so.tier_note || "row of the somatic xlsx" }, `somatic tier ${so.tier}`, so.tier_note ? ` · ${so.tier_note}` : "") : null,

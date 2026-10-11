@@ -8,7 +8,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from flask import Flask, abort, jsonify, redirect, request, send_from_directory
+from flask import Flask, Response, abort, jsonify, redirect, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
 from . import config
@@ -214,7 +214,8 @@ def create_app(results_root, cfg=config.DEFAULT, prefetch=True, preload=()):
 
     @app.get("/p/<key>/api/meta")
     def meta(key):
-        return jsonify(dict(ready(key).ds.meta(), key=key))
+        ds = ready(key).ds
+        return jsonify(dict(ds.meta(), key=key, annotation_classes=ds.annotation_classes()))
 
     @app.get("/p/<key>/api/loci")
     def loci(key):
@@ -241,6 +242,7 @@ def create_app(results_root, cfg=config.DEFAULT, prefetch=True, preload=()):
         prev_id, next_id, idx, total = ds.neighbours(locus_id, **f)
         obj.update(prev_id=prev_id, next_id=next_id, index=idx, total=total,
                    review=ds.get_review(locus_id) or {"verdict": "", "note": ""},
+                   annotation_override=ds.get_annotation(locus_id),
                    somatic=ds.get_somatic(locus_id))
         obj["timings"] = dict(obj.get("timings", {}), request_ms=round((time.time() - t) * 1000), cached=cached)
         if prefetch and next_id and not cache.has(next_id):
@@ -264,6 +266,36 @@ def create_app(results_root, cfg=config.DEFAULT, prefetch=True, preload=()):
         except ValueError as e:
             return jsonify({"ok": False, "error": str(e)}), 400
         return jsonify({"ok": True})
+
+    @app.post("/p/<key>/api/annotation/<path:locus_id>")
+    def annotation(key, locus_id):
+        """Reviewer annotation override. Body {"class": str, "note": str, "base_updated": str|null}; class
+        and note both '' clears it. base_updated (the "updated" the page loaded) makes a stale tab get 409."""
+        from .data import StaleAnnotation
+        ds = ready(key).ds
+        if not ds.has(locus_id):
+            return jsonify({"error": f"unknown locus {locus_id}"}), 404
+        body = request.get_json(force=True, silent=True) or {}
+        kw = {"expected_updated": body["base_updated"]} if "base_updated" in body else {}
+        try:
+            cur = ds.set_annotation(locus_id, body.get("class", ""), body.get("note", ""), **kw)
+        except StaleAnnotation as e:
+            return jsonify({"ok": False, "error": str(e), "current": e.current}), 409
+        except ValueError as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        return jsonify({"ok": True, "annotation_override": cur})
+
+    @app.get("/p/<key>/api/reviews.tsv")
+    def export_reviews(key):
+        """Verdicts + reviewer annotations with the pipeline columns next to them (TSV download)."""
+        ds = ready(key).ds
+        cols = ds.EXPORT_COLUMNS
+
+        def cell(v):
+            return "" if v is None else str(v).replace("\t", " ").replace("\r", " ").replace("\n", " ")
+        lines = ["\t".join(cols)] + ["\t".join(cell(r[c]) for c in cols) for r in ds.export_reviews()]
+        return Response("\n".join(lines) + "\n", mimetype="text/tab-separated-values",
+                        headers={"Content-Disposition": f'attachment; filename="{ds.patient}.reviews.tsv"'})
 
     @app.get("/p/<key>/<path:name>")
     def patient_files(key, name):

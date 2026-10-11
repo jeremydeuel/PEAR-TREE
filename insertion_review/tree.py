@@ -143,7 +143,9 @@ def build(ds, verdicts=("TP",), cfg=config.DEFAULT) -> dict:
                    and tipsets[p["node"]] <= tipsets[t["node"]]]
         ins.append({"id": lid, "verdict": rv["verdict"], "note": rv["note"], "carriers": carriers,
                     "carriers_source": src, "n_carriers": len(carriers),
-                    "class": a.get("class") or so.get("element_class"),
+                    "class": rv.get("ann_class") or a.get("class") or so.get("element_class"),
+                    "class_pipeline": a.get("class") or so.get("element_class"),
+                    "class_reviewer": rv.get("ann_class") or None,
                     "element": a.get("element") or so.get("element"),
                     "conclusion": a.get("conclusion") or so.get("conclusion"),
                     "kind": so.get("kind") or rec.get("kind"), "tier": so.get("tier"),

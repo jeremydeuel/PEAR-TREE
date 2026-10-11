@@ -440,6 +440,42 @@ def build_cache(results_dir, db_path: Path, P: str, src: dict) -> None:
 REVIEW_SCHEMA = """CREATE TABLE IF NOT EXISTS reviews (
   locus TEXT PRIMARY KEY, verdict TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
   updated TEXT)"""
+# reviewer annotation override (added later; migrated in place by ALTER TABLE, old files keep working).
+# ann_class '' = no override; the pipeline's annotation (<P>.annotated.csv.gz) is never modified.
+REVIEW_MIGRATIONS = {"ann_class": "TEXT NOT NULL DEFAULT ''", "ann_note": "TEXT NOT NULL DEFAULT ''",
+                     "ann_updated": "TEXT"}
+# offered first in the reviewer-class dropdown; the run's own annotated classes follow, then free text
+ANNOTATION_CLASSES = ["LINE1", "ALU", "SVA", "ERV/LTR", "processed_pseudogene", "TPRT-related SV",
+                      "SV (non-TPRT)", "tandem/small duplication", "templated_insertion", "microsatellite",
+                      "artefact", "unknown"]
+_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')"     # ms resolution: the multi-tab conflict check compares it
+_UNCHECKED = object()
+
+
+class StaleAnnotation(Exception):
+    """set_annotation(expected_updated=...) lost a race: another tab saved first. .current = stored state."""
+
+    def __init__(self, current):
+        super().__init__("annotation was changed elsewhere (another tab?); reload the locus")
+        self.current = current
+
+
+def _clean_class(v) -> str:
+    v = " ".join(str(v or "").split())          # no tabs/newlines: it goes into the TSV export
+    if len(v) > 100:
+        raise ValueError("reviewer class longer than 100 characters")
+    return v
+
+
+def _migrate_reviews(path) -> None:
+    con = sqlite3.connect(str(path), timeout=10)
+    with con:
+        con.execute(REVIEW_SCHEMA)
+        have = {r[1] for r in con.execute("PRAGMA table_info(reviews)")}
+        for col, decl in REVIEW_MIGRATIONS.items():
+            if col not in have:
+                con.execute(f"ALTER TABLE reviews ADD COLUMN {col} {decl}")
+    con.close()
 
 SORTS = {
     "order": "l.ord",
@@ -534,7 +570,8 @@ class Dataset:
     """Read-only view of one patient results dir (+ the writable reviews file).
 
     list_loci filters (all optional, AND-ed):
-      q            substring (case-insensitive) of id, class, conclusion, element or tprt_call
+      q            substring (case-insensitive) of id, class, conclusion, element, tprt_call or the
+                   reviewer annotation (class / note)
       cls          exact annotated ``class``
       call         exact ``tprt_call`` (TPRT, LIKELY_TPRT, UNCERTAIN, ...)
       min_carriers ``n_carriers >= min_carriers`` (annotated joint_n_carriers, else joint n_carriers)
@@ -557,10 +594,7 @@ class Dataset:
             build_cache(self.results_dir, self.db_path, self.patient, self.sources)
         self.somatic_path = self.cache_dir / f"{self.patient}.somatic.sqlite"
         build_somatic(self.results_dir, self.patient, self.somatic_path)
-        rv = sqlite3.connect(str(self.reviews_path))
-        rv.execute(REVIEW_SCHEMA)
-        rv.commit()
-        rv.close()
+        _migrate_reviews(self.reviews_path)
         con = self._con()
         meta = dict(con.execute("SELECT key, value FROM meta"))
         self.assembly = meta["assembly"]
@@ -612,8 +646,9 @@ class Dataset:
             w, a = ["s.locus IS NOT NULL"], []
         if q:
             w.append(f"(l.id LIKE ? OR {_COLS['class']} LIKE ? OR {_COLS['conclusion']} LIKE ? "
-                     f"OR {_COLS['element']} LIKE ? OR {_COLS['tprt_call']} LIKE ?)")
-            a += [f"%{q}%"] * 5
+                     f"OR {_COLS['element']} LIKE ? OR {_COLS['tprt_call']} LIKE ? OR r.ann_class LIKE ? "
+                     "OR r.ann_note LIKE ?)")
+            a += [f"%{q}%"] * 7
         if cls:
             w.append(f"{_COLS['class']} = ?")
             a.append(cls)
@@ -647,13 +682,15 @@ class Dataset:
                          ("class", "conclusion", "kind", "gap", "tprt_call", "tprt_score", "joint_best",
                           "n_carriers", "element"))
         cur = con.execute(
-            f"SELECT l.id, {cols}, s.tier, s.tier_note, r.verdict, r.note {self._FROM} WHERE {where} "
+            f"SELECT l.id, {cols}, s.tier, s.tier_note, r.verdict, r.note, r.ann_class, r.ann_note, r.ann_updated "
+            f"{self._FROM} WHERE {where} "
             f"ORDER BY {order} LIMIT ? OFFSET ?", args + [int(limit), int(offset)])
         rows = []
         for r in cur:
             d = {k: r[k] for k in ("id", "class", "conclusion", "kind", "gap", "tprt_call", "tprt_score",
                                    "joint_best", "n_carriers", "element", "tier", "tier_note")}
             d["review"] = {"verdict": r["verdict"] or "", "note": r["note"] or ""} if r["verdict"] is not None else None
+            d["annotation_override"] = _override(r["ann_class"], r["ann_note"], r["ann_updated"])
             rows.append(d)
         return total, rows
 
@@ -672,11 +709,37 @@ class Dataset:
         return (ids[i - 1] if i > 0 else None, ids[i + 1] if i + 1 < len(ids) else None, i, len(ids))
 
     def reviews(self, verdicts=None) -> list[dict]:
-        """Reviewed loci (verdict in `verdicts`, default any non-empty), oldest first."""
+        """Reviewed loci (verdict in `verdicts`, default any non-empty), oldest first.
+        Each row also carries ``ann_class`` / ``ann_note`` (reviewer annotation, '' = none)."""
         con = self._con()
-        rows = con.execute("SELECT locus, verdict, note, updated FROM rv.reviews WHERE verdict != '' "
-                           "ORDER BY updated").fetchall()
+        rows = con.execute("SELECT locus, verdict, note, updated, ann_class, ann_note FROM rv.reviews "
+                           "WHERE verdict != '' ORDER BY updated").fetchall()
         return [dict(r) for r in rows if not verdicts or r["verdict"] in verdicts]
+
+    EXPORT_COLUMNS = ("locus", "verdict", "review_note", "review_updated", "class_pipeline",
+                      "element_pipeline", "conclusion_pipeline", "tprt_call_pipeline", "class_reviewer",
+                      "annotation_note", "annotation_updated", "class_effective")
+
+    def export_reviews(self) -> list[dict]:
+        """Every locus with a verdict or a reviewer annotation, pipeline AND reviewer columns
+        (EXPORT_COLUMNS), in run order. class_effective = class_reviewer if set, else class_pipeline."""
+        cols = ", ".join(f"{_COLS[k]} AS {k}" for k in ("class", "element", "conclusion", "tprt_call"))
+        rows = self._con().execute(
+            f"SELECT r.locus, r.verdict, r.note, r.updated, r.ann_class, r.ann_note, r.ann_updated, {cols} "
+            "FROM rv.reviews r LEFT JOIN loci l ON l.id = r.locus LEFT JOIN so.somatic s ON s.locus = r.locus "
+            "WHERE r.verdict != '' OR r.ann_class != '' OR r.ann_note != '' "
+            "ORDER BY l.ord IS NULL, l.ord, r.locus").fetchall()
+        return [{"locus": r["locus"], "verdict": r["verdict"], "review_note": r["note"],
+                 "review_updated": r["updated"], "class_pipeline": r["class"], "element_pipeline": r["element"],
+                 "conclusion_pipeline": r["conclusion"], "tprt_call_pipeline": r["tprt_call"],
+                 "class_reviewer": r["ann_class"], "annotation_note": r["ann_note"],
+                 "annotation_updated": r["ann_updated"] if (r["ann_class"] or r["ann_note"]) else None,
+                 "class_effective": r["ann_class"] or r["class"]} for r in rows]
+
+    def annotation_classes(self) -> list[str]:
+        """Reviewer-class dropdown: ANNOTATION_CLASSES, then this run's other annotated classes."""
+        seen = {c.lower() for c in ANNOTATION_CLASSES}
+        return ANNOTATION_CLASSES + [c for c in self.meta()["classes"] if c.lower() not in seen]
 
     def get_somatic(self, locus_id) -> dict | None:
         """The locus's row of <P>.somatic.xlsx (all columns), or None."""
@@ -725,6 +788,44 @@ class Dataset:
                                 (locus_id,)).fetchone()
         return {"verdict": r[0], "note": r[1], "updated": r[2]} if r else None
 
+    def get_annotation(self, locus_id) -> dict:
+        """Reviewer annotation {"class","note","updated"}; class/note '' and updated None when never set.
+        ``updated`` is also the version token for set_annotation(expected_updated=...)."""
+        r = self._con().execute("SELECT ann_class, ann_note, ann_updated FROM rv.reviews WHERE locus=?",
+                                (locus_id,)).fetchone()
+        return {"class": r[0], "note": r[1], "updated": r[2]} if r else {"class": "", "note": "", "updated": None}
+
+    def set_annotation(self, locus_id, cls, note, expected_updated=_UNCHECKED) -> dict:
+        """Set (or, with cls and note both '', clear) the reviewer annotation; never touches the verdict.
+        One IMMEDIATE transaction (atomic; concurrent writers serialise on the SQLite lock). When
+        ``expected_updated`` is given and the stored ``updated`` differs, raises StaleAnnotation."""
+        cls, note = _clean_class(cls), str(note or "").strip()
+        if len(note) > 5000:
+            raise ValueError("annotation note longer than 5000 characters")
+        con = sqlite3.connect(str(self.reviews_path), timeout=10, isolation_level=None)
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            r = con.execute("SELECT ann_class, ann_note, ann_updated FROM reviews WHERE locus=?",
+                            (locus_id,)).fetchone()
+            cur = {"class": r[0], "note": r[1], "updated": r[2]} if r else {"class": "", "note": "", "updated": None}
+            if expected_updated is not _UNCHECKED and (expected_updated or None) != cur["updated"]:
+                con.execute("ROLLBACK")
+                raise StaleAnnotation(cur)
+            con.execute(
+                f"INSERT INTO reviews(locus, ann_class, ann_note, ann_updated) VALUES (?,?,?,{_NOW}) "
+                "ON CONFLICT(locus) DO UPDATE SET ann_class=excluded.ann_class, ann_note=excluded.ann_note, "
+                "ann_updated=excluded.ann_updated", (locus_id, cls, note))
+            new = con.execute("SELECT ann_class, ann_note, ann_updated FROM reviews WHERE locus=?",
+                              (locus_id,)).fetchone()
+            con.execute("COMMIT")
+        except BaseException:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise
+        finally:
+            con.close()
+        return {"class": new[0], "note": new[1], "updated": new[2]}
+
     def set_review(self, locus_id, verdict, note) -> None:
         if verdict not in ("TP", "FP", "unsure", ""):
             raise ValueError(f"bad verdict {verdict!r}")
@@ -735,6 +836,11 @@ class Dataset:
                 "ON CONFLICT(locus) DO UPDATE SET verdict=excluded.verdict, note=excluded.note, "
                 "updated=excluded.updated", (locus_id, verdict, note or ""))
         con.close()
+
+
+def _override(cls, note, updated):
+    """List-row form of the reviewer annotation: None unless a reviewer class is set."""
+    return {"class": cls, "note": note or "", "updated": updated} if cls else None
 
 
 # --------------------------------------------------------------------------- verification
