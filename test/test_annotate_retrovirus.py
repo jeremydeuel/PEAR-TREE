@@ -326,6 +326,78 @@ def test_motif_detector_takes_precedence_over_the_panel():
     assert _cls(c) == "PROVIRUS_LTR", c
 
 
+# --- REAL DATA: the one locus the built panel claims in all of PD49229 --------------------
+# Running the real 9-virus panel over all 119,718 junction pairs of PD49229.combined.txt.gz
+# changed exactly ONE locus (everything else byte-identical, including all 214 PROVIRUS_LTR
+# calls). This is it, verbatim from the combined evidence. Its hallmarks are textbook:
+#   left  clip ends ...CCCCTACA  -> anchors the HML-2 3' LTR terminus (83 bp, 4 mm, 95.2%)
+#   right clip starts GTGGGGAAAAGC -> anchors the 5' terminus (85 bp, 4 mm, 95.3%), the missing
+#         leading T absorbed by terminus_tol
+#   same orientation, opposite termini, 6 bp TSD (title 44313656-44313662)
+# so the two junctions read ...CA | TSD | (T)G..., the integrated-provirus signature.
+# It is NOT in PD49229's somatic table and was never reviewed, which is what a GERMLINE
+# polymorphic HML-2 insertion should look like (HML-2 insertional polymorphisms are common;
+# K113 itself sits at ~30% population frequency). Kept as a fixture because it is a real
+# junction, not a synthetic one -- but note it is unvalidated: nothing here proves it is a true
+# insertion rather than a reference-HERV-K artefact at that locus.
+PD49229_HERVK_TITLE = "12:44313656-44313662"
+PD49229_HERVK_L = (
+    "tttaatttgtctctgtgtcttgtttctttttcttttccaaatctctcgtcccaccttacgagaaacacccacaggtgtgtagggg"
+    "caacccacccctaca"
+    "GTGGTTTTGATTTTCATGTTCTTTCTTTTGGTGACTTTATTCTCAAGAATTGACTGATCAGGTCTAAATTGATGCAATTCGTATT"
+    "TATATCTCTAGGTCCAGCATCACTCATGATATTTTCATCTCTCTTTAGGACCCCATCA")
+PD49229_HERVK_R = (
+    "CCTCCACACTGACACAGTGGCAGCACCATTTTTTATTCTCATCAGTAGTGTGTAAGGATTCCAGTTTCTCCACATCCTTTCCAAC"
+    "ACTTTTTGTTGTTGTTGTTAATTGCCATTCTGACAGGTGTGAGGTGATATCTCATTGTGGTT"
+    "gtggggaaaagcgagagagatcagattgttactgtgtctgtgtagaaagaagtagacataggagactccaatatgttatctacta")
+
+
+def _real_panel():
+    """The panel built from the real GenBank records, or None when it has not been built (the
+    repo may ship it; a fresh checkout that has not run the builder will not have it)."""
+    return RV.load_panel("resources/rte_library/retrovirus_panel.fa",
+                         seed=RV.DEFAULTS["seed"], repo_root=REPO)
+
+
+def test_real_pd49229_hervk_locus():
+    """Regression on real sequence, with the real panel. Skipped when the panel is absent."""
+    panel = _real_panel()
+    if panel is None:
+        print("   (skipped: resources/rte_library/retrovirus_panel.fa not built)")
+        return
+    ins = _make(PD49229_HERVK_TITLE, PD49229_HERVK_L, PD49229_HERVK_R, panel=panel)
+    c = ins.conclusion()
+    assert _cls(c) == "HERVK_HML2", c
+    assert c.startswith("HERV-K HML-2 unnamed ("), c
+    assert "both junctions" in c and "TSD 6 bp" in c, c
+    # and it must stay unnamed: see test_named_proviruses_are_identical_over_a_short_clip
+    assert "copies indistinguishable here" in c, c
+
+
+def test_named_proviruses_are_identical_over_a_short_clip():
+    """WHY a named K108/K113/K103 call is expected to be vanishingly rare, measured on the real
+    records rather than asserted: the first 100 bp of all three proviruses are 100% IDENTICAL to
+    one another, and they only reach ~98.6% identity overall. A terminus-anchored clip shorter
+    than ~200 bp therefore carries NO information that could separate them -- which is a
+    property of the sequences, not a limitation of the matcher -- and the naming rule
+    (>= 99% identity AND >= 2 fewer mismatches than every other HML-2 record) correctly cannot
+    fire. Short-read clips are ~30-150 bp, so in practice naming needs a long/assembled clip."""
+    panel = _real_panel()
+    if panel is None:
+        print("   (skipped: resources/rte_library/retrovirus_panel.fa not built)")
+        return
+    seqs = {r.id: r.seq for r in panel.records if not r.is_solo_ltr
+            and r.id.startswith("HERVK-")}
+    if len(seqs) < 3:
+        print("   (skipped: fewer than 3 HERV-K records in the panel)")
+        return
+    import itertools
+    for a, b in itertools.combinations(sorted(seqs), 2):
+        x, y = seqs[a][:100], seqs[b][:100]
+        assert x == y, f"{a} vs {b} differ within the first 100 bp -- naming may now be possible " \
+                       f"from a short clip, so revisit name_min_mismatch_margin"
+
+
 def test_channel_is_inert_without_a_panel():
     """The whole point of the default: with no panel configured, every conclusion is exactly
     what it was before this feature existed."""

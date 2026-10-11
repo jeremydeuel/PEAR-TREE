@@ -18,9 +18,22 @@
 #               belt-and-braces: two accessions in the first draft of this file were not even
 #               retroviruses (a fish 16S rRNA and a mollusc COI gene), and a DEFINITION check
 #               catches that class of error mechanically instead of trusting the table.
-#   verify      yes = accession and/or TSD still unchecked against the primary source. The
-#               builder refuses to write the panel while any row says yes, unless
-#               --accept-unverified is passed.
+#   verify      yes = this row's ACCESSION / RECORD SHAPE is still unchecked against the fetched
+#               record. The builder refuses to write the panel while any row says yes, unless
+#               --accept-unverified is passed. It does NOT cover the TSD, whose provenance is
+#               carried separately by tsd_source -- a row can be verify=no and still have a
+#               merely genus-inferred TSD.
+#
+# VERIFICATION RECORD (2026-10-11). All nine rows checked against the fetched GenBank records
+# themselves, not against a secondary claim. Every record: (a) DEFINITION names the expected
+# virus (the `expect` check, which the builder enforces on every build), (b) length matches the
+# published figure, (c) LTR geometry matches the coordinates noted per row -- 8 of 9, HTLV-4
+# carrying no LTR annotation at all, and (d) the trimmed provirus begins 5'-TG and ends CA-3',
+# the invariant integrated-provirus signature, 9 of 9. (d) is the informative one for HTLV-4:
+# it has no LTR features so the whole record is used, and TG..CA says that record is
+# nonetheless provirus-shaped rather than a genome/RNA-form record.
+# NOT covered by any of the above, and still open: whether each is the right ISOLATE for a
+# given cohort, and the TSD values marked tsd_source=genus.
 #   desc        free text
 #
 # HERV-K(HML-2) NAMING -- READ BEFORE EDITING A HERV-K ROW. Three incompatible namespaces are
@@ -70,11 +83,11 @@
 #
 #id	accession	kind	tsd	tsd_source	expect	verify	desc
 HIV-1	K03455	exogenous	5	measured	immunodeficiency virus type 1	no	HIV-1 HXB2 (subtype B prototype), 9719 bp, LTRs 1-634 / 9086-9719
-HIV-2	NC_001722.1	exogenous	5	genus	immunodeficiency virus 2	yes	HIV-2 isolate BEN (RefSeq of M30502); ROD M15390 has truncated LTRs
+HIV-2	NC_001722.1	exogenous	5	genus	immunodeficiency virus 2	no	HIV-2 isolate BEN (RefSeq of M30502); ROD M15390 has truncated LTRs
 HTLV-1	J02029	exogenous	4-6	measured	T-cell lymphotropic virus type I	no	HTLV-1 ATK prototype provirus, 9068 bp, retains host flank
-HTLV-2	M10060	exogenous	4-6	genus	T-lymphotropic virus 2	yes	HTLV-2, 8952 bp, LTRs 1-763 / 8190-8952
-HTLV-3	DQ462191	exogenous	?	genus	T-lymphotropic virus 3	yes	HTLV-3 strain Pyl 43, 8553 bp, LTRs 1-695 / 7859-8553
-HTLV-4	EF488483	exogenous	?	genus	T-lymphotropic virus 4	yes	HTLV-4 strain 1863LE, 8791 bp, NO LTR annotation in the record
-HERVK-K113	AY037928	hervk	5-6	measured	endogenous retrovirus K113	yes	HML-2 K113, 19p12, unfixed/polymorphic, 9472 bp, LTRs 1-968 / 8504-9472
-HERVK-K108	AF164614	hervk	5-6	measured	endogenous retrovirus HERV-K108	yes	HML-2 K108 / ERVK-6, 7p22.1, 9472 bp, LTRs 1-968 / 8504-9472
-HERVK-K103	AF164611	hervk	5-6	measured	endogenous retrovirus HERV-K103	yes	HML-2 K103, 10p12.1, type 1 (292 bp pol/env deletion), 9181 bp
+HTLV-2	M10060	exogenous	4-6	genus	T-lymphotropic virus 2	no	HTLV-2, 8952 bp, LTRs 1-763 / 8190-8952
+HTLV-3	DQ462191	exogenous	?	genus	T-lymphotropic virus 3	no	HTLV-3 strain Pyl 43, 8553 bp, LTRs 1-695 / 7859-8553
+HTLV-4	EF488483	exogenous	?	genus	T-lymphotropic virus 4	no	HTLV-4 strain 1863LE, 8791 bp, NO LTR annotation; whole record used, TG..CA ok
+HERVK-K113	AY037928	hervk	5-6	measured	endogenous retrovirus K113	no	HML-2 K113, 19p12, unfixed/polymorphic, 9472 bp, LTRs 1-968 / 8504-9472
+HERVK-K108	AF164614	hervk	5-6	measured	endogenous retrovirus HERV-K108	no	HML-2 K108 / ERVK-6, 7p22.1, 9472 bp, LTRs 1-968 / 8504-9472
+HERVK-K103	AF164611	hervk	5-6	measured	endogenous retrovirus HERV-K103	no	HML-2 K103, 10p12.1, type 1 (292 bp pol/env deletion), 9181 bp

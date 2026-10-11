@@ -58,8 +58,16 @@ def read_sources(path=SOURCES):
 
 def parse_genbank(path):
     """(sequence, features, definition) from a GenBank flatfile.
-    features = [(key, location_string)]; definition is the DEFINITION line's text (which may be
-    continued over several lines), used to check the record is what the table claims."""
+
+    features = [(key, location_string, qualifier_text)]. The qualifiers MATTER and an earlier
+    version of this parser ignored them, which made it find zero LTRs in every single record:
+    real records annotate an LTR as `repeat_region <range>` with the identification on the
+    FOLLOWING lines (`/rpt_type=long_terminal_repeat`, sometimes `/note="5' LTR"`), so a parser
+    that only reads the feature's first line sees a bare `1..634` and cannot tell an LTR from
+    any other repeat.
+
+    `definition` is the DEFINITION line's text (possibly continued over several lines), used to
+    check the record is what the sources table claims it is."""
     seq = []
     feats = []
     defn = []
@@ -87,22 +95,53 @@ def parse_genbank(path):
             if in_seq:
                 seq.append(re.sub(r"[^A-Za-z]", "", line))
             elif in_feats:
-                m = _FEAT.match(line.rstrip("\n"))
+                raw = line.rstrip("\n")
+                m = _FEAT.match(raw)
                 if m:
-                    feats.append((m.group(1), m.group(2).strip()))
-    return "".join(seq).upper(), feats, " ".join(defn)
+                    feats.append([m.group(1), m.group(2).strip(), ""])
+                elif feats and raw.startswith(" " * 6):
+                    # a qualifier / wrapped-location continuation line of the current feature
+                    feats[-1][2] += " " + raw.strip()
+    return "".join(seq).upper(), [tuple(f) for f in feats], " ".join(defn)
+
+
+# The machine-readable marker, present in all nine panel records that annotate an LTR at all
+# (and the only one present in the three HERV-K records and HTLV-3, which carry no /note).
+_RPT_LTR = re.compile(r"rpt_type\s*=\s*long_terminal_repeat", re.I)
+# Fallback: a free-text note naming an LTR *as a word*, so "5' LTR" and "atlv proviral 5' ltr"
+# match while "R repeat 5' copy" and "terminal repeat 5' copy" -- the R-region features that sit
+# INSIDE an LTR and would wreck the geometry -- do not.
+_NOTE_LTR = re.compile(r"\bltrs?\b", re.I)
+
+
+def _termini_note(prov):
+    """Does this trimmed provirus look like an INTEGRATED one?
+
+    An integrated retroviral provirus begins 5'-TG and ends CA-3': the invariant CA dinucleotide
+    at each viral DNA end is what integrase's 3'-processing cuts back to, so the integrated form
+    is TG...CA on the top strand. That makes `TG...CA` a free, strong check that the trim landed
+    on the real termini -- exactly what this panel anchors on. It also catches the failure this
+    builder actually had: with the LTR features unparsed, J02029 was left untrimmed and began
+    GG (host flank) instead of TG."""
+    ok5, ok3 = prov[:2] == "TG", prov[-2:] == "CA"
+    if ok5 and ok3:
+        return "[TG..CA ok]"
+    return f"[!! termini {prov[:2]}..{prov[-2:]}, expected TG..CA]"
 
 
 def ltr_spans(feats, seqlen):
-    """1-based inclusive (start, end) of every LTR-like feature, in order. Accepts the several
-    spellings deposited records use for the same thing (LTR, repeat_region /note="LTR", ...)."""
+    """1-based inclusive (start, end) of every LTR feature, in order.
+
+    An LTR is a feature keyed `LTR`, or one keyed `repeat_region` / `misc_feature` whose
+    qualifiers carry /rpt_type=long_terminal_repeat or a note naming an LTR."""
     spans = []
-    for key, loc in feats:
-        if key not in ("LTR", "repeat_region", "misc_feature"):
-            continue
-        if key != "LTR" and "ltr" not in loc.lower():
-            # repeat_region/misc_feature only counts when the location line itself names an LTR;
-            # qualifiers on following lines are not parsed (kept deliberately simple).
+    for key, loc, quals in feats:
+        if key == "LTR":
+            pass
+        elif key in ("repeat_region", "misc_feature") and (
+                _RPT_LTR.search(quals) or _NOTE_LTR.search(quals)):
+            pass
+        else:
             continue
         m = _RANGE.search(loc)
         if not m:
@@ -149,9 +188,11 @@ def build(rows, inputs, out, accept_unverified=False, min_ltr=200, max_ltr=1200)
             p_start, p_end = plausible[0][0], plausible[-1][1]
             ltr5 = plausible[0]
             ltr3 = plausible[-1]
+            prov = seq[p_start - 1:p_end]
             geom = (f"{len(seq)} bp record; LTRs {ltr5[0]}-{ltr5[1]} / {ltr3[0]}-{ltr3[1]}; "
-                    f"provirus {p_start}-{p_end} ({p_end - p_start + 1} bp)")
-            records.append((r["id"], r["accession"], hdr, seq[p_start - 1:p_end]))
+                    f"provirus {p_start}-{p_end} ({p_end - p_start + 1} bp) "
+                    f"{_termini_note(prov)}")
+            records.append((r["id"], r["accession"], hdr, prov))
             records.append((f"{r['id']}-LTR", r["accession"], hdr,
                             seq[ltr5[0] - 1:ltr5[1]]))
         else:
@@ -159,7 +200,8 @@ def build(rows, inputs, out, accept_unverified=False, min_ltr=200, max_ltr=1200)
             # own ends are then the termini, which is right for a record deposited as the
             # integrated provirus and wrong for one with host flank attached -- hence the note.
             geom = (f"{len(seq)} bp record; {len(spans)} LTR-like feature(s), "
-                    f"{len(plausible)} of plausible length -> WHOLE RECORD used as the provirus")
+                    f"{len(plausible)} of plausible length -> WHOLE RECORD used as the provirus "
+                    f"{_termini_note(seq)}")
             problems.append(f"{r['id']}: no LTR pair found in {os.path.basename(gb)}; "
                             f"using the whole {len(seq)} bp record. Check that this accession is "
                             f"the integrated provirus and carries no host flank.")
