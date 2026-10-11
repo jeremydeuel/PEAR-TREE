@@ -84,15 +84,22 @@ def _junctions(provirus, tsd=5, left_bp=60, right_bp=60, contig="chr1", pos=1000
     """A junction pair for an integration of `provirus`, in the combined.txt.gz case encoding.
 
     Coordinate model (tools/rte/hallmarks.py): the LEFT junction string is clip(lower) +
-    reference(UPPER) from L, the RIGHT is reference(UPPER) to R then clip(lower), and a
-    target-site duplication is R - L. So the title is contig:L-R with R - L = tsd.
+    reference(UPPER) from L, the RIGHT is reference(UPPER) to R then clip(lower), and
+    `allele = ref[..R) + INSERT + ref[L..)`, so a target-site duplication is R - L and the title
+    is contig:L-R with R - L = tsd.
 
-    The left clip carries the provirus 5' terminus and the right clip its 3' terminus: the two
-    clips anchor at DIFFERENT termini of the same reference, which is the two-junction
-    integration signature classify() looks for."""
+    Follow that model carefully, because it is the opposite of the intuitive reading: the RIGHT
+    junction read runs ref[..R) into the START of the insert, so the right clip is the provirus
+    5' terminus; the LEFT junction read runs the END of the insert into ref[L..), so the left
+    clip is the provirus 3' terminus. Either way the two clips anchor at DIFFERENT termini of
+    the same reference, which is the two-junction signature classify() looks for -- and because
+    classify() matches both orientations against both termini it is insensitive to this
+    convention, which is deliberate (the fold-back and SPEC-8 gates both shipped bugs from
+    assuming it). _provirus_conclusion()'s motif test is NOT insensitive to it, so getting it
+    right here is what lets the precedence test exercise both detectors."""
     flank = _seq(60, 99)
-    left = provirus[:left_bp].lower() + flank.upper()
-    right = flank.upper() + provirus[-right_bp:].lower()
+    left = provirus[-left_bp:].lower() + flank.upper()     # insert END  -> 3' terminus
+    right = flank.upper() + provirus[:right_bp].lower()    # insert START -> 5' terminus
     title = f"{contig}:{pos}-{pos + tsd}"
     return title, left, right
 
@@ -289,6 +296,34 @@ def test_solo_ltr_only_match_is_labelled():
     c = _conclusion(_make(*_junctions(solo, tsd=6, left_bp=150, right_bp=150), panel=panel))
     assert c.startswith("HERV-K HML-2 HERVK-K103 ("), c
     assert "solo LTR" in c, c
+
+
+def test_motif_detector_takes_precedence_over_the_panel():
+    """PRECEDENCE, pinned. There are two retroviral detectors: _provirus_conclusion() matches
+    hard-coded HIV-1 HXB2 LTR motifs (no reference files, and it reads the U3 state to tell a
+    SIN therapeutic vector from a wild-type provirus), and this panel channel covers what those
+    motifs cannot see (HIV-2, HTLV-1..4, HERV-K naming). For HIV-1 itself the motif detector is
+    cheaper AND more informative, so it must win.
+
+    The ordering is currently a consequence of WHICH function each detector lives in
+    (_conclusion_no_site vs _element_conclusion), which a future edit could silently invert --
+    hence this test. A junction that BOTH detectors can explain must come out as the motif
+    detector's call."""
+    # a "provirus" whose 5' terminus is the real HXB2 U3 start, so the motif detector fires,
+    # and which is also in the panel, so the panel channel would fire too
+    prov = Insertion._LTR_U3_5P + _seq(2000, 77) + Insertion._LTR_U5_3P
+    fa = f">HIV-1|K03455|kind=exogenous|tsd=5|desc=p\n{prov}"
+    panel = RV.Panel(RV.parse_panel(fa), seed=RV.DEFAULTS['seed'])
+    title, left, right = _junctions(prov, tsd=5)
+    # both detectors can see this junction
+    ins_panel_only = _make(title, left, right, panel=panel)
+    assert RV.classify(*Insertion._split_inserts(left, right), 5, panel) is not None, \
+        "panel channel should be able to explain this junction"
+    assert ins_panel_only._provirus_conclusion() is not None, \
+        "motif detector should be able to explain this junction"
+    c = ins_panel_only.conclusion()
+    assert c.startswith("proviral LTR"), f"motif detector must win, got: {c}"
+    assert _cls(c) == "PROVIRUS_LTR", c
 
 
 def test_channel_is_inert_without_a_panel():
