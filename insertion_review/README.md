@@ -1,16 +1,18 @@
 # Insertion review app
 
-Local Flask + vanilla-JS app: one page per insertion of one patient results dir.
+Local Flask + vanilla-JS app: one page per insertion, ONE server for every patient run under a results root.
 The interface contract (files, coordinate and strand conventions, JSON) is in [SPEC.md](SPEC.md).
 
 ```bash
 cd /Users/jeremy/Documents/PEAR_TREE-review
 venv/bin/python -m insertion_review prep-refs
-venv/bin/python -m insertion_review serve --results /Users/jeremy/Documents/hsc_results/PD51635 --port 5055
+venv/bin/python -m insertion_review serve --root /Users/jeremy/Documents/hsc_results --port 5055
 ```
 
-Then open http://127.0.0.1:5055/. The first `serve` on a results dir builds `<results>/.review/<P>.sqlite`
-(~30 s for PD51635). Reviews (TP/FP/unsure + note) go to `<results>/.review/<P>.reviews.sqlite`,
+Then open http://127.0.0.1:5055/: the patient list (every dir under `--root`, depth <= 2, holding a
+`<P>.combined.txt.gz`; a nested `X/<P>/` run is listed as `X`, e.g. `PD45886_foldback2`). A run loads on
+first open (`--open KEY ...` loads some at startup) and is served at `/p/<KEY>/`. Its first load builds
+`<results>/.review/<P>.sqlite` (~30 s for PD51635, ~1 min for PD56961). Reviews (TP/FP/unsure + note) go to `<results>/.review/<P>.reviews.sqlite`,
 which a rebuild never touches. Keys: j/k or ←/→ = prev/next, 1/2/3 = TP/FP/unsure, 0 = clear, n = note,
 l = list, ? = help. `?fixture=1` renders a mock locus without a backend.
 

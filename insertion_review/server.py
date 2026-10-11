@@ -1,4 +1,5 @@
-"""Flask app (SPEC.md "HTTP API"). Local only: binds 127.0.0.1 by default."""
+"""Flask app (SPEC.md "HTTP API"): one server for every patient run under a results root
+(patient list at /, each run at /p/<key>/). Local only: binds 127.0.0.1 by default."""
 from __future__ import annotations
 
 import threading
@@ -7,7 +8,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from flask import Flask, abort, jsonify, request, send_from_directory
+from flask import Flask, abort, jsonify, redirect, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
 from . import config
@@ -58,46 +59,110 @@ def _filters(args) -> dict:
     return f
 
 
-def create_app(results_dir, cfg=config.DEFAULT, warm=True, prefetch=True):
-    from . import align, data, genome, locus, rte
+def find_results(root) -> dict:
+    """Results dirs under root (depth <= 2) -> {key: path}. A dir holding <P>.combined.txt.gz is one
+    patient run; key = its path below root, collapsed to the top folder when that holds one run
+    (hsc_results/PD45886_foldback2/PD45886 -> "PD45886_foldback2")."""
+    root = Path(root).expanduser().resolve()
+    found = {}
+    for d in sorted(p for p in [root, *root.iterdir()] if p.is_dir()):
+        if any(d.glob("*.combined.txt.gz")):
+            found[d.name] = d
+            continue
+        if d == root:
+            continue
+        subs = sorted(s for s in d.iterdir() if s.is_dir() and any(s.glob("*.combined.txt.gz")))
+        for s in subs:
+            found[d.name if len(subs) == 1 else f"{d.name}~{s.name}"] = s
+    return found
 
-    ds = data.Dataset(results_dir)
-    g = genome.Genome(cfg)
-    lib = rte.get_library(cfg.rte_library)
-    if warm:
-        t = time.time()
-        align.warmup()
-        # first lift loads the chain (~4 s); first rmsk/transcripts open the tabix files
-        rows = ds.list_loci(limit=1)[1]
-        if rows:
-            d = ds.get(rows[0]["id"])
-            lf = locus.lift_locus(g, d, ds.assembly)
-            if lf["contig"]:
-                g.rmsk(lf["contig"], lf["start"], lf["start"] + 1)
-                g.transcripts(lf["contig"], lf["start"], lf["start"] + 1)
-        print(f"warm-up (numba, chain, tabix) {time.time() - t:.1f}s", flush=True)
-    builder = locus.LocusBuilder(ds, g, align, lib, cfg)
-    cache = LocusCache(builder)
+
+class Patient:
+    """One results dir: Dataset + LocusBuilder + LRU, built in the background on first open."""
+
+    def __init__(self, key, path):
+        self.key, self.path = key, path
+        self.state, self.error = "idle", None      # idle | loading | ready | error
+        self.ds = self.cache = None
+        self._lock = threading.Lock()
+
+    def start(self, shared, pool):
+        with self._lock:
+            if self.state in ("loading", "ready"):
+                return
+            self.state, self.error = "loading", None
+        pool.submit(self._load, shared)
+
+    def _load(self, shared):
+        from . import data, locus
+        try:
+            ds = data.Dataset(self.path)
+            shared.warm(ds)
+            self.cache = LocusCache(locus.LocusBuilder(ds, shared.genome, shared.align, shared.lib, shared.cfg))
+            self.ds = ds
+            self.state = "ready"
+            print(f"{self.key}: ready ({ds.n_loci:,} loci)", flush=True)
+        except Exception as e:  # noqa: BLE001 - reported on the index page
+            self.state, self.error = "error", f"{type(e).__name__}: {e}"
+            print(f"{self.key}: load failed: {self.error}", flush=True)
+
+    def info(self) -> dict:
+        d = {"key": self.key, "path": str(self.path), "state": self.state, "error": self.error,
+             "prepared": (self.path / ".review").is_dir()}
+        if self.ds is not None:
+            m = self.ds.meta()
+            d.update(patient=m["patient"], assembly=m["assembly"], n_loci=m["n_loci"],
+                     somatic=m["somatic"], reviewed=len(self.ds.reviews()))
+        return d
+
+
+class Shared:
+    """Genome, RTE library and numba kernels: loaded once, used by every patient."""
+
+    def __init__(self, cfg):
+        from . import align, genome, rte
+        self.cfg, self.align = cfg, align
+        self.genome = genome.Genome(cfg)
+        self.lib = rte.get_library(cfg.rte_library)
+        self._warm, self._lock = False, threading.Lock()
+
+    def warm(self, ds):
+        from . import locus
+        with self._lock:
+            if self._warm:
+                return
+            t = time.time()
+            self.align.warmup()
+            # first lift loads the chain (~4 s); first rmsk/transcripts open the tabix files
+            rows = ds.list_loci(limit=1)[1]
+            if rows:
+                lf = locus.lift_locus(self.genome, ds.get(rows[0]["id"]), ds.assembly)
+                if lf["contig"]:
+                    self.genome.rmsk(lf["contig"], lf["start"], lf["start"] + 1)
+                    self.genome.transcripts(lf["contig"], lf["start"], lf["start"] + 1)
+            self._warm = True
+            print(f"warm-up (numba, chain, tabix) {time.time() - t:.1f}s", flush=True)
+
+
+def create_app(results_root, cfg=config.DEFAULT, prefetch=True, preload=()):
+    shared = Shared(cfg)
+    patients = {k: Patient(k, p) for k, p in find_results(results_root).items()}
+    loader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="load")   # one cache build at a time
     pre = ThreadPoolExecutor(max_workers=1, thread_name_prefix="prefetch")
+    for k in preload:
+        if k in patients:
+            patients[k].start(shared, loader)
 
     app = Flask(__name__, static_folder=None)
-    app.config["dataset"] = ds
-    app.config["cache"] = cache
+    app.config["patients"] = patients
 
-    @app.get("/")
-    def index():
-        return send_from_directory(STATIC, "index.html")
-
-    @app.get("/static/<path:name>")
-    def static_files(name):
-        return send_from_directory(STATIC, name)
-
-    @app.get("/<path:name>")
-    def root_files(name):
-        # frontend assets resolve at the root (style.css, app.js, util.js, api.js, tracks.js, views.js)
-        if name.startswith("api/") or not (STATIC / name).is_file():
-            return jsonify({"error": f"not found: /{name}"}), 404
-        return send_from_directory(STATIC, name)
+    def ready(key) -> Patient:
+        pt = patients.get(key)
+        if pt is None:
+            abort(404, description=f"unknown patient {key}")
+        if pt.state != "ready":
+            abort(409, description=f"{key} is {pt.state}; open it from the patient list")
+        return pt
 
     @app.after_request
     def no_cache(resp):
@@ -113,12 +178,47 @@ def create_app(results_dir, cfg=config.DEFAULT, warm=True, prefetch=True):
         app.logger.exception("unhandled error")
         return jsonify({"error": f"{type(e).__name__}: {e}"}), 500
 
-    @app.get("/api/meta")
-    def meta():
-        return jsonify(ds.meta())
+    # ---- patient list
+    @app.get("/")
+    def home():
+        return send_from_directory(STATIC, "home.html")
 
-    @app.get("/api/loci")
-    def loci():
+    @app.get("/static/<path:name>")
+    def static_files(name):
+        return send_from_directory(STATIC, name)
+
+    @app.get("/api/patients")
+    def list_patients():
+        return jsonify([pt.info() for pt in patients.values()])
+
+    @app.post("/api/patients/<key>/open")
+    def open_patient(key):
+        pt = patients.get(key)
+        if pt is None:
+            abort(404, description=f"unknown patient {key}")
+        pt.start(shared, loader)
+        return jsonify(pt.info())
+
+    # ---- one patient, mounted at /p/<key>/ (the frontend uses relative URLs)
+    @app.get("/p/<key>")
+    def patient_slash(key):
+        return redirect(f"/p/{key}/")
+
+    @app.get("/p/<key>/")
+    def index(key):
+        if key not in patients:
+            abort(404, description=f"unknown patient {key}")
+        if patients[key].state != "ready":
+            return redirect(f"/#open={key}")
+        return send_from_directory(STATIC, "index.html")
+
+    @app.get("/p/<key>/api/meta")
+    def meta(key):
+        return jsonify(dict(ready(key).ds.meta(), key=key))
+
+    @app.get("/p/<key>/api/loci")
+    def loci(key):
+        ds = ready(key).ds
         f = _filters(request.args)
         try:
             offset = int(request.args.get("offset", 0))
@@ -128,8 +228,10 @@ def create_app(results_dir, cfg=config.DEFAULT, warm=True, prefetch=True):
         total, rows = ds.list_loci(offset=offset, limit=limit, **f)
         return jsonify({"total": total, "rows": rows})
 
-    @app.get("/api/locus/<path:locus_id>")
-    def get_locus(locus_id):
+    @app.get("/p/<key>/api/locus/<path:locus_id>")
+    def get_locus(key, locus_id):
+        pt = ready(key)
+        ds, cache = pt.ds, pt.cache
         if not ds.has(locus_id):
             return jsonify({"error": f"unknown locus {locus_id}"}), 404
         f = _filters(request.args)
@@ -145,14 +247,15 @@ def create_app(results_dir, cfg=config.DEFAULT, warm=True, prefetch=True):
             pre.submit(_safe, cache.get, next_id)
         return jsonify(obj)
 
-    @app.get("/api/tree")
-    def tree_view():
+    @app.get("/p/<key>/api/tree")
+    def tree_view(key):
         from . import tree
         v = [x for x in (request.args.get("verdicts") or "TP").split(",") if x]
-        return jsonify(tree.build(ds, verdicts=v, cfg=cfg))
+        return jsonify(tree.build(ready(key).ds, verdicts=v, cfg=cfg))
 
-    @app.post("/api/review/<path:locus_id>")
-    def review(locus_id):
+    @app.post("/p/<key>/api/review/<path:locus_id>")
+    def review(key, locus_id):
+        ds = ready(key).ds
         if not ds.has(locus_id):
             return jsonify({"error": f"unknown locus {locus_id}"}), 404
         body = request.get_json(force=True, silent=True) or {}
@@ -161,6 +264,13 @@ def create_app(results_dir, cfg=config.DEFAULT, warm=True, prefetch=True):
         except ValueError as e:
             return jsonify({"ok": False, "error": str(e)}), 400
         return jsonify({"ok": True})
+
+    @app.get("/p/<key>/<path:name>")
+    def patient_files(key, name):
+        # frontend assets resolve next to the page (style.css, app.js, util.js, api.js, ...)
+        if name.startswith("api/") or not (STATIC / name).is_file():
+            return jsonify({"error": f"not found: {name}"}), 404
+        return send_from_directory(STATIC, name)
 
     return app
 
@@ -172,7 +282,7 @@ def _safe(fn, *a):
         print(f"prefetch failed: {e!r}", flush=True)
 
 
-def serve(results_dir, host="127.0.0.1", port=5055):
-    app = create_app(results_dir)
-    print(f"serving {results_dir} on http://{host}:{port}/", flush=True)
+def serve(results_root, host="127.0.0.1", port=5055, preload=()):
+    app = create_app(results_root, preload=preload)
+    print(f"serving {len(app.config['patients'])} patient runs under {results_root} on http://{host}:{port}/", flush=True)
     app.run(host=host, port=port, threaded=True, debug=False)

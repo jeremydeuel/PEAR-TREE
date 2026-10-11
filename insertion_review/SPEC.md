@@ -1,12 +1,12 @@
 # Insertion review app — contract (read this first)
 
-Local-only Flask app: one page per insertion call of ONE patient results dir (e.g.
-`/Users/jeremy/Documents/hsc_results/PD51635`, GRCh38). Run with the worktree venv:
+Local-only Flask app: one page per insertion call; one server for every patient results dir under a
+root (e.g. `/Users/jeremy/Documents/hsc_results`; each run like `.../PD51635`, GRCh38). Run with the worktree venv:
 
 ```
 cd /Users/jeremy/Documents/PEAR_TREE-review
 venv/bin/python -m insertion_review prep-refs                  # once: tabix rmsk + transcripts
-venv/bin/python -m insertion_review serve --results /Users/jeremy/Documents/hsc_results/PD51635 --port 5055
+venv/bin/python -m insertion_review serve --root /Users/jeremy/Documents/hsc_results --port 5055
 ```
 
 Python 3.12 venv at `/Users/jeremy/Documents/PEAR_TREE-review/venv` has: flask, pysam, pyliftover,
@@ -132,7 +132,11 @@ Note: evidence/reads use LEFT/RIGHT = clipped side of the read, which matches co
 
 ## HTTP API (server.py) — what the frontend consumes
 
-- `GET /` → static/index.html (single page app; route by `#/locus/<id>` and `#/list`)
+- `GET /` → static/home.html (patient list); `GET /api/patients` → `[{"key","path","state":"idle"|"loading"|"ready"|"error","error","prepared",+meta when ready}]`;
+  `POST /api/patients/<key>/open` starts loading a run (one at a time, in the background)
+- Each run is mounted at `/p/<key>/`; every route below is relative to it (the frontend only uses relative
+  URLs). A run that is not loaded answers 409, and `/p/<key>/` redirects to `/#open=<key>`.
+- `GET /p/<key>/` → static/index.html (single page app; route by `#/locus/<id>` and `#/list`)
 - `GET /api/meta` → `{"patient","assembly","n_loci","classes":[...],"calls":[...]}`
 - `GET /api/loci?q=&cls=&call=&min_carriers=&reviewed=&sort=&offset=&limit=` → `{"total", "rows":[{"id","class","conclusion","kind","gap","tprt_call","tprt_score","joint_best","n_carriers","element","review"}]}`
 - `GET /api/locus/<id>?<same filters>` → LOCUS JSON below (may take ~1-2 s; cache in memory LRU)

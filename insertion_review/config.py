@@ -18,6 +18,8 @@ class Config:
     rte_library: Path = REPO / "resources" / "rte_library"
     prepared_dir: Path = REFS / "prepared"
     patients_dir: Path = REPO / "patients"            # patients/<organ>/<P>/<P>.tree
+    # the main checkout's patients/ is the one kept current (new donors land there first)
+    extra_patients_dirs: tuple = (Path.home() / "Documents" / "PEAR_TREE" / "patients",)
     tp53_index: Path = Path.home() / "Documents" / "TP53_HSPC_trees" / "index.tsv"
     view400: int = 400
     view40k: int = 40_000

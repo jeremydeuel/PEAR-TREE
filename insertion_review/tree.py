@@ -1,6 +1,6 @@
 """Patient phylogeny with the manually reviewed insertions and the TP53-mutant clades placed on it.
 
-Tree: Newick `<P>.tree` (results dir first, then `<repo>/patients/*/<P>/<P>.tree`); tip names are the
+Tree: Newick `<P>.tree` (results dir first, then `<repo>/patients/*/<P>/<P>.tree`, then the main checkout's patients/); tip names are the
 colony ids used by genotype2 (`p_<colony>` columns of `<P>.joint.tsv`). Branch lengths = SNVs.
 TP53: `~/Documents/TP53_HSPC_trees/index.tsv` rows of the patient (tips listed per variant).
 An insertion is placed on the branch above the MRCA of its carriers (joint.tsv `carriers`, else the
@@ -53,8 +53,11 @@ def find_tree(results_dir, patient, cfg=config.DEFAULT) -> Path | None:
     p = Path(results_dir) / f"{patient}.tree"
     if p.exists():
         return p
-    hits = sorted((cfg.patients_dir).glob(f"*/{patient}/{patient}.tree"))
-    return hits[0] if hits else None
+    for d in (cfg.patients_dir, *cfg.extra_patients_dirs):
+        hits = sorted(d.glob(f"*/{patient}/{patient}.tree"))
+        if hits:
+            return hits[0]
+    return None
 
 
 def tp53_clades(patient, tips: set, cfg=config.DEFAULT) -> list[dict]:

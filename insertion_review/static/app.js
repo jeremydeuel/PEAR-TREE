@@ -55,7 +55,8 @@ function renderNav() {
   const L = state.locus;
   const isLocus = r.view === "locus";
   $nav.replaceChildren(...[
-    h("a", { href: `#/list${api.filterQS(r.filters || {}) ? "?" + api.filterQS(r.filters || {}) : ""}`, class: "brand" }, "insertion review"),
+    h("a", { href: "/", class: "brand", "data-tip": "all patients" }, "insertion review"),
+    h("a", { class: "navlink", href: `#/list${api.filterQS(r.filters || {}) ? "?" + api.filterQS(r.filters || {}) : ""}`, "data-tip": "this patient's loci" }, "loci"),
     h("span", { class: "muted" }, state.meta ? `${state.meta.patient} · ${state.meta.assembly} · ${fmtInt(state.meta.n_loci)} loci` : ""),
     api.isFixture() ? h("span", { class: "pill warn", "data-tip": window.__apiError ? `API error: ${window.__apiError}` : "?fixture=1" }, "FIXTURE MODE") : null,
     activeFilterChips(r.filters || {}),

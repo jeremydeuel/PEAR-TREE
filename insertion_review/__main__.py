@@ -1,6 +1,7 @@
-"""CLI: python -m insertion_review {prep-refs | prep --results DIR | serve --results DIR [--port] [--host]}"""
+"""CLI: python -m insertion_review {prep-refs | prep --results DIR | serve [--root DIR] [--open KEY ...] [--port] [--host]}"""
 import argparse
 import sys
+from pathlib import Path
 
 
 def main(argv=None):
@@ -11,8 +12,10 @@ def main(argv=None):
     p = sub.add_parser("prep", help="build the per-patient SQLite cache")
     p.add_argument("--results", required=True)
     p.add_argument("--force", action="store_true", help="rebuild even if the cache is fresh")
-    p = sub.add_parser("serve", help="run the review web app")
-    p.add_argument("--results", required=True)
+    p = sub.add_parser("serve", help="run the review web app for every patient run under --root")
+    p.add_argument("--root", default=str(Path.home() / "Documents" / "hsc_results"),
+                   help="folder of results dirs (default ~/Documents/hsc_results)")
+    p.add_argument("--open", nargs="*", default=[], metavar="KEY", help="load these runs at startup")
     p.add_argument("--port", type=int, default=5055)
     p.add_argument("--host", default="127.0.0.1")
     a = ap.parse_args(argv)
@@ -26,7 +29,7 @@ def main(argv=None):
         print(f"{ds.patient} ({ds.assembly}): {ds.n_loci:,} reviewable loci; cache {ds.db_path}")
     elif a.cmd == "serve":
         from .server import serve
-        serve(a.results, host=a.host, port=a.port)
+        serve(a.root, host=a.host, port=a.port, preload=a.open)
     return 0
 
 
