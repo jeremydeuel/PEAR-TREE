@@ -189,6 +189,9 @@ def create_app(results_root, cfg=config.DEFAULT, prefetch=True, preload=()):
 
     @app.get("/api/patients")
     def list_patients():
+        # rescan so runs copied in after startup appear without a restart
+        for k, p in find_results(results_root).items():
+            patients.setdefault(k, Patient(k, p))
         return jsonify([pt.info() for pt in patients.values()])
 
     @app.post("/api/patients/<key>/open")
