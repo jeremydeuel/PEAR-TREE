@@ -149,7 +149,8 @@ def create_app(results_root, cfg=config.DEFAULT, prefetch=True, preload=()):
     patients = {k: Patient(k, p) for k, p in find_results(results_root).items()}
     loader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="load")   # one cache build at a time
     pre = ThreadPoolExecutor(max_workers=1, thread_name_prefix="prefetch")
-    for k in preload:
+    open_all = "all" in preload             # --open all: every run now, and runs copied in later
+    for k in (patients if open_all else preload):
         if k in patients:
             patients[k].start(shared, loader)
 
@@ -191,7 +192,10 @@ def create_app(results_root, cfg=config.DEFAULT, prefetch=True, preload=()):
     def list_patients():
         # rescan so runs copied in after startup appear without a restart
         for k, p in find_results(results_root).items():
-            patients.setdefault(k, Patient(k, p))
+            if k not in patients:
+                patients[k] = Patient(k, p)
+                if open_all:
+                    patients[k].start(shared, loader)
         return jsonify([pt.info() for pt in patients.values()])
 
     @app.post("/api/patients/<key>/open")

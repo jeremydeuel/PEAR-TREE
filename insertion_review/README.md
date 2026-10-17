@@ -11,7 +11,7 @@ venv/bin/python -m insertion_review serve --root /Users/jeremy/Documents/hsc_res
 
 Then open http://127.0.0.1:5055/: the patient list (every dir under `--root`, depth <= 2, holding a
 `<P>.combined.txt.gz`; a nested `X/<P>/` run is listed as `X`, e.g. `PD45886_foldback2`). A run loads on
-first open (`--open KEY ...` loads some at startup) and is served at `/p/<KEY>/`. Its first load builds
+first open (`--open KEY ...` loads some at startup, `--open all` every run, including ones copied in later) and is served at `/p/<KEY>/`. Its first load builds
 `<results>/.review/<P>.sqlite` (~30 s for PD51635, ~1 min for PD56961). Reviews (TP/FP/unsure + note) go to `<results>/.review/<P>.reviews.sqlite`,
 which a rebuild never touches; the same file holds the reviewer annotation override (a class from the dropdown or
 free text, plus a note) set in the locus header next to the read-only pipeline class. Overrides show as a dashed

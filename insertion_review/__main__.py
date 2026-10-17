@@ -1,4 +1,4 @@
-"""CLI: python -m insertion_review {prep-refs | prep --results DIR | serve [--root DIR] [--open KEY ...] [--port] [--host]}"""
+"""CLI: python -m insertion_review {prep-refs | prep --results DIR | serve [--root DIR] [--open KEY ...|all] [--port] [--host]}"""
 import argparse
 import sys
 from pathlib import Path
@@ -15,7 +15,7 @@ def main(argv=None):
     p = sub.add_parser("serve", help="run the review web app for every patient run under --root")
     p.add_argument("--root", default=str(Path.home() / "Documents" / "hsc_results"),
                    help="folder of results dirs (default ~/Documents/hsc_results)")
-    p.add_argument("--open", nargs="*", default=[], metavar="KEY", help="load these runs at startup")
+    p.add_argument("--open", nargs="*", default=[], metavar="KEY", help="load these runs at startup ('all' = every run, including ones copied in later)")
     p.add_argument("--port", type=int, default=5055)
     p.add_argument("--host", default="127.0.0.1")
     a = ap.parse_args(argv)

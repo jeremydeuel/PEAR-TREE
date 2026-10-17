@@ -28,6 +28,7 @@ Reads (``reads.fa.gz``) are allele-forward = discovery + strand.
 """
 from __future__ import annotations
 
+import fcntl
 import gzip
 import json
 import math
@@ -590,11 +591,15 @@ class Dataset:
         self.reviews_path = self.cache_dir / f"{self.patient}.reviews.sqlite"
         self.sources = _sources(self.results_dir, self.patient)
         self._local = threading.local()
-        if rebuild or not self._fresh():
-            build_cache(self.results_dir, self.db_path, self.patient, self.sources)
         self.somatic_path = self.cache_dir / f"{self.patient}.somatic.sqlite"
-        build_somatic(self.results_dir, self.patient, self.somatic_path)
-        _migrate_reviews(self.reviews_path)
+        # one builder per cache dir across processes (a `prep` and a server, or two servers on one
+        # root): the second waits, then finds the cache fresh instead of racing on the .tmp file
+        with open(self.cache_dir / ".build.lock", "w") as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            if rebuild or not self._fresh():
+                build_cache(self.results_dir, self.db_path, self.patient, self.sources)
+            build_somatic(self.results_dir, self.patient, self.somatic_path)
+            _migrate_reviews(self.reviews_path)
         con = self._con()
         meta = dict(con.execute("SELECT key, value FROM meta"))
         self.assembly = meta["assembly"]
