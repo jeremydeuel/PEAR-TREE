@@ -50,7 +50,45 @@ DEFAULTS = {
     "wide_min_bp": 30,           # UNKNOWN pieces >= this are looked up in the wide site window
     "element_local_min_identity": 0.95,  # an ELEMENT piece this identical to the site window ...
     "element_local_margin": 0.03,        # ... and this much better than its consensus is REF
+    # an ELEMENT / FLANK piece whose identical-trinucleotide-pair fraction is >= this is
+    # low-complexity (poly-G dark cycles, GC-rich VNTR) and names no element; >= 1 disables
+    "max_segment_dust": 0.25,
+    # an ELEMENT piece whose consensus span is >= this fraction tandem repeat (SVA hexamer /
+    # VNTR, _tandem_mask) names no element; > 1 disables
+    "max_tandem_frac": 0.8,
 }
+
+
+def _tandem_mask(cons, k=12, w=150):
+    """Bases covered by a 12-mer that recurs within 150 bp of itself in the same consensus --
+    the SVA (CCCTCT)n hexamer and VNTR (and a few dozen bp of L1PA2 / AluYb8). A read piece
+    matching only there names no element: G/C-rich minisatellites and STRs match it as well as
+    an SVA does (PD43294 20:60893296, 11:97704638: germline GA-repeat junk)."""
+    m = [False] * len(cons)
+    last = {}
+    for i in range(len(cons) - k + 1):
+        km = cons[i:i + k]
+        j = last.get(km)
+        if j is not None and i - j <= w:
+            m[j:j + k] = [True] * k
+            m[i:i + k] = [True] * k
+        last[km] = i
+    return m
+
+
+def _dust_like(piece, max_dust):
+    """Fraction of trinucleotide pairs that are identical (1.0 = homopolymer, ~0.016 = random)
+    >= max_dust. A poly-G / G-rich minisatellite piece aligns to the SVA hexamer or VNTR and to
+    G-rich source flanks; a short hit there names no element (PD43294 20:60896842)."""
+    if max_dust >= 1.0 or len(piece) < 4:
+        return False
+    counts = {}
+    for i in range(len(piece) - 2):
+        k = piece[i:i + 3]
+        counts[k] = counts.get(k, 0) + 1
+    n = len(piece) - 2
+    pairs = sum(c * (c - 1) // 2 for c in counts.values())
+    return pairs >= max_dust * (n * (n - 1) // 2)
 
 
 @dataclass
@@ -173,6 +211,15 @@ class Assembler:
         self.cfg = dict(DEFAULTS)
         self.cfg.update(cfg or {})
         self._edlib_targets = None
+        self._tandem = {n: _tandem_mask(s) for n, s in lib.consensus.items()}
+
+    def _in_tandem(self, target, t_st, t_en):
+        """>= max_tandem_frac of the consensus span is tandem repeat (> 1 disables)."""
+        m = self._tandem.get(target)
+        if m is None or self.cfg["max_tandem_frac"] > 1.0 or t_en <= t_st:
+            return False
+        a, b = max(t_st, 0), min(t_en, len(m))
+        return sum(m[min(a, b):b]) >= self.cfg["max_tandem_frac"] * (t_en - t_st)
 
     # ------------------------------------------------------------------ layout of one read
     def layout(self, seq: str, ctx: SiteContext, name="", side="", role="", frag_key=(),
@@ -203,7 +250,8 @@ class Assembler:
             if h.r_st >= cons_end:
                 continue
             qs, qe, re_ = _cut_hit_at(h, cons_end)
-            if qe - qs < c["min_segment_len"]:
+            if (qe - qs < c["min_segment_len"] or _dust_like(seq[qs:qe], c["max_segment_dust"])
+                    or self._in_tandem(h.ctg, h.r_st, re_)):
                 continue
             cands.append((2e6 + h.mlen * idn, Segment(qs, qe, "ELEMENT", h.ctg, h.r_st, re_, h.strand, idn,
                                                 int(h.mlen * (qe - qs) / max(1, h.q_en - h.q_st)),
@@ -218,7 +266,8 @@ class Assembler:
                     continue
                 # a flank hit made of the source's own poly-A remnant is not informative
                 piece = seq[h.q_st:h.q_en]
-                if max(piece.count("A"), piece.count("T")) > 0.8 * len(piece):
+                if (max(piece.count("A"), piece.count("T")) > 0.8 * len(piece) or
+                        _dust_like(piece, c["max_segment_dust"])):
                     continue
                 cands.append((h.mlen * idn - 1, Segment(h.q_st, h.q_en, kind, h.ctg, h.r_st, h.r_en,
                                                         h.strand, idn, h.mlen)))
@@ -236,8 +285,10 @@ class Assembler:
                 continue
             piece = seq[s.q_st:s.q_en]
             if s.kind != "REF" and (s.qlen < c["min_segment_len"] or
-                                    max(piece.count("A"), piece.count("T")) > 0.8 * len(piece)):
-                continue      # trimmed to a sliver, or a homopolymer masquerading as a hit
+                                    max(piece.count("A"), piece.count("T")) > 0.8 * len(piece) or
+                                    _dust_like(piece, c["max_segment_dust"]) or
+                                    (s.kind == "ELEMENT" and self._in_tandem(s.target, s.t_st, s.t_en))):
+                continue      # a sliver, or a homopolymer / low-complexity piece posing as a hit
             accepted.append(s)
         accepted.sort(key=lambda s: s.q_st)
         # edlib rescue of the remaining gaps
@@ -321,15 +372,17 @@ class Assembler:
             ed, ts, te, strand = r
             best = (ed / L - 0.02, Segment(offset, offset + L, "REF", "site", ts, te, strand,
                                           1 - ed / L, L - ed))
-        for name, cons in self._edlib_targets_list():
+        # a low-complexity gap is REF / LOCAL or UNKNOWN, never an element or a source flank
+        lowc = _dust_like(piece, c["max_segment_dust"])
+        for name, cons in ([] if lowc else self._edlib_targets_list()):
             r = edlib_best(piece, cons, max_frac=mf)
-            if r is None:
+            if r is None or self._in_tandem(name, r[1], r[2]):
                 continue
             ed, ts, te, strand = r
             if best is None or ed / L < best[0]:
                 best = (ed / L, Segment(offset, offset + L, "ELEMENT", name, ts, te, strand,
                                         1 - ed / L, L - ed))
-        if rescue_flanks:
+        if rescue_flanks and not lowc:
             for kind, fl in (("FLANK3P", self.lib.flanks3), ("FLANK5P", self.lib.flanks5)):
                 for name, s in fl.items():
                     r = edlib_best(piece, s, max_frac=0.10)
@@ -378,9 +431,13 @@ class Assembler:
             if s.kind != "LOCAL" or s.qlen < 30:
                 continue      # a short piece matches somewhere in 6 kb of consensus by chance
             piece = lay.seq[s.q_st:s.q_en]
+            if _dust_like(piece, self.cfg["max_segment_dust"]):
+                continue
             best = None
             for name, cons in self._edlib_targets_list():
                 r = edlib_best(piece, cons, max_frac=0.10)
+                if r is not None and self._in_tandem(name, r[1], r[2]):
+                    continue
                 if r is not None and (best is None or r[0] < best[0]):
                     best = (r[0], name, r[1], r[2], r[3])
             if best is not None:

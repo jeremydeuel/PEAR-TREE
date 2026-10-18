@@ -24,6 +24,7 @@ use crate::library::AlignerKind;
 use crate::mm::Hit;
 use crate::pyfmt::py_round;
 use crate::sequtil::{base_fraction, edlib_best, edlib_path, polya_runs, rc};
+use rustc_hash::FxHashMap;
 use std::sync::OnceLock;
 
 /// Segment kinds (python strings).
@@ -274,6 +275,8 @@ pub type JunctionSeq = (Vec<u8>, (i64, i64));
 pub struct Assembler<'a> {
     pub lib: &'a RteLibrary,
     pub cfg: AssemblyCfg,
+    /// consensus -> per-base tandem-repeat mask (`_tandem_mask`)
+    tandem: FxHashMap<String, Vec<bool>>,
 }
 
 // ----------------------------------------------------------------------------- helpers
@@ -295,6 +298,49 @@ fn homopolymer_like(piece: &[u8]) -> bool {
     let a = piece.iter().filter(|&&c| c == b'A').count();
     let t = piece.iter().filter(|&&c| c == b'T').count();
     (a.max(t) as f64) > 0.8 * piece.len() as f64
+}
+
+/// `_dust_like(piece, max_dust)`: fraction of trinucleotide pairs that are identical
+/// (1.0 = homopolymer, ~0.016 = random) >= max_dust. A poly-G / G-rich minisatellite piece
+/// (NovaSeq dark cycles, GC-rich VNTRs) aligns to the SVA hexamer or VNTR and to G-rich
+/// source flanks; a short hit there names no element (PD43294 20:60896842). max_dust >= 1
+/// disables.
+/// `_tandem_mask(cons)`: bases covered by a 12-mer that recurs within 150 bp of itself in the
+/// same consensus -- the SVA (CCCTCT)n hexamer and VNTR (and a few dozen bp of L1PA2 / AluYb8).
+/// A read piece matching only there names no element: G/C-rich minisatellites and STRs match it
+/// as well as an SVA does (PD43294 20:60893296, 11:97704638: germline GA-repeat junk).
+fn tandem_mask(cons: &[u8]) -> Vec<bool> {
+    const K: usize = 12;
+    const W: usize = 150;
+    let mut m = vec![false; cons.len()];
+    if cons.len() < K {
+        return m;
+    }
+    let mut last: FxHashMap<&[u8], usize> = FxHashMap::default();
+    for i in 0..=cons.len() - K {
+        let km = &cons[i..i + K];
+        if let Some(&j) = last.get(km) {
+            if i - j <= W {
+                m[j..j + K].iter_mut().for_each(|x| *x = true);
+                m[i..i + K].iter_mut().for_each(|x| *x = true);
+            }
+        }
+        last.insert(km, i);
+    }
+    m
+}
+
+fn dust_like(piece: &[u8], max_dust: f64) -> bool {
+    if max_dust >= 1.0 || piece.len() < 4 {
+        return false;
+    }
+    let mut counts: FxHashMap<&[u8], u64> = FxHashMap::default();
+    for w in piece.windows(3) {
+        *counts.entry(w).or_insert(0) += 1;
+    }
+    let l = (piece.len() - 2) as u64;
+    let pairs: u64 = counts.values().map(|&c| c * (c - 1) / 2).sum();
+    pairs as f64 >= max_dust * (l * (l - 1) / 2) as f64
 }
 
 /// A small insertion-ordered counter (python `Counter` / dict with first-max semantics).
@@ -363,7 +409,20 @@ type NamedEd<'n> = (i32, &'n str, i64, i64, i32);
 
 impl<'a> Assembler<'a> {
     pub fn new(lib: &'a RteLibrary, cfg: AssemblyCfg) -> Assembler<'a> {
-        Assembler { lib, cfg }
+        let tandem = lib.consensus.iter().map(|(n, s)| (n.to_string(), tandem_mask(s))).collect();
+        Assembler { lib, cfg, tandem }
+    }
+
+    /// `_in_tandem(target, t_st, t_en)`: >= max_tandem_frac of the consensus span is tandem
+    /// repeat (max_tandem_frac > 1 disables).
+    fn in_tandem(&self, target: &str, t_st: i64, t_en: i64) -> bool {
+        let Some(m) = self.tandem.get(target) else { return false };
+        if self.cfg.max_tandem_frac > 1.0 || t_en <= t_st {
+            return false;
+        }
+        let (a, b) = (t_st.max(0) as usize, (t_en as usize).min(m.len()));
+        let hit = m[a.min(b)..b].iter().filter(|&&x| x).count();
+        hit as f64 >= self.cfg.max_tandem_frac * (t_en - t_st) as f64
     }
 
     /// `_edlib_targets_list()`: (name, consensus cut at cons_end), consensus file order.
@@ -418,7 +477,10 @@ impl<'a> Assembler<'a> {
                     continue;
                 }
                 let (qs, qe, re_) = cut_hit_at(&h, cons_end);
-                if qe - qs < c.min_segment_len {
+                if qe - qs < c.min_segment_len
+                    || dust_like(sl(&seq, qs, qe), c.max_segment_dust)
+                    || self.in_tandem(&h.ctg, h.r_st, re_)
+                {
                     continue;
                 }
                 let matches = ((h.mlen * (qe - qs)) as f64 / (h.q_en - h.q_st).max(1) as f64) as i64;
@@ -435,7 +497,7 @@ impl<'a> Assembler<'a> {
                     continue;
                 }
                 // a flank hit made of the source's own poly-A remnant is not informative
-                if homopolymer_like(sl(&seq, h.q_st, h.q_en)) {
+                if homopolymer_like(sl(&seq, h.q_st, h.q_en)) || dust_like(sl(&seq, h.q_st, h.q_en), c.max_segment_dust) {
                     continue;
                 }
                 cands.push((h.mlen as f64 * idn - 1.0, seg_full(h.q_st, h.q_en, kind, &h.ctg, h.r_st, h.r_en, h.strand, idn, h.mlen)));
@@ -457,8 +519,14 @@ impl<'a> Assembler<'a> {
                 }
                 continue;
             }
-            if s.kind != SegKind::Ref && (s.qlen() < c.min_segment_len || homopolymer_like(sl(&seq, s.q_st, s.q_en))) {
-                continue; // trimmed to a sliver, or a homopolymer masquerading as a hit
+            let piece = sl(&seq, s.q_st, s.q_en);
+            if s.kind != SegKind::Ref
+                && (s.qlen() < c.min_segment_len
+                    || homopolymer_like(piece)
+                    || dust_like(piece, c.max_segment_dust)
+                    || (s.kind == SegKind::Element && self.in_tandem(&s.target, s.t_st, s.t_en)))
+            {
+                continue; // trimmed to a sliver, or a homopolymer / low-complexity piece masquerading as a hit
             }
             accepted.push(s);
         }
@@ -567,14 +635,19 @@ impl<'a> Assembler<'a> {
             let edf = ed as f64;
             best = Some((edf / lf - 0.02, seg_full(offset, offset + l, SegKind::Ref, "site", ts, te, strand, 1.0 - edf / lf, l - ed as i64)));
         }
-        for (name, cons) in self.edlib_targets() {
+        // a low-complexity gap is REF / LOCAL or UNKNOWN, never an element or a source flank
+        let lowc = dust_like(piece, c.max_segment_dust);
+        for (name, cons) in self.edlib_targets().filter(|_| !lowc) {
             let Some((ed, ts, te, strand)) = edlib_best(piece, cons, mf, true) else { continue };
+            if self.in_tandem(name, ts, te) {
+                continue;
+            }
             let edf = ed as f64;
             if best.as_ref().is_none_or(|b| edf / lf < b.0) {
                 best = Some((edf / lf, seg_full(offset, offset + l, SegKind::Element, name, ts, te, strand, 1.0 - edf / lf, l - ed as i64)));
             }
         }
-        if rescue_flanks {
+        if rescue_flanks && !lowc {
             for (kind, fl) in [(SegKind::Flank3p, &self.lib.flanks3), (SegKind::Flank5p, &self.lib.flanks5)] {
                 for (name, s) in fl.iter() {
                     let Some((ed, ts, te, strand)) = edlib_best(piece, s, 0.10, true) else { continue };
@@ -623,9 +696,15 @@ impl<'a> Assembler<'a> {
                 continue; // a short piece matches somewhere in 6 kb of consensus by chance
             }
             let piece = sl(&lay.seq, s.q_st, s.q_en);
+            if dust_like(piece, self.cfg.max_segment_dust) {
+                continue;
+            }
             let mut best: Option<NamedEd> = None;
             for (name, cons) in self.edlib_targets() {
                 if let Some(r) = edlib_best(piece, cons, 0.10, true) {
+                    if self.in_tandem(name, r.1, r.2) {
+                        continue;
+                    }
                     if best.is_none_or(|b| r.0 < b.0) {
                         best = Some((r.0, name, r.1, r.2, r.3));
                     }
@@ -1196,6 +1275,28 @@ mod tests {
     use super::*;
     use crate::golden;
     use serde_json::Value;
+
+    #[test]
+    fn dust_like_matches_python() {
+        // tools/rte/assembly.py _dust_like (test_rte_round2.test_dust_like_segments_name_no_element)
+        assert!(dust_like(&[b'G'; 23], 0.25));
+        assert!(dust_like(b"GGAGGAGGGGGGGCGGGGGGGG", 0.25)); // PD43294 SVA_E VNTR "hit"
+        assert!(!dust_like(b"ACGTTGCAGTCCATGACGTAGGCTAACCTG", 0.25));
+        assert!(!dust_like(&[b'G'; 23], 1.0)); // >= 1 disables
+        assert!(!dust_like(b"GGG", 0.25)); // too short to judge
+    }
+
+    #[test]
+    fn tandem_mask_matches_python() {
+        // tools/rte/assembly.py _tandem_mask: a hexamer run is masked whole, unique sequence not
+        let hex = b"CCCTCT".repeat(10);
+        assert!(tandem_mask(&hex).iter().all(|&x| x));
+        assert!(!tandem_mask(b"ACGTTGCAGTCCATGACGTAGGCTAACCTGATCGGATCCTAG").iter().any(|&x| x));
+        let mut far = b"ACGTTGCAGTCC".to_vec();
+        far.extend(std::iter::repeat_n(b'T', 200));
+        far.extend_from_slice(b"ACGTTGCAGTCC"); // same 12-mer 212 bp away: not tandem
+        assert!(!tandem_mask(&far)[..12].iter().any(|&x| x));
+    }
     use std::path::{Path, PathBuf};
 
     fn events() -> Vec<Value> {

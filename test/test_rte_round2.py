@@ -140,6 +140,69 @@ def _ctx():
     return SiteContext("chrS:1000-1015", "chrS", 1000, 1015, window_start=400, window_seq="N" * 1200)
 
 
+# PD43294 20:60896842 (hg19): poly-G mates (NovaSeq dark cycles) at the right edge of a 657 bp
+# G-rich minisatellite (TRF 17-mer GGTGGGGCCAGTGGAGG x38.6). With the site window claiming the
+# minisatellite part, their leftover 22-27 bp G runs aligned to the SVA_E hexamer (t8-31, -),
+# the SVA_E VNTR (t1056-1079) and G-rich source flanks -> "SVA_E, full-length", LIKELY_TPRT.
+def _pd43294_polyg():
+    recs, name = {}, None
+    with open(os.path.join(HERE, "fixtures", "rte_regression", "pd43294_polyg_minisat.fa")) as fh:
+        for line in fh:
+            line = line.strip()
+            if line.startswith(">"):
+                name = line[1:].split()[0]
+                recs[name] = ""
+            else:
+                recs[name] += line
+    win = recs.pop("hg19_chr20_60896242")
+    ctx = SiteContext("20:60896842-60896855", "20", 60896842, 60896855,
+                      window_start=60896242, window_seq=win)
+    return ctx, list(recs.values())
+
+
+def test_dust_like_segments_name_no_element():
+    from tools.rte.assembly import _dust_like
+    assert _dust_like("G" * 23, 0.25)
+    assert _dust_like("GGAGGAGGGGGGGCGGGGGGGG", 0.25)          # the SVA_E VNTR "hit"
+    assert not _dust_like(L1[1000:1030], 0.25)
+    assert not _dust_like("G" * 23, 1.0)                        # >= 1 disables
+    ctx, mates = _pd43294_polyg()
+
+    from tools.rte.library import RteLibrary
+    lib = RteLibrary(os.path.join(REPO, "resources", "rte_library"))
+
+    def hits(cfg):
+        asm = Assembler(lib, cfg)
+        return [(s.kind, s.target) for m in mates
+                for s in asm.layout(m, ctx, side="RIGHT", role="MATE", rescue_flanks=True).segments
+                if s.kind in ("ELEMENT", "FLANK3P", "FLANK5P")]
+    assert ("ELEMENT", "SVA_E") in hits({"max_segment_dust": 1.0})     # the old behaviour
+    assert hits({}) == []
+    # a genuine element piece still is one
+    lay = Assembler(LIB).layout(L1[2000:2120], _ctx())
+    assert [s.target for s in lay.segments if s.kind == "ELEMENT"] == ["L1HS"]
+
+
+def test_tandem_consensus_pieces_name_no_element():
+    # the SVA hexamer + VNTR are tandem repeats of the consensus itself: a read piece matching
+    # only there is as well explained by any G/C-rich minisatellite (PD43294 20:60893296 and
+    # 11:97704638, germline GA-repeat junk promoted to SVA once the poly-G end was filtered)
+    from tools.rte.assembly import _tandem_mask
+    from tools.rte.library import RteLibrary
+    lib = RteLibrary(os.path.join(REPO, "resources", "rte_library"))
+    assert sum(_tandem_mask(lib.consensus["L1HS"])) == 0
+    sva = lib.consensus["SVA_E"]
+    m = _tandem_mask(sva)
+    assert all(m[10:30]) and sum(m[700:1000]) > 200 and not any(m[1600:1700])
+    asm = Assembler(lib)
+    vntr = [s.target for s in asm.layout(sva[1070:1190], _ctx()).segments if s.kind == "ELEMENT"]
+    assert vntr == []
+    assert "SVA_E" in [s.target for s in Assembler(lib, {"max_tandem_frac": 1.1}).layout(
+        sva[1070:1190], _ctx()).segments if s.kind == "ELEMENT"]                 # the old behaviour
+    siner = [s.target for s in asm.layout(sva[1600:1720], _ctx()).segments if s.kind == "ELEMENT"]
+    assert siner == ["SVA_E"]
+
+
 def test_local_template_needs_two_fragments_and_complexity():
     c = dict(DEFAULTS)
     seq = "ACGTTGCAGTCCATGACGTAGGCATTCAGG"
