@@ -4,20 +4,28 @@ string, overridden by a confident tools/rte verdict where the legacy class is on
 Precedence (first match wins):
   1. legacy class is a positive call -- ALU, SVA, LINE1, processed_pseudogene, RTE_other,
      non_RTE_SV, microsatellite: KEPT (Dfam / remap evidence for the element or the SV).
-  2. legacy class is a fallback -- unknown, artefact, templated_insertion -- and the RTE record
-     is confident:
+  2. legacy class is artefact and the RTE record is not TPRT (LIKELY_TPRT or weaker): KEPT.
+     Annotate found nothing at all on either junction (no Dfam hit, no clip remap, no poly-A,
+     no local duplication, no complex insert); a LIKELY_TPRT verdict there rests on short
+     consensus hits of read-level junk (PD43294 20:60896842: poly-G mates at a G-rich
+     minisatellite -> "SVA_E, full-length", LIKELY_TPRT from a repeat-unit "TSD"). On PD43294 +
+     PD45887 such promotions were 0/164 on a 1000G MEI site, while the full-TPRT ones held 6
+     1000G SVAs (poly-A, TSD, full-length) that annotate's Dfam step had missed. The verdict is
+     still appended to the conclusion text for review.
+  3. legacy class is a fallback -- unknown, templated_insertion, or artefact with a TPRT
+     record -- and the RTE record is confident:
        a. element L1 / ALU / SVA with tprt_call TPRT or LIKELY_TPRT       -> LINE1 / ALU / SVA
        b. element PSEUDOGENE (exon-exon junction proven, tag EXON_JUNCTION) -> processed_pseudogene
        c. a 3' transduction (element ORPHAN_TD, or tag TD3P) from a CREDIBLE source -- a library
           source (TD3P_SOURCE=<id>) or a tier-A novel source; a tier-B novel source (Tubio
           polymorphic L1 position, no source sequence) is not enough -- with tprt_call TPRT or
           LIKELY_TPRT                                        -> the source's class (LINE1 / SVA)
-  3. legacy class templated_insertion whose remap (hs1) source coordinate lies inside the
+  4. legacy class templated_insertion whose remap (hs1) source coordinate lies inside the
      UNMASKED part of a known source's 3' flank (0-15 kb downstream of the source, strand-aware)
      -> 3' transduction, the source's class, even without an RTE verdict (a templated insert
      sourced < 15 kb behind a hot L1 is its orphan transduction). The soft-masked guard is the
      same as structure.py's: a repeat inside the flank matches many loci and names no source.
-  4. otherwise the legacy class.
+  5. otherwise the legacy class.
 Orphan transductions are L1-mediated (or SVA-mediated for SVA sources), so they take the
 LINE1 / SVA class; there is no separate transduction class (consumers -- check_known,
 compare_arms, the somatic table -- key on the existing vocabulary). The conclusion text keeps
@@ -142,6 +150,8 @@ def locus_class(legacy_class, rec=None, lib=None, templated_source=None, assembl
     templated_source: (contig, pos) of the legacy distal-remap source (rule 3)."""
     if legacy_class not in FALLBACK:
         return legacy_class, ""
+    if legacy_class == "artefact" and (rec is None or rec.tprt_call != "TPRT"):
+        return legacy_class, (describe(rec, lib) if rec is not None else "")
     if rec is not None:
         verdict = describe(rec, lib)
         if rec.element in CLASS_OF and rec.tprt_call in CONFIDENT:
