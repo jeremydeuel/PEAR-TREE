@@ -30,14 +30,15 @@ function parseHash() {
   const filters = {};
   for (const k of ["q", "cls", "call", "min_carriers", "reviewed", "somatic", "sort"]) if (p.get(k)) filters[k] = p.get(k);
   const offset = +(p.get("offset") || 0);
-  if (path.startsWith("locus/")) return { view: "locus", id: decodeURIComponent(path.slice(6)), filters };
+  if (path.startsWith("locus/")) return { view: "locus", id: decodeURIComponent(path.slice(6)), filters, queue: p.get("queue") || null };
   if (path === "tree") return { view: "tree", filters };
   return { view: "list", filters, offset };
 }
 export function go(view, id, filters, offset) {
   const qs = api.filterQS(filters || {});
   const extra = view === "list" && offset ? (qs ? "&" : "") + `offset=${offset}` : "";
-  location.hash = view === "locus" ? `#/locus/${encodeURIComponent(id)}${qs ? "?" + qs : ""}` : `#/list${qs || extra ? "?" + qs + extra : ""}`;
+  const q = view === "locus" && state.route?.queue ? (qs ? "&" : "") + `queue=${encodeURIComponent(state.route.queue)}` : "";
+  location.hash = view === "locus" ? `#/locus/${encodeURIComponent(id)}${qs || q ? "?" + qs + q : ""}` : `#/list${qs || extra ? "?" + qs + extra : ""}`;
 }
 
 function setStatus(text, cls = "") { $status.textContent = text; $status.className = cls; }
@@ -56,6 +57,7 @@ function renderNav() {
   const isLocus = r.view === "locus";
   $nav.replaceChildren(...[
     h("a", { href: "/", class: "brand", "data-tip": "all patients" }, "insertion review"),
+    h("a", { class: "navlink", href: "/somatic", "data-tip": "somatic TP / unsure verdicts of every patient run" }, "somatic review"),
     h("a", { class: "navlink", href: `#/list${api.filterQS(r.filters || {}) ? "?" + api.filterQS(r.filters || {}) : ""}`, "data-tip": "this patient's loci" }, "loci"),
     h("span", { class: "muted" }, state.meta ? `${state.meta.patient} · ${state.meta.assembly} · ${fmtInt(state.meta.n_loci)} loci` : ""),
     api.isFixture() ? h("span", { class: "pill warn", "data-tip": window.__apiError ? `API error: ${window.__apiError}` : "?fixture=1" }, "FIXTURE MODE") : null,
@@ -65,8 +67,8 @@ function renderNav() {
     state.meta?.somatic ? h("a", { class: "navlink", href: "#/list?somatic=all", "data-tip": "only the loci of <P>.somatic.xlsx (s)" }, `somatic (${state.meta.somatic.n})`) : null,
     h("span", { class: "spacer" }),
     isLocus ? [
-      h("button", { class: "navbtn", disabled: !L?.prev_id, onclick: () => nav(-1), "data-tip": "previous locus (k / ←)" }, "◀ prev"),
-      h("button", { class: "navbtn", disabled: !L?.next_id, onclick: () => nav(1), "data-tip": "next locus (j / →)" }, "next ▶"),
+      h("button", { class: "navbtn", disabled: !neighbour(-1), onclick: () => nav(-1), "data-tip": `previous locus${r.queue ? " in the cross-patient queue" : ""} (k / ←)` }, "◀ prev"),
+      h("button", { class: "navbtn", disabled: !neighbour(1), onclick: () => nav(1), "data-tip": `next locus${r.queue ? " in the cross-patient queue" : ""} (j / →)` }, "next ▶"),
       h("label", { class: "chk", "data-tip": "collapse transcripts to genes (g)" }, h("input", { type: "checkbox", checked: state.collapse, onchange: (e) => setCollapse(e.target.checked) }), "genes"),
       h("label", { class: "chk", "data-tip": "jump to the next locus after a verdict key (1/2/3)" }, h("input", { type: "checkbox", checked: state.advance, onchange: (e) => { state.advance = e.target.checked; lsSet("ir-advance", state.advance ? "1" : "0"); } }), "auto-advance"),
     ] : null,
@@ -185,11 +187,11 @@ async function showLocus(id, filters) {
   }
   if (tok !== state.token) return;
   state.locus = L;
+  if (state.route.queue) lsSet("ir-queue-last", JSON.stringify({ key: runKey(), id: L.id }));
   renderLocus();
   setStatus(`loaded in ${Math.round(performance.now() - t0)} ms${L.timings?.total_ms ? ` (server ${L.timings.total_ms} ms)` : ""}`);
   // prefetch neighbours
-  api.prefetch(L.next_id, filters);
-  api.prefetch(L.prev_id, filters);
+  for (const d of [1, -1]) { const nb = neighbour(d); if (nb && nb.key === runKey()) api.prefetch(nb.id, filters); }
 }
 
 function contentWidth() {
@@ -204,20 +206,27 @@ function renderLocus() {
   const w = contentWidth();
   const clips = L.clips || [];
   const byS = { R: clips.find((c) => c.side === "R"), L: clips.find((c) => c.side === "L") };
+  const clipOr = (side) => byS[side] ? clipCard(L, byS[side], side === "R" ? byS.L : byS.R, w - 2, state.collapse)
+    : h("section", { class: "card", id: `clip-${side}` }, h("h2", {}, `Clip ${side}`), h("span", { class: "na" }, `no ${side} clip (one-sided locus?)`));
+  const GROUPS = [
+    ["grp-site", "1", "Insertion site / context", "400 bp site (hs1 +) and the 40 kb genomic neighbourhood",
+      [site400(L), window40k(L, w, state.collapse)]],
+    ["grp-R", "2", "Right clip · R · 5′ junction", "upstream flank → insert: junction reads, genome hit, RTE fit, discordant pairs + mates anchored on this side",
+      [clipOr("R"), discordant(L, "R")]],
+    ["grp-L", "3", "Left clip · L · 3′ junction", "insert → downstream flank: junction reads, genome hit, RTE fit, discordant pairs + mates anchored on this side",
+      [clipOr("L"), discordant(L, "L")]],
+    ["grp-other", "4", "Other information", "somatic table row, pipeline annotation columns",
+      [somaticTable(L) || h("section", { class: "card", id: "somatic" }, h("h2", {}, "Somatic table"), h("span", { class: "na" }, "not in this run's somatic xlsx")),
+        ...clips.filter((c) => c.side !== "R" && c.side !== "L").map((c) => clipCard(L, c, null, w - 2, state.collapse)),
+        discordant(L, null), annotationTable(L)]],
+  ];
   const toc = h("nav", { class: "toc" },
-    [["site", "site 400 bp"], ["win40k", "40 kb"], ...clips.map((c) => [`clip-${c.side}`, `clip ${c.side}`]), ["disc", "discordant"], ["annot", "annotation"]]
-      .map(([a, t]) => h("a", { href: "javascript:void 0", onclick: () => document.getElementById(a)?.scrollIntoView({ behavior: "smooth", block: "start" }) }, t)));
+    GROUPS.map(([id, n, t]) => h("a", { href: "javascript:void 0", onclick: () => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }) }, `${n} ${t.split(" · ")[0]}`)));
   const page = h("div", { class: "locus" },
-    h("div", { class: "card headcard" }, header(L, state.meta), reviewWidget(L), annotationWidget(L), toc),
-    site400(L),
-    window40k(L, w, state.collapse),
-    // R (5') first, then L (3'), then anything unexpected
-    [byS.R, byS.L, ...clips.filter((c) => c.side !== "R" && c.side !== "L")].filter(Boolean)
-      .map((c) => clipCard(L, c, c.side === "R" ? byS.L : byS.R, w - 2, state.collapse)),
-    clips.length ? null : h("section", { class: "card" }, h("h2", {}, "Clips"), h("span", { class: "na" }, "no clips")),
-    discordant(L),
-    somaticTable(L),
-    annotationTable(L));
+    h("div", { class: "card headcard" }, header(L, state.meta), reviewWidget(L), annotationWidget(L), queueBar(), toc),
+    GROUPS.map(([id, n, t, sub, body]) => h("div", { class: `group ${id}`, id },
+      h("div", { class: "group-h" }, h("span", { class: "group-n" }, n), h("span", { class: "group-t" }, t), h("span", { class: "group-sub muted small" }, sub)),
+      body.filter(Boolean))));
   $main.replaceChildren(page);
   $main.dataset.locus = L.id;
   document.title = `${L.id} · insertion review`;
@@ -254,7 +263,7 @@ async function saveReview(verdict, { quiet = false, advance = false } = {}) {
     document.querySelectorAll(".review .rv[data-v]").forEach((b) => b.classList.toggle("on", b.dataset.v === verdict));
     if (msg) { msg.textContent = verdict ? `saved: ${verdict}` : (quiet ? "note saved" : "verdict cleared"); msg.className = "rv-msg small ok"; }
     setStatus(`review saved for ${L.id}`, "ok");
-    if (advance && state.advance && L.next_id) setTimeout(() => nav(1), 150);
+    if (advance && state.advance && neighbour(1)) setTimeout(() => nav(1), 150);
   } catch (e) {
     if (msg) { msg.textContent = `save FAILED: ${e.message}`; msg.className = "rv-msg small err"; }
     setStatus("review save failed", "err");
@@ -324,8 +333,57 @@ async function saveAnnotation(cls, note, msg) {
 // ------------------------------------------------------------------ misc
 function nav(d) {
   const L = state.locus; if (!L) return;
+  const nb = neighbour(d);
+  if (!nb) return;
+  if (nb.key && nb.key !== runKey()) openInRun(nb);
+  else go("locus", nb.id, state.route.filters);
+}
+/** jump to a locus of another patient run, loading that run first (its /p/<key>/ would otherwise bounce to /) */
+async function openInRun(nb) {
+  for (let n = 0; ; n++) {
+    let p;
+    try { p = await (await fetch(`/api/patients/${encodeURIComponent(nb.key)}/open`, { method: "POST" })).json(); }
+    catch (e) { setStatus(`cannot open ${nb.key}: ${e.message || e}`, "err"); return; }
+    if (p.state === "ready") break;
+    if (p.state === "error") { setStatus(`${nb.key}: ${p.error}`, "err"); return; }
+    setStatus(`loading run ${nb.key}… (${n}s)`, "busy");
+    await new Promise((res) => setTimeout(res, 1000));
+  }
+  location.href = `/p/${encodeURIComponent(nb.key)}/#/locus/${encodeURIComponent(nb.id)}?queue=${encodeURIComponent(state.route.queue)}`;
+}
+
+// ------------------------------------------------------------------ cross-patient review queue
+// /somatic stores the loci it lists (in its order) in localStorage "ir-queue"; a locus page opened with
+// ?queue=<name> walks that list with prev/next, crossing into other patient runs.
+function runKey() { const m = location.pathname.match(/^\/p\/([^/]+)\//); return m ? decodeURIComponent(m[1]) : null; }
+function queueItems() {
+  if (!state.route?.queue) return null;
+  try { const q = JSON.parse(lsGet("ir-queue") || "null"); return q && q.name === state.route.queue ? q.items : null; } catch { return null; }
+}
+function queuePos() {
+  const items = queueItems(), L = state.locus;
+  if (!items || !L) return null;
+  const k = runKey(), i = items.findIndex((x) => x.key === k && x.id === L.id);
+  return i < 0 ? null : { items, i };
+}
+/** {key, id} of the previous (d<0) / next (d>0) locus: the queue when one is active, else the run's filtered list */
+function neighbour(d) {
+  const L = state.locus; if (!L) return null;
+  if (state.route?.queue) {
+    const qp = queuePos();
+    if (!qp) return null;
+    return qp.items[qp.i + (d > 0 ? 1 : -1)] || null;
+  }
   const id = d > 0 ? L.next_id : L.prev_id;
-  if (id) go("locus", id, state.route.filters);
+  return id ? { key: runKey(), id } : null;
+}
+function queueBar() {
+  if (!state.route?.queue) return null;
+  const qp = queuePos();
+  return h("div", { class: "queuebar" },
+    h("a", { href: "/somatic", "data-tip": "back to the cross-patient list" }, "◀ somatic review"),
+    qp ? h("span", {}, ` · ${fmtInt(qp.i + 1)} / ${fmtInt(qp.items.length)} in the queue (prev/next cross patient runs)`)
+      : h("span", { class: "warn-txt" }, " · this locus is not in the stored queue — reopen it from the somatic review list"));
 }
 function setCollapse(v) { state.collapse = v; lsSet("ir-collapse", v ? "1" : "0"); renderLocus(); }
 
@@ -373,7 +431,7 @@ document.addEventListener("keydown", (e) => {
   else if (k === "0") saveReview("");
   else if (k === "n") { e.preventDefault(); document.getElementById("note")?.focus(); }
   else if (k === "g") setCollapse(!state.collapse);
-  else if (k === "l") go("list", null, r.filters, 0);
+  else if (k === "l") { if (r.queue) location.href = "/somatic"; else go("list", null, r.filters, 0); }
   else if (k === "s" && state.meta?.somatic) go("list", null, { somatic: "all" }, 0);
 });
 

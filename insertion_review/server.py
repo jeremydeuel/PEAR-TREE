@@ -198,6 +198,21 @@ def create_app(results_root, cfg=config.DEFAULT, prefetch=True, preload=()):
                     patients[k].start(shared, loader)
         return jsonify([pt.info() for pt in patients.values()])
 
+    # ---- cross-patient somatic review (reads the .review/ sqlite files; no run has to be loaded)
+    @app.get("/somatic")
+    def somatic_page():
+        return send_from_directory(STATIC, "somatic.html")
+
+    @app.get("/api/somatic_reviews")
+    def somatic_reviews():
+        from . import crossrun
+        for k, p in find_results(results_root).items():
+            if k not in patients:
+                patients[k] = Patient(k, p)
+        v = tuple(x for x in (request.args.get("verdicts") or "TP,unsure").split(",") if x)
+        only = request.args.get("somatic_only", "1") not in ("0", "no", "false")
+        return jsonify(crossrun.somatic_reviews(patients, verdicts=v, somatic_only=only))
+
     @app.post("/api/patients/<key>/open")
     def open_patient(key):
         pt = patients.get(key)

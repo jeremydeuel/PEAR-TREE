@@ -457,12 +457,18 @@ function pairTable(pairs, L) {
     ))));
 }
 
-export function discordant(L) {
-  const P = L.discordant_pairs || [], C = L.clip_mates || [];
+/** Discordant pairs + clip mates of one hs1 side (`side` "R"/"L"), or of every other side when side is null. */
+export function discordant(L, side = null) {
+  const mine = (p) => (side ? p.side === side : p.side !== "R" && p.side !== "L");
+  const P = (L.discordant_pairs || []).filter(mine), C = (L.clip_mates || []).filter(mine);
+  if (!side && !P.length && !C.length) return null;
   const all = () => [...P, ...C].map((p) => `>${p.sample}|${p.frag}|${p.side}|anchor\n${p.anchor_seq || ""}\n>${p.sample}|${p.frag}|${p.side}|mate\n${p.mate_seq || ""}`).join("\n");
-  return section("disc", h("span", {}, `Discordant pairs (${P.length}) `, (P.length + C.length) ? copyBtn(all, "copy all FASTA") : null),
-    P.length ? pairTable(P, L) : na("no discordant pairs"),
-    h("details", { class: "clipmates" }, h("summary", {}, `clip mates (${C.length}) — CLIP read + its mate`),
+  const where = side ? `${side} side` : "no side";
+  return section(side ? `disc-${side}` : "disc-x", h("span", {}, `Discordant pairs · ${where} (${P.length}) `, (P.length + C.length) ? copyBtn(all, "copy all FASTA") : null),
+    h("div", { class: "muted small" }, side === "R" ? "anchor read on the upstream flank, mate inside the insert (5′ end of the insert as read along hs1 +)"
+      : side === "L" ? "anchor read on the downstream flank, mate inside the insert (3′ end of the insert as read along hs1 +)" : "pairs whose anchor side is unknown"),
+    P.length ? pairTable(P, L) : na(`no discordant pairs on the ${where}`),
+    h("details", { class: "clipmates", open: C.length > 0 && C.length <= 12 }, h("summary", {}, `clip mates (${C.length}) — ${side || "?"} junction read + its mate (site flank)`),
       C.length ? pairTable(C, L) : na("none")),
     h("div", { class: "muted small" }, "sequences are hs1-site-forward; mate strand/RTE strand are relative to hs1 +"));
 }

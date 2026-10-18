@@ -159,6 +159,14 @@ Note: evidence/reads use LEFT/RIGHT = clipped side of the read, which matches co
 
 - `GET /` → static/home.html (patient list); `GET /api/patients` → `[{"key","path","state":"idle"|"loading"|"ready"|"error","error","prepared",+meta when ready}]`;
   `POST /api/patients/<key>/open` starts loading a run (one at a time, in the background)
+- `GET /somatic` → static/somatic.html: cross-patient somatic review. `GET /api/somatic_reviews?verdicts=TP,unsure&somatic_only=1`
+  → `{"rows":[{"key","patient","id","verdict","note","tier","tier_note","element_class",...}],"runs":[...]}` read straight
+  from every run's `.review/` sqlite files (crossrun.py; no run is loaded). The page stores its filtered order in
+  localStorage `ir-queue`; a locus page opened as `#/locus/<id>?queue=somatic` walks that queue with prev/next, loading
+  and crossing into other runs.
+- Locus page layout: four numbered groups — 1 insertion site / context (400 bp + 40 kb), 2 right clip (R, 5′ junction:
+  clip card + R-side discordant pairs and clip mates), 3 left clip (L, 3′ junction, same), 4 other information
+  (somatic xlsx row, unexpected clips/pairs, all annotation columns).
 - Each run is mounted at `/p/<key>/`; every route below is relative to it (the frontend only uses relative
   URLs). A run that is not loaded answers 409, and `/p/<key>/` redirects to `/#open=<key>`.
 - `GET /p/<key>/` → static/index.html (single page app; route by `#/locus/<id>` and `#/list`)

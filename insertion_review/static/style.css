@@ -287,3 +287,18 @@ tr.clickrow { cursor: pointer; } tr.clickrow:hover { background: var(--line2); }
 .partner-fit { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); }
 .partner-fit h4 { margin: 0 0 4px; font-size: 12.5px; }
 .bad-txt { color: var(--bad); font-weight: 600; } .ok-txt { color: var(--ok); font-weight: 600; }
+
+/* ---- locus page: four numbered groups (site/context, R clip, L clip, other) */
+.group { border-left: 4px solid var(--g, var(--line)); padding-left: 8px; margin: 14px 0 6px; scroll-margin-top: 180px; }
+.group.grp-site { --g: var(--accent); }
+.group.grp-R { --g: var(--h-this); }
+.group.grp-L { --g: var(--h-other); }
+.group.grp-other { --g: var(--muted); }
+.group-h { display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; flex-wrap: wrap; }
+.group-n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--g); color: var(--card); font-weight: 700; font-size: 12px; }
+.group-t { font-size: 16px; font-weight: 700; }
+.group-sub { flex: 1 1 280px; }
+.headcard .toc a { font-weight: 600; }
+.queuebar { grid-column: 1 / -1; font-size: 12px; padding: 3px 6px; border-radius: 4px; background: var(--line2); }
+.warn-txt { color: var(--warn); font-weight: 600; }
+@media (max-width: 900px) { .group { scroll-margin-top: 45px; } }
