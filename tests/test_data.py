@@ -197,6 +197,33 @@ def test_fixture():
             pass
 
 
+def test_out_of_window_gaps_hidden():
+    """Old-pipeline loci with TSD > MAX_TSD or deletion > MAX_DELETION are never surfaced."""
+    from insertion_review.data import gap_ok, locus_ok, MAX_TSD, MAX_DELETION
+    assert gap_ok(None) and gap_ok(MAX_TSD) and gap_ok(-MAX_DELETION) and gap_ok(0)
+    assert not gap_ok(MAX_TSD + 1) and not gap_ok(-MAX_DELETION - 1)
+    assert locus_ok("chr2:500-oneside_500") and not locus_ok("chr3:100-160")
+    with tempfile.TemporaryDirectory() as td:
+        d = make_fixture(Path(td))
+        P = "PDTEST"
+        big = ["chr3:100-160", "chr3:900-855"]                  # 60-bp "TSD", 45-bp deletion
+        comb = gzip.open(d / f"{P}.combined.txt.gz", "rt").read()
+        comb += "".join(f"@{k}:L\naaaaCCCCGGGG\n+\n{'I' * 12}\n" for k in big)
+        _write_gz(d / f"{P}.combined.txt.gz", comb)
+        ann = gzip.open(d / f"{P}.annotated.csv.gz", "rt").read()
+        ann += "".join("\t".join([k, "ALU", "x", "1", "ALU", "1", "TPRT", "c1", "1", "."]) + "\n" for k in big)
+        _write_gz(d / f"{P}.annotated.csv.gz", ann)
+        ds = Dataset(d)
+        assert ds.n_loci == 2 and ds.list_loci()[0] == 2 and ds.list_loci(cls="ALU")[0] == 1
+        for k in big:
+            assert not ds.has(k)
+            ds.set_review(k, "TP", "")
+        ds.set_review("chr1:1000-1010", "TP", "")
+        assert [r["locus"] for r in ds.reviews()] == ["chr1:1000-1010"]
+        assert [r["locus"] for r in ds.export_reviews()] == ["chr1:1000-1010"]
+        assert ds.list_loci(reviewed="TP")[0] == 1
+
+
 def test_review_migration():
     """A reviews file from before the annotation override gains the ann_* columns, rows intact."""
     import sqlite3
@@ -220,9 +247,9 @@ def test_pd51635():
     if not PD51635.exists():
         raise Skip("PD51635 absent")
     ds = Dataset(PD51635)
-    assert ds.patient == "PD51635" and ds.assembly == "GRCh38" and ds.n_loci == 8729
+    assert ds.patient == "PD51635" and ds.assembly == "GRCh38" and ds.n_loci == 8705
     total, rows = ds.list_loci(limit=5)
-    assert total == 8729 and rows[0]["id"] == "chr5:75418-75446"
+    assert total == 8705 and rows[0]["id"] == "chr5:75418-75446"
     t = time.time()
     g = ds.get("chr5:75418-75446")
     assert time.time() - t < 0.5
@@ -245,7 +272,7 @@ def test_pd51635():
     assert s["swapped"] / s["compared"] < 0.001, s
     assert s["case_ok"] == s["with_clip"], s
     prev, nxt, idx, tot = ds.neighbours(rows[1]["id"])
-    assert (prev, nxt, idx, tot) == (rows[0]["id"], rows[2]["id"], 1, 8729)
+    assert (prev, nxt, idx, tot) == (rows[0]["id"], rows[2]["id"], 1, 8705)
 
 
 def test_pd37580_grch37():

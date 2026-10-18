@@ -80,6 +80,26 @@ def parse_locus_id(locus_id: str) -> dict:
             "kind": kind, "one_sided_token": token, "token_on": token_on}
 
 
+# Current discovery pairing bounds (rust/peartree-discovery: TSD_MAX = 40, max_target_site_deletion
+# = 30). Older runs paired far wider (huge "TSDs" / target-site deletions); the pipeline no longer
+# calls those, so the app never shows them: every listing, count, page and export skips them.
+MAX_TSD = 40
+MAX_DELETION = 30
+_GAP_OK = f"(l.gap IS NULL OR l.gap BETWEEN {-MAX_DELETION} AND {MAX_TSD})"
+
+
+def gap_ok(gap) -> bool:
+    """True when a locus gap (end - start; None = one-sided) is one the current pipeline can call."""
+    return gap is None or -MAX_DELETION <= gap <= MAX_TSD
+
+
+def locus_ok(locus_id) -> bool:
+    try:
+        return gap_ok(parse_locus_id(locus_id)["gap"])
+    except (ValueError, AttributeError):
+        return True
+
+
 def _num(v):
     """'' -> None, numeric strings -> int/float (finite only), else the string."""
     if v is None or v == "":
@@ -603,7 +623,7 @@ class Dataset:
         con = self._con()
         meta = dict(con.execute("SELECT key, value FROM meta"))
         self.assembly = meta["assembly"]
-        self.n_loci = con.execute("SELECT COUNT(*) FROM loci WHERE ord IS NOT NULL").fetchone()[0]
+        self.n_loci = con.execute(f"SELECT COUNT(*) FROM loci l WHERE ord IS NOT NULL AND {_GAP_OK}").fetchone()[0]
 
     def _fresh(self) -> bool:
         if not self.db_path.exists():
@@ -622,6 +642,7 @@ class Dataset:
             con = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True, check_same_thread=False)
             con.execute("ATTACH DATABASE ? AS rv", (str(self.reviews_path),))
             con.execute("ATTACH DATABASE ? AS so", (str(self.somatic_path),))
+            con.create_function("locus_ok", 1, locus_ok, deterministic=True)
             con.row_factory = sqlite3.Row
             self._local.con = con
         return con
@@ -630,13 +651,13 @@ class Dataset:
     def meta(self) -> dict:
         con = self._con()
         cls = [r[0] for r in con.execute(
-            "SELECT class, COUNT(*) n FROM loci WHERE ord IS NOT NULL AND class IS NOT NULL "
+            f"SELECT class, COUNT(*) n FROM loci l WHERE ord IS NOT NULL AND class IS NOT NULL AND {_GAP_OK} "
             "GROUP BY class ORDER BY n DESC")]
         calls = [r[0] for r in con.execute(
-            "SELECT tprt_call, COUNT(*) n FROM loci WHERE ord IS NOT NULL AND tprt_call IS NOT NULL "
+            f"SELECT tprt_call, COUNT(*) n FROM loci l WHERE ord IS NOT NULL AND tprt_call IS NOT NULL AND {_GAP_OK} "
             "GROUP BY tprt_call ORDER BY n DESC")]
         tiers = {r[0]: r[1] for r in con.execute(
-            "SELECT tier, COUNT(*) FROM so.somatic GROUP BY tier ORDER BY tier")}
+            "SELECT tier, COUNT(*) FROM so.somatic WHERE locus_ok(locus) GROUP BY tier ORDER BY tier")}
         return {"patient": self.patient, "assembly": self.assembly, "n_loci": self.n_loci,
                 "classes": cls, "calls": calls,
                 "somatic": {"n": sum(tiers.values()), "tiers": tiers} if tiers else None}
@@ -649,6 +670,7 @@ class Dataset:
             w, a = [f"s.tier IN ({','.join('?' * len(tiers))})"], list(tiers)
         else:               # every row of the somatic xlsx, annotated or combined-only
             w, a = ["s.locus IS NOT NULL"], []
+        w.append(_GAP_OK)
         if q:
             w.append(f"(l.id LIKE ? OR {_COLS['class']} LIKE ? OR {_COLS['conclusion']} LIKE ? "
                      f"OR {_COLS['element']} LIKE ? OR {_COLS['tprt_call']} LIKE ? OR r.ann_class LIKE ? "
@@ -718,7 +740,7 @@ class Dataset:
         Each row also carries ``ann_class`` / ``ann_note`` (reviewer annotation, '' = none)."""
         con = self._con()
         rows = con.execute("SELECT locus, verdict, note, updated, ann_class, ann_note FROM rv.reviews "
-                           "WHERE verdict != '' ORDER BY updated").fetchall()
+                           "WHERE verdict != '' AND locus_ok(locus) ORDER BY updated").fetchall()
         return [dict(r) for r in rows if not verdicts or r["verdict"] in verdicts]
 
     EXPORT_COLUMNS = ("locus", "verdict", "review_note", "review_updated", "class_pipeline",
@@ -732,7 +754,7 @@ class Dataset:
         rows = self._con().execute(
             f"SELECT r.locus, r.verdict, r.note, r.updated, r.ann_class, r.ann_note, r.ann_updated, {cols} "
             "FROM rv.reviews r LEFT JOIN loci l ON l.id = r.locus LEFT JOIN so.somatic s ON s.locus = r.locus "
-            "WHERE r.verdict != '' OR r.ann_class != '' OR r.ann_note != '' "
+            "WHERE (r.verdict != '' OR r.ann_class != '' OR r.ann_note != '') AND locus_ok(r.locus) "
             "ORDER BY l.ord IS NULL, l.ord, r.locus").fetchall()
         return [{"locus": r["locus"], "verdict": r["verdict"], "review_note": r["note"],
                  "review_updated": r["updated"], "class_pipeline": r["class"], "element_pipeline": r["element"],
@@ -753,12 +775,13 @@ class Dataset:
 
     # ---- one locus
     def has(self, locus_id) -> bool:
-        return self._con().execute("SELECT 1 FROM loci WHERE id=?", (locus_id,)).fetchone() is not None
+        return locus_ok(locus_id) and \
+            self._con().execute("SELECT 1 FROM loci WHERE id=?", (locus_id,)).fetchone() is not None
 
     def get(self, locus_id) -> dict:
         con = self._con()
         r = con.execute("SELECT * FROM loci WHERE id=?", (locus_id,)).fetchone()
-        if r is None:
+        if r is None or not locus_ok(locus_id):
             raise KeyError(locus_id)
         p = parse_locus_id(locus_id)
         lr = {"L": None, "R": None}
