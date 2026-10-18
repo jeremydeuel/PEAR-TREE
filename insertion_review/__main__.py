@@ -1,4 +1,4 @@
-"""CLI: python -m insertion_review {prep-refs | prep --results DIR | serve [--root DIR] [--open KEY ...|all] [--port] [--host]}"""
+"""CLI: python -m insertion_review {prep-refs | build-mmi | prep --results DIR | serve [--root DIR] [--open KEY ...|all] [--port] [--host]}"""
 import argparse
 import sys
 from pathlib import Path
@@ -9,6 +9,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("prep-refs", help="bgzip+tabix hs1 RepeatMasker and transcripts (once)")
     p.add_argument("--force", action="store_true")
+    sub.add_parser("build-mmi", help="minimap2 -x sr index of hs1 for genome-wide mate placement (once, ~10 min, ~7 GB)")
     p = sub.add_parser("prep", help="build the per-patient SQLite cache")
     p.add_argument("--results", required=True)
     p.add_argument("--force", action="store_true", help="rebuild even if the cache is fresh")
@@ -23,6 +24,9 @@ def main(argv=None):
     if a.cmd == "prep-refs":
         from .genome import prep_refs
         prep_refs(force=a.force)
+    elif a.cmd == "build-mmi":
+        from .gmap import build_mmi
+        print(build_mmi())
     elif a.cmd == "prep":
         from .data import Dataset
         ds = Dataset(a.results, rebuild=a.force)

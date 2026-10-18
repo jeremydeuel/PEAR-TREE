@@ -167,6 +167,12 @@ Note: evidence/reads use LEFT/RIGHT = clipped side of the read, which matches co
 - Locus page layout: four numbered groups — 1 insertion site / context (400 bp + 40 kb), 2 right clip (R, 5′ junction:
   clip card + R-side discordant pairs and clip mates), 3 left clip (L, 3′ junction, same), 4 other information
   (somatic xlsx row, unexpected clips/pairs, all annotation columns).
+- Genome-wide read placement (gmap.py): `prepared/hs1.sr.mmi` (minimap2 -x sr, `python -m insertion_review build-mmi`,
+  8.9 GB, ~9 GB RAM, loaded in the background at server start). Every pair row carries `anchor_map` / `mate_map`
+  `{"status": unique|multi|partial|unmapped, contig,start,end,strand,mapq,nm,identity,n_equal,alts,at_site,site_dist}`
+  (unique = MAPQ >= 20 and no secondary with >= 95% of the primary's matching bases; at_site = within 1 kb);
+  LOCUS JSON `genome_map` = `{state, error, unique_mapq, site_bp, mate_clusters, clip_mate_clusters}` (clusters = unique
+  placements away from the site, within 2 kb). Loci built before the index loaded have no `*_map` keys.
 - Each run is mounted at `/p/<key>/`; every route below is relative to it (the frontend only uses relative
   URLs). A run that is not loaded answers 409, and `/p/<key>/` redirects to `/#open=<key>`.
 - `GET /p/<key>/` → static/index.html (single page app; route by `#/locus/<id>` and `#/list`)

@@ -445,10 +445,11 @@ function seqCell(seq) {
 function pairTable(pairs, L) {
   const winOf = Object.fromEntries((L.clips || []).filter((c) => c.window).map((c) => [c.side, c.window]));
   return h("table", { class: "tbl small" },
-    h("thead", {}, h("tr", {}, ["#", "sample", "frag", "side", "anchor (site) seq", "mate seq", "mate len", "window hit", "mate RTE best"].map((x) => h("th", {}, x)))),
+    h("thead", {}, h("tr", {}, ["#", "sample", "frag", "side", "anchor (site) seq", "anchor genome", "mate seq", "mate len", "mate genome", "window hit", "mate RTE best"].map((x) => h("th", {}, x)))),
     h("tbody", {}, pairs.map((p, i) => h("tr", {},
       h("td", {}, i + 1), h("td", {}, p.sample || ""), h("td", { class: "mono" }, p.frag || ""), h("td", {}, p.side || ""),
-      seqCell(p.anchor_seq), seqCell(p.mate_seq), h("td", {}, fmtNum(p.mate_len ?? p.mate_seq?.length)),
+      seqCell(p.anchor_seq), h("td", {}, mapCell(p.anchor_map, L)), seqCell(p.mate_seq), h("td", {}, fmtNum(p.mate_len ?? p.mate_seq?.length)),
+      h("td", {}, mapCell(p.mate_map, L)),
       h("td", {}, (p.window_hits || []).length ? (p.window_hits || []).map((wh) => h("div", { class: "nowrap" },
         `${wh.clip_side} win `, h("span", { class: "mono" }, fmtSpan(winOf[wh.clip_side]?.contig || "", wh.start, wh.end)),
         ` ${strandArrow(wh.strand)}${strandSym(wh.strand)} ${fmtPct(wh.identity)} `,
@@ -467,10 +468,62 @@ export function discordant(L, side = null) {
   return section(side ? `disc-${side}` : "disc-x", h("span", {}, `Discordant pairs · ${where} (${P.length}) `, (P.length + C.length) ? copyBtn(all, "copy all FASTA") : null),
     h("div", { class: "muted small" }, side === "R" ? "anchor read on the upstream flank, mate inside the insert (5′ end of the insert as read along hs1 +)"
       : side === "L" ? "anchor read on the downstream flank, mate inside the insert (3′ end of the insert as read along hs1 +)" : "pairs whose anchor side is unknown"),
+    mapSummary(P, L, "discordant mates"),
     P.length ? pairTable(P, L) : na(`no discordant pairs on the ${where}`),
     h("details", { class: "clipmates", open: C.length > 0 && C.length <= 12 }, h("summary", {}, `clip mates (${C.length}) — ${side || "?"} junction read + its mate (site flank)`),
-      C.length ? pairTable(C, L) : na("none")),
-    h("div", { class: "muted small" }, "sequences are hs1-site-forward; mate strand/RTE strand are relative to hs1 +"));
+      C.length ? [mapSummary(C, L, "clip-read mates"), pairTable(C, L)] : na("none")),
+    h("div", { class: "muted small" }, "sequences are hs1-site-forward; mate strand/RTE strand are relative to hs1 +. ",
+      "genome = minimap2 -x sr on all of hs1: unique = MAPQ ≥ ", L.genome_map?.unique_mapq ?? 20,
+      " and no equally good secondary; multi = MAPQ below that or ≥ 2 equally good placements (×n); partial = < 50% of the read aligned; ",
+      "\"at site\" = within ", fmtInt(L.genome_map?.site_bp ?? 1000), " bp of the insertion site."));
+}
+
+// ------------------------------------------------------------------ genome-wide placement of a read
+const MAP_TIP = (m) => !m ? "" : [
+  `${m.status}${m.n_equal > 1 ? ` (${m.n_equal} equally good placements)` : ""}`,
+  m.contig ? `primary ${fmtSpan(m.contig, m.start, m.end)} ${strandSym(m.strand)}  MAPQ ${m.mapq}  NM ${m.nm}  identity ${fmtPct(m.identity)}  read ${m.q_start}-${m.q_end}/${m.qlen}` : `read ${m.qlen} bp`,
+  ...(m.alts || []).map((a) => `also ${fmtSpan(a.contig, a.start, a.end)} ${strandSym(a.strand)}`),
+].join("\n");
+
+function siteTxt(m) {
+  if (!m.contig) return "";
+  if (m.at_site) return "at site";
+  if (isNum(m.site_dist)) return `${fmtLen(m.site_dist)} from site`;
+  return "other chrom";
+}
+
+export function mapCell(m, L) {
+  if (m === undefined) return na(L?.genome_map?.state === "ready" ? "–" : "no index");
+  if (m === null) return na("–");
+  const cls = { unique: "ok", multi: "warn", partial: "warn", unmapped: "" }[m.status] || "";
+  return h("span", { class: "nowrap", "data-tip": MAP_TIP(m) },
+    h("span", { class: `pill ${cls}` }, m.status, m.status === "multi" && m.n_equal > 1 ? ` ×${m.n_equal >= 20 ? "20+" : m.n_equal}` : ""),
+    m.contig && m.status !== "multi" ? [" ", h("span", { class: "mono" }, fmtSpan(m.contig, m.start, m.end)), ` ${strandSym(m.strand)} `,
+      h("span", { class: m.at_site ? "muted small" : "small bad-txt" }, siteTxt(m))] : null,
+    m.contig && m.status === "multi" ? h("span", { class: "muted small" }, ` MAPQ ${m.mapq}`) : null);
+}
+
+/** "12 mates: 3 unique at site · 7 unique elsewhere · 2 multi" + the clusters of unique distal placements */
+function mapSummary(rows, L, what) {
+  const gm = L.genome_map;
+  if (!gm || gm.state !== "ready") return h("div", { class: "muted small" }, `genome-wide placement: ${gm ? (gm.state === "missing" ? "no hs1 minimap2 index (python -m insertion_review build-mmi)" : gm.state + (gm.error ? " — " + gm.error : "")) : "not computed (locus built by an older server)"}`);
+  if (!rows.length) return null;
+  const n = { site: 0, away: 0, multi: 0, partial: 0, unmapped: 0 };
+  for (const r of rows) {
+    const m = r.mate_map; if (!m) continue;
+    if (m.status === "unique") n[m.at_site ? "site" : "away"]++; else n[m.status] = (n[m.status] || 0) + 1;
+  }
+  const cl = (L.genome_map.mate_clusters || []).concat(L.genome_map.clip_mate_clusters || [])
+    .filter((c) => rows.some((r) => r.mate_map?.status === "unique" && !r.mate_map.at_site && r.mate_map.contig === c.contig && r.mate_map.start >= c.start && r.mate_map.end <= c.end));
+  const pt = (k, lab, cls) => n[k] ? h("span", { class: `pill ${cls}` }, `${n[k]} ${lab}`) : null;
+  return h("div", { class: "mapsum" },
+    h("span", { class: "muted" }, `${what} genome-wide: `),
+    pt("away", "unique elsewhere", "ok"), " ", pt("site", "unique at site", ""), " ", pt("multi", "multi", "warn"), " ",
+    pt("partial", "partial", "warn"), " ", pt("unmapped", "unmapped", ""),
+    cl.length ? h("div", { class: "small" }, "unique placements away from the site: ",
+      cl.map((c, i) => h("span", { class: "nowrap" }, i ? " · " : "", h("b", { class: "mono" }, fmtSpan(c.contig, c.start, c.end)), " ",
+        copyBtn(plainSpan(c.contig, c.start, c.end)),
+        ` ×${c.n} (${c.samples} colon${c.samples === 1 ? "y" : "ies"}; ${Object.entries(c.strands).map(([s, k]) => `${strandSym(s)}${k}`).join(" ")})`))) : null);
 }
 
 // ------------------------------------------------------------------ annotation table

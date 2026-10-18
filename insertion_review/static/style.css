@@ -302,3 +302,5 @@ tr.clickrow { cursor: pointer; } tr.clickrow:hover { background: var(--line2); }
 .queuebar { grid-column: 1 / -1; font-size: 12px; padding: 3px 6px; border-radius: 4px; background: var(--line2); }
 .warn-txt { color: var(--warn); font-weight: 600; }
 @media (max-width: 900px) { .group { scroll-margin-top: 45px; } }
+.mapsum { margin: 2px 0 6px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.mapsum > div { flex-basis: 100%; }

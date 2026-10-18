@@ -24,7 +24,7 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import config
+from . import config, gmap
 
 COMP = str.maketrans("ACGTNacgtn", "TGCANtgcan")
 LABELS = {"R": "5' junction (upstream flank, reads into insert)",
@@ -409,6 +409,9 @@ class LocusBuilder:
                                                "score": h["score"], "q_start": h["q_start"],
                                                "q_end": h["q_end"], "qlen": h["qlen"]})
             row["mate_rte"] = self._rte_small(self.rte.best_fit(mseq, top=1, fast=True))
+            if gmap_on:
+                row["anchor_map"] = gmap.map_read(row["anchor_seq"], site)
+                row["mate_map"] = gmap.map_read(mseq, site)
             return row, raw
 
         def mate_rows(kind):
@@ -420,8 +423,13 @@ class LocusBuilder:
                 rows.append(row)
             return rows
 
+        gmap_on = gmap.available()
+        site = (lift["contig"], lift["site"]) if lift.get("contig") else None
         out["discordant_pairs"] = mate_rows("DISC")
         out["clip_mates"] = mate_rows("CLIP")
+        out["genome_map"] = dict(gmap.status(), unique_mapq=gmap.UNIQUE_MAPQ, site_bp=gmap.SITE_BP,
+                                 mate_clusters=gmap.clusters(out["discordant_pairs"]) if gmap_on else [],
+                                 clip_mate_clusters=gmap.clusters(out["clip_mates"]) if gmap_on else [])
         out["mates_total"] = {"discordant_pairs": n_total["DISC"], "clip_mates": n_total["CLIP"],
                               "shown_cap": MAX_MATES}
         tm["mates_ms"] = round((time.time() - t0) * 1000)

@@ -124,6 +124,8 @@ class Shared:
         self.cfg, self.align = cfg, align
         self.genome = genome.Genome(cfg)
         self.lib = rte.get_library(cfg.rte_library)
+        from . import gmap
+        gmap.start_loading(cfg)      # hs1 minimap2 index for genome-wide mate placement (background)
         self._warm, self._lock = False, threading.Lock()
 
     def warm(self, ds):
