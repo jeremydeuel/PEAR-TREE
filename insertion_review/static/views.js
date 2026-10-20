@@ -61,6 +61,7 @@ export function site400(L) {
   const v = L.view400;
   if (!v || !v.seq) return section("site", "Insertion site (400 bp)", na("no site sequence (lift failed?)"));
   const ROW = 100, seq = v.seq, n = seq.length;
+  const RBAR_FILL = 12.5 / 10;  // .s-box font-size / .rbar label font-size (style.css)
   const hl = v.highlights || [];
   const junc = v.junctions || [];
   const cls = new Array(n).fill("");
@@ -84,7 +85,7 @@ export function site400(L) {
     for (let i = 0; i < len; i++) {
       const p = rs + i;
       if (p % 10 === 0) ruler.append(h("span", { class: "tick", style: { left: `${i}ch` } }));
-      if (p % 20 === 0 && i < len - 4) ruler.append(h("span", { class: "tlab", style: { left: `${i}ch` } }, fmtInt(p)));
+      if (p % 20 === 0 && i < len - 4) ruler.append(h("span", { class: "tlab", style: { left: `${i}ch` } }, h("span", {}, fmtInt(p))));
     }
     // bases, grouped in runs of equal class
     const bases = h("div", { class: "s-bases" });
@@ -115,11 +116,11 @@ export function site400(L) {
         if (b.side === "R") {
           const room = Math.max(6, Math.min(28, len - i0 + 6)), t = (b.text || "").slice(0, room);
           jl.append(h("span", { class: "jflag jR", style: { left: `${i0}ch` }, "data-tip": `R junction: upstream flank ends at ${fmtInt(b.pos)}; insert head (hs1-forward) follows:\n${b.text || "(none)"}` },
-            "▸", h("span", { class: "ins" }, t + ((b.text || "").length > room ? "…" : ""))));
+            h("span", {}, "▸", h("span", { class: "ins" }, t + ((b.text || "").length > room ? "…" : "")))));
         } else if (b.side === "L") {
           const full = b.text || "", room = Math.max(6, Math.min(28, i0 + 6)), t = full.slice(-room);
           jl.append(h("span", { class: "jflag jL", style: { right: `${len - i0}ch` }, "data-tip": `L junction: insert tail (hs1-forward) precedes downstream flank starting at ${fmtInt(b.pos)}:\n${full || "(none)"}` },
-            h("span", { class: "ins" }, (full.length > room ? "…" : "") + t), "◂"));
+            h("span", {}, h("span", { class: "ins" }, (full.length > room ? "…" : "") + t), "◂")));
         }
       }
       box.append(jl);
@@ -133,13 +134,15 @@ export function site400(L) {
     inRow.forEach((r, k) => {
       const a = Math.max(r.start, rs) - rs, b = Math.min(r.end, re) - rs, w = b - a;
       const ch = r.strand === "-" ? "‹" : "›";
-      let txt = ch.repeat(w);
+      // the label font is smaller than the bases': fill the bar with RBAR_FILL x as many glyphs
+      const wt = Math.ceil(w * RBAR_FILL);
+      let txt = ch.repeat(wt);
       const nm = ` ${r.name} `;
-      if (w > nm.length + 4) { const m = Math.floor((w - nm.length) / 2); txt = ch.repeat(m) + nm + ch.repeat(w - m - nm.length); }
+      if (wt > nm.length + 4) { const m = Math.floor((wt - nm.length) / 2); txt = ch.repeat(m) + nm + ch.repeat(wt - m - nm.length); }
       rib.append(h("span", {
         class: `rbar rc-${repeatKey(r)}`, style: { left: `${a}ch`, width: `${w}ch`, top: `${pk.rows[k] * 13}px` },
         "data-tip": `${r.name} [${r.class}/${r.family}] strand ${strandSym(r.strand)}\n${fmtInt(r.start)}-${fmtInt(r.end)} div ${r.div ?? "–"}%`,
-      }, txt));
+      }, h("span", {}, txt)));
     });
     box.append(rib);
     rows.push(h("div", { class: "s-row" }, h("div", { class: "s-coord" }, fmtInt(rs)), box));

@@ -131,9 +131,12 @@ details.carriers summary { cursor: pointer; color: var(--muted); font-size: 11.5
 .s-box { position: relative; font: 12.5px/1 var(--mono); flex: none; }
 .s-ruler { position: relative; height: 13px; border-bottom: 1px solid var(--line); }
 .s-ruler .tick { position: absolute; bottom: 0; width: 1px; height: 4px; background: var(--muted); }
-.s-ruler .tlab { position: absolute; bottom: 4px; font-size: 9.5px; color: var(--muted); transform: translateX(-1px); white-space: nowrap; }
+/* positioned children of .s-box keep the box font so their `ch` offsets match the bases; smaller text lives in an inner span */
+.s-ruler .tlab { position: absolute; bottom: 4px; line-height: 1; color: var(--muted); transform: translateX(-1px); white-space: nowrap; }
+.s-ruler .tlab > span { font-size: 9.5px; }
 .s-junc { position: relative; height: 15px; }
-.jflag { position: absolute; top: 1px; white-space: nowrap; font-size: 11.5px; color: var(--bp); font-weight: 700; z-index: 2; }
+.jflag { position: absolute; top: 1px; white-space: nowrap; color: var(--bp); font-weight: 700; z-index: 2; }
+.jflag > span { font-size: 11.5px; }
 .jflag .ins { font-weight: 400; background: color-mix(in srgb, var(--ins) 12%, transparent); padding: 0 2px; }
 .ins { color: var(--ins); }
 .s-bases { white-space: pre; padding: 2px 0 3px; letter-spacing: 0; cursor: crosshair; }
@@ -141,7 +144,8 @@ details.carriers summary { cursor: pointer; color: var(--muted); font-size: 11.5
 .s-bases .del { background: var(--del); text-decoration: line-through; text-decoration-color: var(--bad); }
 .bp { position: absolute; top: 13px; bottom: 0; width: 2px; margin-left: -1px; background: var(--bp); z-index: 1; }
 .s-rmsk { position: relative; margin-top: 1px; }
-.rbar { position: absolute; height: 12px; font: 10px/12px var(--mono); color: #fff; white-space: pre; overflow: hidden; text-align: left; border-radius: 2px; opacity: .9; }
+.rbar { position: absolute; height: 12px; line-height: 12px; color: #fff; white-space: pre; overflow: hidden; text-align: left; border-radius: 2px; opacity: .9; }
+.rbar > span { font-size: 10px; }
 .allele { margin-top: 6px; border-top: 1px dashed var(--line); padding-top: 5px; }
 .allele-seq { font-size: 12.5px; word-break: break-all; }
 .allele .tsd { background: var(--tsd); color: var(--tsd-fg); font-weight: 700; }
