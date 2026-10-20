@@ -57,6 +57,7 @@ function renderNav() {
   const isLocus = r.view === "locus";
   $nav.replaceChildren(...[
     h("a", { href: "/", class: "brand", "data-tip": "all patients" }, "insertion review"),
+    h("a", { class: "navlink", href: "/", "data-tip": "back to the run overview" }, "← all runs"),
     h("a", { class: "navlink", href: "/somatic", "data-tip": "somatic TP / unsure verdicts of every patient run" }, "somatic review"),
     h("a", { class: "navlink", href: `#/list${api.filterQS(r.filters || {}) ? "?" + api.filterQS(r.filters || {}) : ""}`, "data-tip": "this patient's loci" }, "loci"),
     h("span", { class: "muted" }, state.meta ? `${state.meta.patient} · ${state.meta.assembly} · ${fmtInt(state.meta.n_loci)} loci` : ""),

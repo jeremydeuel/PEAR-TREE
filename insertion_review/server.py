@@ -98,6 +98,7 @@ class Patient:
         try:
             ds = data.Dataset(self.path)
             shared.warm(ds)
+            ds.meta()            # memoized run summary, so the run overview never computes it
             self.cache = LocusCache(locus.LocusBuilder(ds, shared.genome, shared.align, shared.lib, shared.cfg))
             self.ds = ds
             self.state = "ready"
@@ -112,7 +113,7 @@ class Patient:
         if self.ds is not None:
             m = self.ds.meta()
             d.update(patient=m["patient"], assembly=m["assembly"], n_loci=m["n_loci"],
-                     somatic=m["somatic"], reviewed=len(self.ds.reviews()))
+                     somatic=m["somatic"], reviewed=self.ds.n_reviewed())
         return d
 
 

@@ -610,7 +610,12 @@ class Dataset:
         self.db_path = self.cache_dir / f"{self.patient}.sqlite"
         self.reviews_path = self.cache_dir / f"{self.patient}.reviews.sqlite"
         self.sources = _sources(self.results_dir, self.patient)
-        self._local = threading.local()
+        # one read connection per thread, closed explicitly once its thread has exited: the
+        # threaded dev server runs every request on a fresh thread, and a thread-local connection
+        # is only freed by the cyclic GC -- with ~8 runs x 3 files each, /api/patients polling
+        # ran the process into macOS's 256-fd limit (EMFILE) long before a gen-2 collection
+        self._cons, self._cons_lock = {}, threading.Lock()
+        self._meta = None
         self.somatic_path = self.cache_dir / f"{self.patient}.somatic.sqlite"
         # one builder per cache dir across processes (a `prep` and a server, or two servers on one
         # root): the second waits, then finds the cache fresh instead of racing on the .tmp file
@@ -637,18 +642,35 @@ class Dataset:
         return bool(fp) and fp[0] == _fingerprint(self.sources)
 
     def _con(self) -> sqlite3.Connection:
-        con = getattr(self._local, "con", None)
+        me = threading.current_thread()
+        with self._cons_lock:
+            con = self._cons.get(me)
+            dead = [t for t in self._cons if not t.is_alive()]
+            for t in dead:
+                self._cons.pop(t).close()
         if con is None:
             con = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True, check_same_thread=False)
             con.execute("ATTACH DATABASE ? AS rv", (str(self.reviews_path),))
             con.execute("ATTACH DATABASE ? AS so", (str(self.somatic_path),))
             con.create_function("locus_ok", 1, locus_ok, deterministic=True)
             con.row_factory = sqlite3.Row
-            self._local.con = con
+            with self._cons_lock:
+                self._cons[me] = con
         return con
 
     # ---- listing
     def meta(self) -> dict:
+        """Run summary. Static for the life of the Dataset (the locus cache is read-only and the
+        somatic table is built in __init__), so computed once: the run overview asks every run."""
+        if self._meta is None:
+            self._meta = self._compute_meta()
+        return self._meta
+
+    def n_reviewed(self) -> int:
+        return self._con().execute(
+            "SELECT COUNT(*) FROM rv.reviews WHERE verdict != '' AND locus_ok(locus)").fetchone()[0]
+
+    def _compute_meta(self) -> dict:
         con = self._con()
         cls = [r[0] for r in con.execute(
             f"SELECT class, COUNT(*) n FROM loci l WHERE ord IS NOT NULL AND class IS NOT NULL AND {_GAP_OK} "

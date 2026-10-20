@@ -32,6 +32,12 @@ def main(argv=None):
         ds = Dataset(a.results, rebuild=a.force)
         print(f"{ds.patient} ({ds.assembly}): {ds.n_loci:,} reviewable loci; cache {ds.db_path}")
     elif a.cmd == "serve":
+        import resource
+        # macOS soft limit is 256 fds; every run holds sqlite + tabix + BAM handles
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        want = 8192 if hard == resource.RLIM_INFINITY else min(8192, hard)
+        if soft != resource.RLIM_INFINITY and soft < want:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
         from .server import serve
         serve(a.root, host=a.host, port=a.port, preload=a.open)
     return 0
