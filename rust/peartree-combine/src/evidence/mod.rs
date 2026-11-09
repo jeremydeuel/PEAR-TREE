@@ -78,10 +78,30 @@ struct Judge<'a> {
     bps: Option<&'a Breakpoints>,
 }
 
+/// All accepted discovery files have an evidence sidecar, or a combine-stopping error naming the
+/// missing ones. `files` = (basename, has sidecar). A partial set is never a valid input: reads
+/// from the files without one vanish from the evidence, the far-pair/slippage filters cannot
+/// fire for them and the report's 2-fragment rule then excludes real calls (Pair38 rediscovery,
+/// 249 of 252 colonies).
+fn require_all_sidecars(files: &[(&str, bool)]) -> Result<(), String> {
+    let missing: Vec<&str> = files.iter().filter(|(_, have)| !have).map(|(name, _)| *name).collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{} of {} discovery file(s) have no evidence sidecar (<sample>.txt.gz.evidence.tsv.gz): {}{}; \
+         restore the sidecars or re-run discovery for them before combining",
+        missing.len(),
+        files.len(),
+        missing[..missing.len().min(5)].join(","),
+        if missing.len() > 5 { " ..." } else { "" }
+    ))
+}
+
 /// `apply_evidence(insertions, accepted_files, cfg, breakpoints, threads, shard_dir)`.
 ///
 /// Returns `(insertions, None)` unchanged when no accepted file has a sidecar (python returns
-/// None -> legacy path). Otherwise `(kept, Some(state))`: kept insertions in input order (with
+/// None -> legacy path), and an error when only some have one. Otherwise `(kept, Some(state))`: kept insertions in input order (with
 /// far-pair splits / clip replacements applied), failed (far_pair / slippage) recorded in
 /// `state.failed`. Chunks are evaluated in parallel (rayon, `ctx.threads`), results merged in
 /// insertion order -- output identical for any thread count / chunking. SPEC.md §4.0.
@@ -101,6 +121,16 @@ pub fn apply_evidence(
     if !accepted.iter().any(|&f| store::sidecar_path(&ctx.files[f as usize].path).exists()) {
         return Ok((insertions, None));
     }
+    // before the (expensive) shard store: a partial set would silently disable the evidence
+    // filters for the affected colonies
+    let accepted_sidecars: Vec<(&str, bool)> = accepted
+        .iter()
+        .map(|&f| {
+            let file = &ctx.files[f as usize];
+            (file.basename.as_str(), store::sidecar_path(&file.path).exists())
+        })
+        .collect();
+    require_all_sidecars(&accepted_sidecars)?;
     let min_ind = cfg.min_independent_fragments;
     let members: Vec<Vec<Member>> = insertions.iter().map(member_loci).collect();
     let pool = rayon::ThreadPoolBuilder::new()
@@ -111,19 +141,6 @@ pub fn apply_evidence(
     let mut have_mask = vec![false; ctx.files.len()];
     for &f in store.have() {
         have_mask[f as usize] = true;
-    }
-    let missing: Vec<&str> = accepted
-        .iter()
-        .filter(|&&f| !have_mask[f as usize])
-        .map(|&f| ctx.files[f as usize].basename.as_str())
-        .collect();
-    if !missing.is_empty() {
-        println!(
-            "WARNING: {} discovery file(s) have no evidence sidecar; insertions they contribute to have supported=NA: {}{}",
-            missing.len(),
-            missing[..missing.len().min(5)].join(","),
-            if missing.len() > 5 { " ..." } else { "" }
-        );
     }
     let slip_on = cfg.slippage_reject;
     let far_on = cfg.far_pair_strict;
@@ -729,6 +746,18 @@ mod tests {
     use super::*;
     use crate::consensus::ConsensusResult;
     use crate::model::{InsType, LocusKey, Tok};
+
+    #[test]
+    fn partial_sidecars_are_an_error_naming_the_files() {
+        let err = require_all_sidecars(&[("a.txt.gz", true), ("b.txt.gz", false), ("c.txt.gz", false)]).unwrap_err();
+        assert!(err.starts_with("2 of 3 discovery file(s)"), "{err}");
+        assert!(err.contains("b.txt.gz,c.txt.gz"), "{err}");
+    }
+
+    #[test]
+    fn complete_sidecars_pass() {
+        assert!(require_all_sidecars(&[("a.txt.gz", true), ("b.txt.gz", true)]).is_ok());
+    }
 
     fn ins(contigs: &Interner, uid: u32, name: &str, ty: InsType, open: Option<Side>, files: Vec<FileId>) -> Insertion {
         let k = LocusKey::parse(name, contigs).unwrap();

@@ -850,9 +850,10 @@ def apply_evidence(insertions, input_files, cfg, ref_fetch=None, breakpoints=Non
     use_cons = bool(cfg.get("indel_aware_consensus", False))
     missing = [os.path.basename(f) for f in input_files if os.path.basename(f) not in have]
     if missing:
-        print(f"WARNING: {len(missing)} discovery file(s) have no evidence sidecar; insertions "
-              f"they contribute to have supported=NA: {','.join(missing[:5])}"
-              f"{' ...' if len(missing) > 5 else ''}")
+        raise RuntimeError(f"{len(missing)} of {len(input_files)} discovery file(s) have no evidence "
+                           f"sidecar (<sample>.txt.gz.evidence.tsv.gz): {','.join(missing[:5])}"
+                           f"{' ...' if len(missing) > 5 else ''}; restore the sidecars or re-run "
+                           f"discovery for them before combining")
     if cfg.get("count_short_overhang", False) and ref_fetch is None:
         try:
             from combine_insertions_get_sequence import get_sequence as ref_fetch
