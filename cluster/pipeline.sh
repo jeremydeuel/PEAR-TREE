@@ -137,6 +137,7 @@ AN_MEM="${AN_MEM:-32000}"; AN_CORES="${AN_CORES:-4}"
 RP_MEM="${RP_MEM:-16000}"                 # report; hsc_run.sh passes more (Pair38/41 TERM_MEMLIMIT at 16 GB)
 QUEUE="${QUEUE:-normal}"                  # tier1 wall: 12 h
 AN_QUEUE="${AN_QUEUE:-$QUEUE}"            # annotate; Pair40 ran 7 h of the normal queue's 12 h before its memory kill
+RP_QUEUE="${RP_QUEUE:-$QUEUE}"            # report; Pair31 tree_fit ran past the normal queue's 12 h (2026-11-24)
 RETRY_QUEUE="${RETRY_QUEUE:-long}"        # tier2 wall: 48 h
 CTRL_QUEUE="${CTRL_QUEUE:-week}"          # controller waits out the tier2 array (up to 48 h)
 
@@ -371,7 +372,7 @@ submit_dag() {
     if [ "$GENOTYPE_IMPL" = v2 ] && [ "$PT_REPORT" = 1 ]; then
         jid_rp=$(submit_job -J "${JOB_PREFIX}_report" -w "done($jid_an)" \
             -o "$RUNDIR/logs/report.%J.log" -e "$RUNDIR/logs/report.%J.err" \
-            -n 1 -q "$QUEUE" -M "$RP_MEM" -R "select[mem>$RP_MEM] rusage[mem=$RP_MEM]" \
+            -n 1 -q "$RP_QUEUE" -M "$RP_MEM" -R "select[mem>$RP_MEM] rusage[mem=$RP_MEM]" \
             "$W report")
         log "phase 7 report         : $jid_rp"; record_jobid rp "$jid_rp"
     fi
