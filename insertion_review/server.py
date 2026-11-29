@@ -100,13 +100,31 @@ class Patient:
         self.state, self.error = "idle", None      # idle | loading | ready | error
         self.ds = self.cache = None
         self._lock = threading.Lock()
+        self._stale_since = None       # (source stamp, first seen) while a loaded run's files differ from its cache
 
-    def start(self, shared, pool):
+    def start(self, shared, pool, reload=False):
         with self._lock:
-            if self.state in ("loading", "ready"):
+            if self.state == "loading" or (self.state == "ready" and not reload):
                 return
             self.state, self.error = "loading", None
         pool.submit(self._load, shared)
+
+    RELOAD_SETTLE = 60.0   # s the changed files must stay unchanged first (results are copied in from the farm)
+
+    def reload_if_stale(self, summary, shared, pool) -> None:
+        """Results re-copied under a loaded run: rebuild once the new files have settled."""
+        if self.state not in ("ready", "error") or summary.get("cache") != "stale":
+            self._stale_since = None
+            return
+        from . import crossrun
+        from .data import _sources
+        st = crossrun._stamp(*_sources(self.path, summary["patient"]).values())
+        if self._stale_since is None or self._stale_since[0] != st:
+            self._stale_since = (st, time.time())
+        elif time.time() - self._stale_since[1] >= self.RELOAD_SETTLE:
+            self._stale_since = None
+            print(f"{self.key}: results changed on disk, reloading", flush=True)
+            self.start(shared, pool, reload=True)
 
     def _load(self, shared):
         from . import data, locus
@@ -165,7 +183,10 @@ class Shared:
             print(f"warm-up (numba, chain, tabix) {time.time() - t:.1f}s", flush=True)
 
 
-def create_app(results_root, cfg=config.DEFAULT, prefetch=True, preload=()):
+WATCH_EVERY = 30.0
+
+
+def create_app(results_root, cfg=config.DEFAULT, prefetch=True, preload=(), watch_runs=True):
     shared = Shared(cfg)
     patients = {k: Patient(k, p) for k, p in find_results(results_root).items()}
     loader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="load")   # one cache build at a time
@@ -174,6 +195,25 @@ def create_app(results_root, cfg=config.DEFAULT, prefetch=True, preload=()):
     for k in (patients if open_all else preload):
         if k in patients:
             patients[k].start(shared, loader)
+
+    def watch():
+        """Every WATCH_EVERY s: pick up runs copied in (and open them under --open all), and rebuild a
+        loaded run whose results were replaced on disk once they have settled."""
+        while True:
+            time.sleep(WATCH_EVERY)
+            try:
+                for k, p in find_results_cached(results_root).items():
+                    if k not in patients:
+                        patients[k] = Patient(k, p)
+                        if open_all:
+                            patients[k].start(shared, loader)
+                for pt in list(patients.values()):
+                    pt.reload_if_stale(pt.info(), shared, loader)
+            except Exception as e:  # noqa: BLE001 - the watcher must outlive one bad run dir
+                print(f"watcher: {e!r}", flush=True)
+
+    if watch_runs:
+        threading.Thread(target=watch, daemon=True, name="run-watcher").start()
 
     app = Flask(__name__, static_folder=None)
     app.config["patients"] = patients
