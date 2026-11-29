@@ -78,7 +78,14 @@ function summaryCard(R) {
   const ctg = (side) => {
     const x = c[side]; if (!x) return na(`no ${side} clip`);
     return h("span", {}, `${fmtInt(x.len)} bp (clip ${fmtInt(x.clip_len)}${x.trimmed ? ` − ${x.trimmed} unsupported` : ""} + ${fmtInt(x.extended)} extended by reads; ${x.reads} reads)`,
-      x.closed ? h("span", { class: "pill ok" }, " reached the far flank") : null);
+      x.closed ? h("span", { class: "pill ok" }, " reached the far flank") : null,
+      ...(x.readthrough || []).map((t) => h("span", {
+        class: "pill warn",
+        "data-tip": `the reads crossing the poly-${t.base} disagree after it (sequencing after a long homopolymer is noisy): ` +
+          `${t.crossing} crossing read(s) in ${t.competing + 1} tail(s); the contig continues with the tail ` +
+          (t.guide ? `that matches the ${t.guide.element} consensus` : "carried by the read majority"),
+      }, ` read through the poly-${t.base}: ${t.tail_len} bp from ${t.reads}/${t.crossing} reads` +
+        (t.guide ? ` (${t.guide.element} ${t.guide.cons[0] + 1}-${t.guide.cons[1]}, ${Math.round(t.guide.identity * 100)}%)` : ""))));
   };
   const evIcon = { inversion: "⇄", duplication: "⧉", rearrangement: "↺", deletion: "✂", transduction: "⇢", truncation5: "◁", full5: "◀", end3: "▷",
     polyA: "A", tsd: "⊓", deletion_site: "⊔", unresolved: "?", conflict: "⚠", filler: "∗", second_element: "+", no_element: "∅" };

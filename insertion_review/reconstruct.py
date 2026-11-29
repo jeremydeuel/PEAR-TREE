@@ -96,6 +96,22 @@ def homopolymer_runs(seq, min_len=POLYA_MIN):
     return out
 
 
+def polya_runs(seq, min_len=POLYA_MIN, edge=6):
+    """homopolymer_runs with the edges pulled in to the first / last `edge` pure bases: the run's
+    impurity tolerance otherwise swallows the element's own A/T-rich terminus (L1 ...GTATAAT|AAAA
+    read as poly-T: TTTT|ATTATAC) into the poly-A."""
+    s, out = seq.upper(), []
+    for a, b, base in homopolymer_runs(seq, min_len):
+        pure = base * edge
+        while b - a >= min_len and s[b - edge:b] != pure:
+            b -= 1
+        while b - a >= min_len and s[a:a + edge] != pure:
+            a += 1
+        if b - a >= min_len:
+            out.append((a, b, base))
+    return out
+
+
 # --------------------------------------------------------------------------- 1. contigs
 
 def _hp_mask(seq, min_len=8):
@@ -228,6 +244,120 @@ def _closer(far_flank, start_after):
             return w0 + a.r_start - a.q_start
         return None
     return stop
+
+
+RT_ANCHOR = 30         # informative contig bases before the run that a read-through read must match
+RT_MIN_TAIL = 15       # min bases a read must carry beyond the run
+RT_CLUSTER_ID = 0.8    # tails agree over their first 20 bp
+RT_EL_MIN = 25         # consensus hit on a read-through tail: >= this many bases ...
+RT_EL_ID = 0.9         # ... at >= this identity
+
+
+def _strip_run(s, base):
+    """Skip a poly-`base` run at the start of s, tolerating isolated impurities that are followed by
+    more run (TTTTATTTTT...): -> index of the first base after the run."""
+    i = 0
+    while True:
+        while i < len(s) and s[i] == base:
+            i += 1
+        nxt = s[i + 1:i + 11]
+        if i < len(s) and len(nxt) == 10 and nxt.count(base) >= 8:
+            i += 1
+            continue
+        return i
+
+
+def _readthrough(C, reads, cons_entries, min_start=0):
+    """The contig ends in (or just after) a poly-A/T and majority extension stalled there: the sequence
+    read right after a long homopolymer is noisy (phasing), so the few reads that cross it carry
+    different tails and no column reaches a majority. Collect every read that matches the contig
+    just before the run and crosses it, cluster their post-run tails, and continue with the tail
+    that (a) aligns to a young-element consensus (>= RT_EL_MIN bp at >= RT_EL_ID; most reads, then
+    best score, wins) or else (b) holds >= 2 reads and >= 60 % of all crossing tails.
+    -> (new contig, info dict) or None."""
+    runs = [r for r in homopolymer_runs(C, 12) if r[1] >= len(C) - 8 and r[0] >= min_start + RT_ANCHOR]
+    if not runs:
+        return None
+    a0, a1, base = runs[-1]
+    anchor = C[a0 - RT_ANCHOR:a0]
+    if not _informative(anchor, 0, len(anchor), 20):
+        return None
+    ac = A.encode(anchor)
+    tails = []
+    for pq in reads:
+        a = A._best(pq, anchor, ac, False, ("+",), PAR)
+        if a is None or a.q_end - a.q_start < 20 or a.identity < EXT_MIN_ID or a.r_end < len(anchor) - 1:
+            continue
+        s = pq.seq[a.q_end + (len(anchor) - a.r_end):]
+        k = _strip_run(s, base)
+        if k < 8 or len(s) - k < RT_MIN_TAIL:
+            continue                   # read ends inside the run (or never enters it)
+        tails.append((k, s[k:]))
+    if not tails:
+        return None
+    clusters = []                      # [[(run_len, tail), ...], ...]
+    for t in sorted(tails, key=lambda x: -len(x[1])):
+        for cl in clusters:
+            ref = cl[0][1]
+            n = min(20, len(t[1]), len(ref))
+            if sum(x == y for x, y in zip(t[1][:n], ref[:n])) / n >= RT_CLUSTER_ID:
+                cl.append(t)
+                break
+        else:
+            clusters.append([t])
+
+    def consensus(cl):
+        out = []
+        for i in range(max(len(t) for _, t in cl)):
+            col = [t[i] for _, t in cl if i < len(t)]
+            out.append(max("ACGT", key=col.count))
+        return "".join(out)
+
+    best = None
+    for cl in clusters:
+        tail = consensus(cl)
+        hit = None
+        for ent in cons_entries:
+            h = A._best(A._Prepared(tail), ent["seq"], ent["codes"], False, ("+", "-"), PAR)
+            if h and h.q_end - h.q_start >= RT_EL_MIN and h.identity >= RT_EL_ID and (hit is None or h.score > hit[1].score):
+                hit = (ent["name"], h)
+        key = (hit is not None, len(cl), hit[1].score if hit else 0)
+        if best is None or key > best[0]:
+            best = (key, cl, tail, hit)
+    (has_hit, n, _), cl, tail, hit = best
+    if not has_hit and not (n >= 2 and n / len(tails) >= 0.6):
+        return None
+    run_len = max(a1 - a0, sorted(k for k, _ in cl)[len(cl) // 2])
+    info = {"base": base, "at": max(a0, min_start + SEED_FLANK), "run": run_len, "reads": n, "crossing": len(tails), "competing": len(clusters) - 1,
+            "tail_len": len(tail), "guide": None}
+    if hit:
+        h = hit[1]
+        info["guide"] = {"element": hit[0], "strand": h.strand, "cons": [h.r_start, h.r_end],
+                         "identity": round(h.identity, 4), "len": h.q_end - h.q_start}
+    return C[:a0] + base * run_len + tail, info
+
+
+def extend_through(seed, reads, max_len=MAX_INSERT, stop=None, cons_entries=(), min_start=0):
+    """extend_right, and when it stalls at a poly-A/T, continue with _readthrough's tail.
+    -> (contig, n_supporting_reads, closed_at|None, [read-through info])."""
+    C, n, at = extend_right(seed, reads, max_len, stop)
+    info = []
+    for _ in range(2):
+        if at is not None or not cons_entries:
+            break
+        rt = _readthrough(C, reads, cons_entries, min_start)
+        if rt is None:
+            break
+        C2, inf = rt
+        info.append(inf)
+        if stop:
+            at = stop(C2)
+            if at is not None:
+                C = C2
+                break
+        C, n2, at = extend_right(C2, reads, max_len, stop)
+        n = max(n, n2)
+    return C, n, at, info
 
 
 def _join_homopolymer(r_ins, l_ins):
@@ -415,22 +545,23 @@ class Reconstructor:
         seed_trim = {"R": rt, "L": lt}
         jobs = {}
         if has_r:
-            jobs["R"] = _pool().submit(extend_right, r_seed, pq_f, MAX_INSERT, _closer(down, len(r_seed)))
+            jobs["R"] = _pool().submit(extend_through, r_seed, pq_f, MAX_INSERT, _closer(down, len(r_seed)), self.cons.entries)
         if has_l:
-            jobs["L"] = _pool().submit(extend_right, l_seed, pq_r, MAX_INSERT, _closer(revcomp(up), len(l_seed)))
+            jobs["L"] = _pool().submit(extend_through, l_seed, pq_r, MAX_INSERT, _closer(revcomp(up), len(l_seed)), self.cons.entries)
         contigs = {}
         r_ins = l_ins = ""
         closed = None
         out["seed_trim"] = seed_trim
         if "R" in jobs:
-            C, nsup, at = jobs["R"].result()
+            C, nsup, at, rthr = jobs["R"].result()
             r_ins = C[SEED_FLANK:at] if at is not None else C[SEED_FLANK:]
             contigs["R"] = {"clip_len": len(clips["R"]), "len": len(r_ins), "extended": len(r_ins) - (len(clips["R"]) - rt), "trimmed": rt,
-                            "reads": nsup, "closed": at is not None}
+                            "reads": nsup, "closed": at is not None,
+                            "readthrough": [dict(x, at=x["at"] - SEED_FLANK) for x in rthr]}
             if at is not None:
                 closed = "R"
         if "L" in jobs:
-            C, nsup, at = jobs["L"].result()
+            C, nsup, at, rthr = jobs["L"].result()
             C = revcomp(C)
             cut = len(C) - SEED_FLANK
             if at is not None:
@@ -439,7 +570,9 @@ class Reconstructor:
             else:
                 l_ins = C[:cut]
             contigs["L"] = {"clip_len": len(clips["L"]), "len": len(l_ins), "extended": len(l_ins) - (len(clips["L"]) - lt), "trimmed": lt,
-                            "reads": nsup, "closed": at is not None}
+                            "reads": nsup, "closed": at is not None,
+                            # read-through positions in l_ins coordinates (the L contig is built reverse-complemented)
+                            "readthrough": [dict(x, at=len(l_ins) - (x["at"] - SEED_FLANK)) for x in rthr]}
             if at is not None and closed is None:
                 closed = "L"
         tm["contigs_ms"] = ms(t0)
@@ -491,7 +624,7 @@ class Reconstructor:
         tm["polish_ms"] = ms(t0)
 
         # ---- 2. element choice
-        masks = [[(a, b) for a, b, _ in homopolymer_runs(p)] for p in pieces]
+        masks = [[(a, b) for a, b, _ in polya_runs(p)] for p in pieces]
         scored = []
         for ent in self.cons.entries:
             ch = [chain(p, ent, m) for p, m in zip(pieces, masks)]
@@ -537,7 +670,7 @@ class Reconstructor:
         segs.append({"type": "flank", "side": "up", "start": 0, "end": len(up),
                      "hs1": [c, he - len(up), he], "label": f"upstream flank hs1 {c}:{he - len(up):,}-{he:,}"})
         piece_off = []
-        main_strand = _main_strand(chains)
+        main_strand = _main_strand(chains, ent)
         for k, p in enumerate(pieces):
             if k == 1 and merged is None:
                 fill, fmeta = self._fill(ent, chains, main_strand, has_r, has_l, r_ins, l_ins)
@@ -566,7 +699,7 @@ class Reconstructor:
         for k, p in enumerate(pieces):
             off = piece_off[k]
             ivs = []
-            for a, b, base in homopolymer_runs(p):
+            for a, b, base in polya_runs(p):
                 segs.append({"type": "polyA", "start": off + a, "end": off + b, "base": base,
                              "label": f"poly-{base} {b - a} bp"})
                 ivs.append((a, b))
@@ -746,7 +879,15 @@ def _dist(a, b, hs, he):
     return 0
 
 
-def _main_strand(chains):
+def _main_strand(chains, ent=None):
+    """The element's orientation along the allele: the strand of the segment that reaches the
+    consensus 3' end (the poly-A side fixes it: a 5'-inverted L1's inverted arm can be the longer
+    one), else the strand covering the most bases."""
+    if ent is not None:
+        ends = {s["strand"] for segs in chains for s in segs
+                if not s.get("secondary") and s["cons_end"] >= ent["len"] - 20}
+        if len(ends) == 1:
+            return ends.pop()
     w = {"+": 0, "-": 0}
     for segs in chains:
         for s in segs:

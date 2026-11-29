@@ -65,6 +65,42 @@ def test_inversion_event():
     assert any(e["type"] == "inversion" for e in ev), [e["text"] for e in ev]
 
 
+
+def test_polya_runs_keep_element_terminus():
+    # antisense L1 3' end as seen from the R junction: poly-T, then revcomp(...GAGTATAAT)
+    s = "T" * 28 + "ATTATACTCTAAGTTTCAGG"
+    a, b, base = RC.polya_runs(s)[0]
+    assert (a, b, base) == (0, 28, "T"), RC.polya_runs(s)
+    assert RC.homopolymer_runs(s)[0][1] > 28        # the tolerant run swallows ATTAT
+
+
+def test_readthrough_past_polyt():
+    """PD49227 7:93332958: majority extension stalls at the poly-T because the 3 reads that cross it
+    carry 3 different tails (only one is the element; the others are post-homopolymer noise)."""
+    up = rand(400)
+    l1 = CONS.by_name["L1HS"]["seq"]
+    tail_el = A.revcomp(l1[5940:6019])                 # antisense L1HS 3' end
+    seed = up[-RC.SEED_FLANK:] + "T" * 24 + "ATTT"     # clip consensus: poly-T + junk
+    reads = [A._Prepared(up[-60:] + "T" * 26 + tail_el[:40]),
+             A._Prepared(up[-60:] + "T" * 36 + rand(40)),
+             A._Prepared(up[-60:] + "T" * 32 + "ATTTTAAAAAATAAAAAATTAAAATTGTTTTATTATAATG")]
+    C, n, at = RC.extend_right(seed, reads)
+    assert tail_el[:20] not in C                      # the old behaviour: stuck at the run
+    C, n, at, info = RC.extend_through(seed, reads, RC.MAX_INSERT, None, CONS.entries)
+    assert tail_el[:40] in C, C
+    assert info and info[0]["guide"]["element"] == "L1HS" and info[0]["crossing"] == 3, info
+    # no consensus hit and no majority: no read-through
+    noise = [A._Prepared(up[-60:] + "T" * 30 + rand(40)) for _ in range(3)]
+    assert RC._readthrough(seed, noise, CONS.entries) is None
+
+
+def test_main_strand_follows_3p_end():
+    l1 = CONS.by_name["L1HS"]
+    segs = [{"strand": "-", "q_start": 0, "q_end": 37, "cons_start": 5982, "cons_end": 6019},
+            {"strand": "+", "q_start": 100, "q_end": 316, "cons_start": 2976, "cons_end": 3192}]
+    assert RC._main_strand([segs]) == "+"            # longest arm
+    assert RC._main_strand([segs], l1) == "-"        # the arm at the 3' end fixes the orientation
+
 if __name__ == "__main__":
     A.warmup()
     for name, fn in list(globals().items()):
