@@ -7,7 +7,7 @@ import { alignmentText } from "./views.js";
 
 const FAMCOL = { L1: "var(--c-L1)", Alu: "var(--c-Alu)", SVA: "var(--c-SVA)" };
 const famOf = (name) => (/^L1/i.test(name || "") ? "L1" : /^ALU/i.test(name || "") ? "Alu" : /^SVA/i.test(name || "") ? "SVA" : "other");
-const SEGCOL = { flank: "var(--c-simple)", polyA: "var(--ok)", unmatched: "var(--bad)", genomic: "var(--c-ERV)", local: "var(--c-LTR)", gap: "var(--muted)" };
+const SEGCOL = { flank: "var(--c-simple)", polyA: "#000", unmatched: "var(--bad)", genomic: "var(--c-ERV)", local: "var(--c-LTR)", gap: "var(--muted)" };
 const segColor = (sg) => (sg.type === "element" ? FAMCOL[famOf(sg.element)] || "var(--c-other)" : SEGCOL[sg.type] || "var(--c-other)");
 const ROLECOL = { CLIP: "var(--h-this)", DISC: "var(--h-other)", MATE: "var(--h-mate)", POLYA: "var(--ok)", SPAN: "var(--c-simple)" };
 const BASECOL = { A: "#2f9e44", C: "#1c7ed6", G: "#e8890c", T: "#e03131", N: "#868e96" };
@@ -122,8 +122,8 @@ function structureLegend() {
   return h("div", { class: "legend small" },
     it("var(--c-simple)", "hs1 flank"), it("var(--c-L1)", "L1"), it("var(--c-Alu)", "Alu"), it("var(--c-SVA)", "SVA"),
     it("repeating-linear-gradient(45deg, var(--c-L1) 0 3px, transparent 3px 6px)", "consensus-inferred (not observed)"),
-    it("var(--ok)", "poly-A/T"), it("var(--bad)", "unmatched"), it("var(--c-ERV)", "genome elsewhere"), it("var(--c-LTR)", "near the site"),
-    h("span", { class: "muted" }, " · chevrons = element 5′→3′ · crossed ribbons = antisense"));
+    it("#000", "poly-A/T"), it("var(--bad)", "unmatched"), it("var(--c-ERV)", "genome elsewhere"), it("var(--c-LTR)", "near the site"),
+    h("span", { class: "muted" }, " · chevrons = element 5′→3′ (poly-A →, poly-T ←) · crossed ribbons = antisense"));
 }
 
 // ------------------------------------------------------------------ structure svg
@@ -155,6 +155,8 @@ function structureSvg(R, W) {
     tipFn(r, () => segTip(R, sg));
     svg.append(r);
     if (sg.type === "element" && x1 - x0 > 14) chevrons(svg, x0, x1, yS + hS / 2, sg.strand);
+    // poly-A/T: the run IS the element's 3' end, so its base gives the direction (A = sense →, T = antisense ←)
+    if (sg.type === "polyA" && x1 - x0 >= 5) chevrons(svg, x0, x1, yS + hS / 2, sg.base === "T" ? "-" : "+");
     if (sg.type === "gap") svg.append(s("text", { x: (x0 + x1) / 2, y: yS + 13, "text-anchor": "middle", class: "rc-lab" }, "?"));
   }
   if (!el) return svg;
@@ -197,7 +199,8 @@ function structureSvg(R, W) {
 
 function chevrons(svg, x0, x1, y, strand) {
   const step = 14, r = 3.5;
-  for (let p = x0 + step / 2; p < x1 - 3; p += step) {
+  const first = x1 - x0 < step ? (x0 + x1) / 2 : x0 + step / 2;    // a short segment still gets one, centred
+  for (let p = first; p < x1 - 1.5; p += step) {
     const d = strand === "-" ? `M${p + r / 2},${y - r} L${p - r / 2},${y} L${p + r / 2},${y + r}` : `M${p - r / 2},${y - r} L${p + r / 2},${y} L${p - r / 2},${y + r}`;
     svg.append(s("path", { d, class: "rc-chev" }));
   }
