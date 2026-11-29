@@ -538,6 +538,7 @@ pub fn classify(
                     | "SV_DELETION"
                     | "SV_DUPLICATION"
                     | "SV_INVERSION"
+                    | "SV_TRANSLOCATION"
                     | "microsatellite"
                     | "templated_insertion"
             )

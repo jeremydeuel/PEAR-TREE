@@ -393,6 +393,7 @@ def classify(res, lib, ctx=None, cfg=None, novel_finder=None, premrna=None,
         elif call.has_polya_3p and nonpolya_unknown < c["min_unknown_bp"] and not flank3 and not pg_genes:
             call.element = "POLYA_ONLY"
         elif legacy_class in ("non_RTE_SV", "SV_DELETION", "SV_DUPLICATION", "SV_INVERSION",
+                              "SV_TRANSLOCATION",
                               "microsatellite",
                               # an integrated retrovirus / lentiviral vector: integrase-mediated,
                               # so the TPRT hallmarks do not apply (its 5 bp TSD is integrase's,

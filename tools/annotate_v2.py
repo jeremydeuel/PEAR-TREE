@@ -1007,7 +1007,18 @@ class Insertion:
     def _ref_bases(self, start, end):
         """Discovery-genome bases [start, end) (0-based half-open) on this locus's contig, or ''
         when no genome is configured / readable (callers must then stay conservative)."""
-        cls = type(self)
+        genome = self._discovery_genome()
+        loc = self._parse_locus()
+        if genome is None or loc is None or end <= start:
+            return ''
+        try:
+            return genome.fetch(loc[0], start, end).upper()
+        except Exception:
+            return ''
+
+    @classmethod
+    def _discovery_genome(cls):
+        """The lazily opened discovery genome (CONFIG annotate.genome_2bit), or None."""
         if cls._GENOME is False:
             try:
                 try:
@@ -1018,13 +1029,7 @@ class Insertion:
             except Exception as exc:           # missing py2bit / file: no reference checks
                 print(f"annotate: no discovery genome for SV checks ({exc})", file=sys.stderr)
                 cls._GENOME = None
-        loc = self._parse_locus()
-        if cls._GENOME is None or loc is None or end <= start:
-            return ''
-        try:
-            return cls._GENOME.fetch(loc[0], start, end).upper()
-        except Exception:
-            return ''
+        return cls._GENOME
 
     def _breakpoint_sv_subtype(self):
         """A plain deletion / tandem duplication, or None: each soft-clip is nothing but the
@@ -1137,6 +1142,220 @@ class Insertion:
                 return f"SV_DELETION: {-size} bp deletion (clips = reference across the breakpoint{notes})"
             return f"SV_DUPLICATION: {size} bp tandem duplication (clips = reference across the breakpoint{notes})"
         return None
+
+    # ------------------------------------------- balanced rearrangement: ONE partner breakpoint
+    @staticmethod
+    def _ungapped_placements(q, w, max_mm_frac, seed=12):
+        """Ungapped placements of probe `q` in window `w` with <= max_mm_frac mismatches, as a
+        sorted list of (start, mismatches). Seeded on three exact `seed`-mers (start / middle /
+        end of the probe), so a placement needs one of them intact."""
+        n = len(q)
+        if n < seed or len(w) < n:
+            return []
+        limit = int(n * max_mm_frac)
+        out = {}
+        for off in sorted({0, (n - seed) // 2, n - seed}):
+            sd = q[off:off + seed]
+            i = w.find(sd)
+            while i != -1:
+                st = i - off
+                if st >= 0 and st + n <= len(w) and st not in out:
+                    mm = sum(1 for a, b in zip(q, w[st:st + n]) if a != b)
+                    if mm <= limit:
+                        out[st] = mm
+                i = w.find(sd, i + 1)
+        return sorted(out.items())
+
+    @staticmethod
+    def _chrom_rank(c):
+        c = c[3:] if c.startswith('chr') else c
+        return (0, int(c), '') if c.isdigit() else (1, 0, c)
+
+    def _balanced_breakpoint_sv(self):
+        """A balanced (reciprocal) rearrangement seen from ONE of its two breakpoints, or None
+        (Jeremy 2026-11-29, PD47703 13:26476066-26476063: a somatic t(9;13) typed `templated/
+        complex insertion; RTE: ALU_Y` because the chr9 partner sequence next to the breakpoint
+        is a reference AluY).
+
+        At a breakpoint of a reciprocal exchange BOTH junctions sit a few bp apart, so discovery
+        pairs them into one two-sided "insertion" whose gap is the few bases lost / duplicated
+        at this site. Its clips are not the two ends of an inserted piece but the two SIDES of
+        the partner breakpoint:
+
+            left clip  = partner reference ENDING at the partner breakpoint
+            right clip = partner reference STARTING at the partner breakpoint
+
+        i.e. left clip + right clip read as ONE contiguous stretch of the partner locus (give or
+        take the bases lost / duplicated there). An inserted segment -- templated insertion, 3'
+        transduction, assembly-missing sequence -- is the opposite arrangement: the RIGHT clip is
+        its start and the LEFT clip its end, so right ... left is contiguous and the two clips
+        point INTO the segment; they can only abut left-then-right if the segment is shorter than
+        the probes themselves, which the exact reference match below then refuses. A mobile
+        element's clips (head on one side, tail + poly-A on the other) are never contiguous in
+        any single copy. That geometry is the whole test, and it is why it may run before the
+        element logic and be exclusive.
+
+        It is checked against the REFERENCE rather than the two clip remaps, because the aligner
+        places the two clips independently: in PD47703 the partner sits in an inverted segmental
+        duplication and bowtie2 put the left clip on one copy (chr9:109152080-) and the right
+        clip on the other (chr9:106577583+), 2.6 Mb apart. So: every credible remap of EITHER
+        clip (end-to-end or --local; any MAPQ by default -- the reference match is the
+        evidence, the remap only says where to look, and a low MAPQ is noted) is lifted to the discovery
+        assembly, the reference +-sv_bal_window around it is fetched, and BOTH clips'
+        junction-proximal probes (<= sv_bal_probe bp) must place there, ungapped, in the same
+        orientation, left probe then right probe, with between them at most sv_bal_max_loss bp
+        missing or sv_bal_max_dup bp shared, at <= sv_bal_max_mismatch (4%) mismatches per probe.
+        Up to sv_adj_max_seam junction bases per clip may be untemplated, but only for probes that
+        then match exactly (a seam plus mismatches is how a paralogous Alu fits: PD47703
+        3:63208995, 15:28174959, both germline in all 259 colonies). A probe that places more than once in the window (tandem repeat /
+        minisatellite) decides nothing.
+
+        Partner on another contig -> SV_TRANSLOCATION (either orientation); same contig, distal,
+        reverse orientation -> SV_INVERSION (a balanced inversion breakpoint); same contig,
+        distal, co-oriented -> SV_TRANSLOCATION worded as an intrachromosomal exchange. Needs the
+        discovery genome; without it (or without a remap of either clip) this is a no-op."""
+        A = CONFIG['annotate']
+        loc = self._parse_locus()
+        if loc is None or not A.get('sv_balanced', True):
+            return None
+        contig, s, e = loc
+        kmin = A.get('sv_bal_min_clip', 25)
+        kmax = A.get('sv_bal_probe', 60)
+        li, ri = (c.upper() for c in self._insert_clips())
+        if len(li) < kmin or len(ri) < kmin:
+            return None
+        floor = A.get('sv_bal_min_mapq', 0)
+        anchors = []                   # (contig, pos, strand, mapq)
+        for maps in (self.left_maps, self.right_maps):
+            for pos, qual, _, strand in maps:
+                m = self._MAP_RE.match(pos)
+                if m and qual is not None and qual >= floor:
+                    anchors.append((m.group(1), int(m.group(2)), strand, qual))
+        for maps in (self.left_local_maps, self.right_local_maps):
+            for pc, pp, strand, _, mapq in maps:
+                if mapq is not None and mapq >= floor:
+                    anchors.append((pc, pp, strand, mapq))
+        anchors.sort(key=lambda a: -a[3])   # the best-placed remap names the window first
+        if not anchors:
+            return None
+        genome = self._discovery_genome()
+        if genome is None:
+            return None
+        min_ent = A.get('sv_bal_min_entropy', 1.5)
+        max_mm = A.get('sv_bal_max_mismatch', 0.04)
+        max_seam = A.get('sv_adj_max_seam', 6)
+        max_loss = A.get('sv_bal_max_loss', 100)
+        max_dup = A.get('sv_bal_max_dup', 20)
+        pad = A.get('sv_bal_window', 600)
+        mind = A.get('sv_min_distance', 1000)
+
+        def probes(clip, left):
+            """(seam, probe) per number of untemplated junction bases, smallest seam first."""
+            out = []
+            for t in range(max_seam + 1):
+                q = clip[max(0, len(clip) - t - kmax):len(clip) - t] if left else clip[t:t + kmax]
+                if len(q) < kmin or 'N' in q or self._shannon(q) < min_ent:
+                    break
+                out.append((t, q))
+            return out
+
+        lprobes, rprobes = probes(li, True), probes(ri, False)
+        if not lprobes or not rprobes:
+            return None
+        # A clip that carries this site's OWN flank is not a partner: the clips of a SHORT
+        # insertion run through the insert into the opposite flank (left clip = left-flank tail
+        # + insert), and those of a small deletion / duplication are the flanks themselves. When
+        # the site lies in a repeat or a segmental duplication such clips remap to a paralogous
+        # copy, where "flank tail + insert" and "insert + flank head" read as one contiguous
+        # stretch overlapping by the insert length -- the very signature tested here (PD47703
+        # scan: 3:48131151 a germline 14 bp indel inside a reference AluSz, 14:45025555 18 bp in
+        # an L1HS, 19:14996521 a 27 bp deletion with an X paralog). A partner breakpoint's clips
+        # share nothing with the site.
+        lf, rf = (f.upper() for f in self._flank_uppers())
+        near = A.get('sv_bal_flank_near', 50)
+        k_near, k_any = A.get('sv_bal_flank_near_match', 10), A.get('sv_bal_flank_match', 14)
+        for q in (lprobes[0][1], rprobes[0][1]):
+            for adj, full in ((lf[:near], lf), (rf[-near:], rf)):
+                if self._longest_submatch(q, adj) >= k_near \
+                        or self._longest_submatch(q, full) >= k_any:
+                    return None
+        best = None
+        seen = set()
+        for pc, pp, ps, aq in anchors:
+            lifted = self._lift_partner(pc, pp, ps)
+            if lifted is None:
+                continue
+            c, p = lifted[0], lifted[1]
+            same = self._bare_contig(c) == self._bare_contig(contig)
+            if (c, p // pad) in seen:
+                continue
+            seen.add((c, p // pad))
+            w0 = max(0, p - pad)
+            try:
+                win = genome.fetch(c, w0, p + pad).upper()
+            except Exception:
+                win = ''
+            if len(win) < 2 * kmin:
+                continue
+            for orient in '+-':
+                w = win if orient == '+' else self._rc(win)
+                hit = None
+                for tl, lq in lprobes:
+                    lp = self._ungapped_placements(lq, w, max_mm)
+                    if len(lp) != 1:
+                        continue                   # absent, or a tandem repeat: decides nothing
+                    for tr, rq in rprobes:
+                        rp = self._ungapped_placements(rq, w, max_mm)
+                        if len(rp) != 1:
+                            continue
+                        if (tl or tr) and (lp[0][1] or rp[0][1]):
+                            continue               # a seam is only granted to exact probes
+                        gap = rp[0][0] - (lp[0][0] + len(lq))   # partner bases between the clips
+                        if -max_dup <= gap <= max_loss:
+                            hit = (tl + tr, abs(gap), lp[0][1] + rp[0][1], gap, tl, tr,
+                                   rp[0][0], lp[0][0] + len(lq))
+                            break
+                    if hit:
+                        break
+                if hit is None:
+                    continue
+                # partner coordinate (1-based) of the base joined to this site's LEFT flank, i.e.
+                # the first reference base of the right clip
+                bp = w0 + hit[6] + 1 if orient == '+' else w0 + len(w) - hit[6]
+                if same and min(abs(bp - s), abs(bp - e)) < mind:
+                    continue                       # local: _adjacent_sv / the duplication tests
+                cand = hit[:3] + (c, bp, orient, same) + hit[3:6] + (aq,)
+                if best is None or cand[:3] < best[:3]:
+                    best = cand
+        if best is None:
+            return None
+        _, _, mm, c, bp, orient, same, gap, tl, tr, aq = best
+        notes = []
+        if gap > 0:
+            notes.append(f"{gap} bp lost at partner")
+        elif gap < 0:
+            notes.append(f"{-gap} bp duplicated at partner")
+        site_gap = e - s
+        if site_gap < 0:
+            notes.append(f"{-site_gap} bp lost at site")
+        elif site_gap > 1:
+            notes.append(f"{site_gap} bp duplicated at site")
+        if tl or tr:
+            notes.append(f"untemplated seam {tl}/{tr} bp")
+        if mm:
+            notes.append(f"{mm} mismatches")
+        if aq < A.get('sv_min_mapq', 30):
+            notes.append(f"partner remap MAPQ {aq}: placement may be a paralog")
+        tail = f"left + right clip = partner reference across ONE breakpoint{''.join('; ' + n for n in notes)}"
+        where = f"{c}:{bp}({orient})"
+        if not same:
+            a, b = sorted((self._bare_contig(contig), self._bare_contig(c)), key=self._chrom_rank)
+            return f"SV_TRANSLOCATION: balanced translocation t({a};{b}) -> {where} ({tail})"
+        dist = self._fmt_dist(min(abs(bp - s), abs(bp - e)))
+        if orient == '-':
+            return f"SV_INVERSION: balanced inversion breakpoint -> {where}, {dist} ({tail})"
+        return (f"SV_TRANSLOCATION: reciprocal intrachromosomal exchange -> {where}, {dist} "
+                f"({tail})")
 
     # ------------------------------------------------------------------- flank-leak Dfam demotion
     def _dfam_is_flank_leak(self, dfam, side):
@@ -1462,7 +1681,7 @@ class Insertion:
         ltr = self._provirus_conclusion()
         if ltr is not None:
             return ltr
-        sv = self._breakpoint_sv_subtype()
+        sv = self._breakpoint_sv_subtype() or self._balanced_breakpoint_sv()
         if sv is not None:
             return sv
         base = self._element_conclusion()
@@ -2599,6 +2818,10 @@ class VariantAnnotationContainer:
             return 'SV_DELETION'
         if head.startswith('SV_INVERSION'):
             return 'SV_INVERSION'
+        # a balanced rearrangement seen from one breakpoint: both clips are the two sides of ONE
+        # partner breakpoint (Insertion._balanced_breakpoint_sv)
+        if head.startswith('SV_TRANSLOCATION'):
+            return 'SV_TRANSLOCATION'
         if head.startswith('SV_DUPLICATION') or head.startswith('tandem/segmental duplication') \
                 or head.startswith('local duplication'):
             return 'SV_DUPLICATION'
