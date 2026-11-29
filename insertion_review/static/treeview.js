@@ -1,8 +1,10 @@
 // Patient tree page: reviewed insertions placed on the branch above their carriers' MRCA,
-// TP53-mutant clades shaded. Data: GET api/tree?verdicts=TP[,unsure,FP]
-import { h, s, elementKey, fmtInt } from "./util.js";
+// TP53-mutant clades shaded. Data: GET api/tree?verdicts=TP[,pending,unsure,FP] -- FINAL verdicts: "TP" is a genuine
+// TP (LINE / ALU / SVA: first review TP + second sign-off TP), "pending" a first-pass TP awaiting its second sign-off.
+import { h, s, elementKey, fmtInt, verdictPill } from "./util.js";
 
-const VERDICTS = ["TP", "unsure", "FP"];
+const VERDICTS = ["TP", "pending", "unsure", "FP"];
+const VLABEL = { TP: "TP (genuine)", pending: "TP · 2nd pending", unsure: "unsure", FP: "FP" };
 
 function lsGet(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } }
@@ -35,7 +37,7 @@ export async function renderTreePage(host, onOpen, setStatus) {
         h("input", { type: "checkbox", checked: state.verdicts.includes(v), onchange: (e) => {
           state.verdicts = e.target.checked ? [...state.verdicts, v] : state.verdicts.filter((x) => x !== v);
           draw();
-        } }), h("span", { class: `pill verdict v-${v}` }, v))),
+        } }), h("span", { class: `pill verdict v-${v}` }, VLABEL[v]))),
       h("label", { class: "chk", "data-tip": "equal branch lengths (topology only); default = branch length in SNVs" },
         h("input", { type: "checkbox", checked: state.clado, onchange: (e) => { state.clado = e.target.checked; draw(); } }), "cladogram"),
       h("label", { class: "chk" },
@@ -147,11 +149,11 @@ function treeSvg(T, ins, { width, clado, labels, onOpen }) {
     list.forEach((d, i) => {
       const f = (i + 1) / (list.length + 1);
       const cx = xb - xa > 14 ? xa + (xb - xa) * f : xb - 4 - i * 9;
-      const cls = `ins-mk el-fill-${elementKey(d.class)} v-${d.verdict}${d.monophyletic ? "" : " nonmono"}`;
-      const tip = `${d.id} · ${d.verdict}${d.note ? " — " + d.note : ""}\n${d.class || "?"}${d.class_reviewer ? ` (reviewer; pipeline ${d.class_pipeline || "?"})` : ""} · ${d.conclusion || ""}\n` +
+      const cls = `ins-mk el-fill-${elementKey(d.class)} v-${d.final}${d.monophyletic ? "" : " nonmono"}`;
+      const tip = `${d.id} · ${verdictPill(d).text}${d.note ? " — " + d.note : ""}\n${d.class || "?"}${d.class_reviewer ? ` (reviewer; pipeline ${d.class_pipeline || "?"})` : ""} · ${d.conclusion || ""}\n` +
         `${d.n_carriers} carrier(s) (${d.carriers_source})${d.monophyletic ? "" : ` · NOT monophyletic: clade also has ${d.extra.length} non-carrier tip(s)`}` +
         `${d.in_tp53_clade?.length ? "\ninside TP53 clade: " + d.in_tp53_clade.join(", ") : ""}\nclick to open`;
-      const node = d.verdict === "FP"
+      const node = d.final === "FP"
         ? s("path", { d: `M${cx - 4},${y - 4} L${cx + 4},${y + 4} M${cx - 4},${y + 4} L${cx + 4},${y - 4}`, class: cls, "data-tip": tip })
         : s("circle", { cx, cy: y, r: 4.5, class: cls, "data-tip": tip });
       node.addEventListener("click", () => onOpen(d.id));
@@ -190,7 +192,7 @@ function insertionTable(T, ins, onOpen) {
     h("thead", {}, h("tr", {}, ["locus", "verdict", "class", "conclusion", "tier", "carriers", "placement", "TP53 clade", "note"].map((x) => h("th", {}, x)))),
     h("tbody", {}, ins.map((d) => h("tr", { class: "clickrow", onclick: () => onOpen(d.id) },
       h("td", { class: "mono" }, d.id),
-      h("td", {}, h("span", { class: `pill verdict v-${d.verdict}` }, d.verdict)),
+      h("td", {}, (() => { const vp = verdictPill(d); return h("span", { class: `pill verdict ${vp.cls}`, "data-tip": vp.tip }, vp.text); })()),
       h("td", {}, d.class ? h("span", { class: `pill cls el-${elementKey(d.class)}${d.class_reviewer ? " override" : ""}`, "data-tip": d.class_reviewer ? `reviewer class; pipeline: ${d.class_pipeline || "?"}` : "" }, d.class_reviewer ? "✎ " : "", d.class) : ""),
       h("td", { class: "concl-cell" }, d.conclusion || ""),
       h("td", {}, d.tier || ""),

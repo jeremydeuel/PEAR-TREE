@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Somatic review</title>
+<title>Secondary review</title>
 <link rel="stylesheet" href="/static/style.css">
 <style>
   #som { padding: 10px 12px; }
@@ -21,12 +21,12 @@
 <header id="topbar"><div id="nav">
   <a class="brand" href="/" data-tip="all patients">insertion review</a>
   <a class="navlink" href="/" data-tip="back to the run overview">← all runs</a>
-  <span class="muted">somatic review · reviewer verdicts across every patient run</span>
+  <span class="muted">secondary review · second sign-off of first-pass TP LINE / ALU / SVA calls, across every patient run</span>
   <span class="spacer"></span>
 </div><div id="status"></div></header>
 <main id="som"></main>
 <script type="module">
-import { h, fmtInt, fmtNum, initTooltip, elementKey } from "/static/util.js";
+import { h, fmtInt, fmtNum, initTooltip, elementKey, verdictPill } from "/static/util.js";
 
 const $m = document.getElementById("som"), $st = document.getElementById("status");
 const QUEUE = "somatic";
@@ -35,15 +35,19 @@ let data = null, sel = 0, shown = [];
 function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } }
 
+// Rows = first-pass TPs on LINE / ALU / SVA calls only (PROVIRUS_LTR and every other class need no second
+// sign-off and are not listed). status = the row's final verdict: pending (no second sign-off yet), TP
+// (TP + TP: genuine), FP (rejected at the second review), unsure.
+const STATUS = [["pending", "awaiting 2nd"], ["TP", "TP ✓✓ genuine"], ["FP", "2nd: FP"], ["unsure", "2nd: unsure"]];
 // filters live in the hash so reload / back keep them
 function getF() {
   const p = new URLSearchParams(location.hash.replace(/^#/, ""));
-  return { verdicts: (p.get("verdicts") || "TP,unsure").split(",").filter(Boolean),
+  return { status: (p.get("status") ?? "pending").split(",").filter(Boolean),
     run: p.get("run") || "", tier: p.get("tier") || "", q: p.get("q") || "" };
 }
 function setF(f) {
   const p = new URLSearchParams();
-  p.set("verdicts", f.verdicts.join(","));
+  p.set("status", f.status.join(","));
   for (const k of ["run", "tier", "q"]) if (f[k]) p.set(k, f[k]);
   location.hash = p.toString();
 }
@@ -51,8 +55,7 @@ function setF(f) {
 async function load() {
   const f = getF();
   $st.textContent = "loading…"; $st.className = "busy";
-  const qs = new URLSearchParams({ verdicts: f.verdicts.join(",") || "TP" });
-  try { data = await (await fetch(`/api/somatic_reviews?${qs}`, { cache: "no-store" })).json(); }
+  try { data = await (await fetch("/api/somatic_reviews", { cache: "no-store" })).json(); }
   catch (e) { $st.textContent = `error: ${e}`; $st.className = "err"; return; }
   render();
 }
@@ -60,15 +63,18 @@ async function load() {
 function render() {
   const f = getF();
   const q = f.q.toLowerCase();
-  shown = data.rows.filter((r) => (!f.run || r.key === f.run) && (!f.tier || r.tier === f.tier) &&
-    (!q || [r.id, r.element_class, r.element, r.conclusion, r.note, r.ann_class, r.ann_note, r.site_gene, r.carriers]
+  shown = data.rows.filter((r) => f.status.includes(r.final) && (!f.run || r.key === f.run) && (!f.tier || r.tier === f.tier) &&
+    (!q || [r.id, r.element_class, r.element, r.conclusion, r.note, r.note2, r.ann_class, r.ann_note, r.site_gene, r.carriers]
       .some((x) => x != null && String(x).toLowerCase().includes(q))));
   // the queue the locus pages walk with prev/next (this exact order and filter)
   lsSet("ir-queue", JSON.stringify({ name: QUEUE, items: shown.map((r) => ({ key: r.key, id: r.id })) }));
   sel = Math.min(sel, Math.max(0, shown.length - 1));
-  const counts = {}; for (const r of data.rows) counts[r.key] = (counts[r.key] || 0) + 1;
-  const vchk = (v) => h("label", { class: "chk" }, h("input", { type: "checkbox", checked: f.verdicts.includes(v),
-    onchange: (e) => setF({ ...f, verdicts: e.target.checked ? [...f.verdicts, v] : f.verdicts.filter((x) => x !== v) }) }), v);
+  const inStatus = data.rows.filter((r) => f.status.includes(r.final));
+  const counts = {}; for (const r of inStatus) counts[r.key] = (counts[r.key] || 0) + 1;
+  const nSt = data.counts || {};
+  const vchk = ([v, label]) => h("label", { class: "chk" }, h("input", { type: "checkbox", checked: f.status.includes(v),
+    onchange: (e) => setF({ ...f, status: e.target.checked ? [...f.status, v] : f.status.filter((x) => x !== v) }) }),
+    h("span", { class: `pill verdict v-${v}` }, label), ` ${fmtInt(nSt[v] || 0)}`);
   const tiers = [...new Set(data.rows.map((r) => r.tier).filter(Boolean))].sort();
   const search = h("input", { type: "search", value: f.q, placeholder: "locus, element, gene, note…", size: 28 });
   search.addEventListener("change", () => setF({ ...f, q: search.value.trim() }));
@@ -78,13 +84,13 @@ function render() {
   shown.forEach((r, i) => {
     if (r.key !== lastKey) {
       lastKey = r.key;
-      body.push(h("tr", { class: "grp" }, h("td", { colspan: 14 }, r.key, r.patient !== r.key ? ` (${r.patient})` : "",
+      body.push(h("tr", { class: "grp" }, h("td", { colspan: 15 }, r.key, r.patient !== r.key ? ` (${r.patient})` : "",
         h("span", { class: "muted small" }, `  ${shown.filter((x) => x.key === r.key).length} loci`),
         r.state !== "ready" ? h("span", { class: `small st-${r.state}` }, `  · run ${r.state === "idle" ? "not loaded (opens on click)" : r.state}`) : null)));
     }
     const ov = r.ann_class;
     body.push(h("tr", { class: i === sel ? "sel" : "", dataset: { i }, onclick: () => openRow(i) },
-      h("td", {}, h("span", { class: `pill verdict v-${r.verdict}` }, r.verdict)),
+      h("td", {}, (() => { const vp = verdictPill(r); return h("span", { class: `pill verdict ${vp.cls}`, "data-tip": vp.tip }, vp.text); })()),
       h("td", {}, r.tier ? h("span", { class: `pill tier tier-${r.tier}`, "data-tip": r.tier_note || "" }, r.tier, r.tier_note ? " *" : "") : h("span", { class: "muted small", "data-tip": "not in the somatic xlsx" }, "–")),
       h("td", { class: "mono nowrap" }, h("a", { href: href(r), onclick: (e) => { e.preventDefault(); e.stopPropagation(); openRow(i); } }, r.id)),
       h("td", {}, ov ? h("span", { class: `pill cls el-${elementKey(ov)} override`, "data-tip": `reviewer class (pipeline: ${r.element_class || "?"})${r.ann_note ? " — " + r.ann_note : ""}` }, "✎ ", ov)
@@ -98,24 +104,27 @@ function render() {
       h("td", { class: "mono small", "data-tip": r.carriers || "" }, short(r.carriers || r.joint_best || "", 28)),
       h("td", { class: "num" }, fmtNum(r.carrier_vaf_mean, 2)),
       h("td", { class: "small" }, [r.site_region, r.site_gene].filter(Boolean).join(" · ")),
-      h("td", { class: "note small" }, r.note || "")));
+      h("td", { class: "note small" }, r.note || ""),
+      h("td", { class: "note small" }, r.note2 || "")));
   });
   $m.replaceChildren(h("section", { class: "card" },
     h("div", { class: "filters" },
-      h("span", {}, "verdicts ", vchk("TP"), vchk("unsure"), vchk("FP")),
+      h("span", {}, "second sign-off ", STATUS.map(vchk)),
       h("label", {}, "tier ", h("select", { onchange: (e) => setF({ ...f, tier: e.target.value }) },
         h("option", { value: "" }, "any"), tiers.map((t) => h("option", { value: t, selected: f.tier === t }, t)))),
       h("label", {}, "search ", search),
-      h("button", { onclick: () => setF({ verdicts: ["TP", "unsure"] }) }, "reset"),
+      h("button", { onclick: () => setF({ status: ["pending"] }) }, "reset"),
+      h("button", { onclick: () => setF({ ...f, status: STATUS.map((x) => x[0]) }), "data-tip": "every first-pass TP LINE / ALU / SVA call, whatever its second sign-off" }, "show all"),
       h("span", { class: "muted" }, `${fmtInt(shown.length)} of ${fmtInt(data.rows.length)} loci`)),
     h("div", { class: "runs" },
-      h("span", { class: `pill ${f.run ? "" : "on"}`, onclick: () => setF({ ...f, run: "" }) }, `all runs (${data.rows.length})`),
+      h("span", { class: `pill ${f.run ? "" : "on"}`, onclick: () => setF({ ...f, run: "" }) }, `all runs (${inStatus.length})`),
       data.runs.filter((r) => counts[r.key]).map((r) => h("span", { class: `pill ${f.run === r.key ? "on" : ""}`, onclick: () => setF({ ...f, run: f.run === r.key ? "" : r.key }) }, `${r.key} (${counts[r.key]})`))),
     notReady.length ? h("div", { class: "muted small" }, `never opened (no .review/ yet, so no verdicts): ${notReady.map((r) => r.key).join(", ")}`) : null,
     h("table", { class: "tbl list" },
-      h("thead", {}, h("tr", {}, ["verdict", "tier", "locus", "class", "element", "TPRT", "score", "kind", "joint", "carriers", "carrier colonies", "VAF", "site", "review note"].map((x) => h("th", {}, x)))),
-      h("tbody", {}, body.length ? body : h("tr", {}, h("td", { colspan: 14, class: "na" }, "no matching loci")))),
-    h("p", { class: "muted small" }, "Open a locus to re-review it; prev / next (j / k) on the locus page walk this list in this order, across patient runs (l comes back here). Verdict changes show here on reload.")));
+      h("thead", {}, h("tr", {}, ["status", "tier", "locus", "class", "element", "TPRT", "score", "kind", "joint", "carriers", "carrier colonies", "VAF", "site", "1st review note", "2nd review note"].map((x) => h("th", {}, x)))),
+      h("tbody", {}, body.length ? body : h("tr", {}, h("td", { colspan: 15, class: "na" }, f.status.length === 1 && f.status[0] === "pending" && !f.run && !f.tier && !f.q && data.rows.length ? "nothing awaiting a second sign-off" : "no matching loci")))),
+    h("p", { class: "muted small" }, "Listed: somatic LINE / ALU / SVA calls with a first-review TP — only these need a second sign-off, and only TP + TP is a genuine true positive. PROVIRUS_LTR and all other classes are final after the first review and are not listed. ",
+      "Open a locus to sign it off: on the locus page the keys 1 / 2 / 3 / 0 set the SECOND sign-off, and prev / next (j / k) walk this list in this order, across patient runs (l comes back here).")));
   $st.textContent = `${fmtInt(shown.length)} loci`; $st.className = "";
   $m.querySelector("tr.sel")?.scrollIntoView({ block: "nearest" });
 }
@@ -154,15 +163,12 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "Enter") openRow(sel);
 });
 
-let lastQ = null;
 window.addEventListener("hashchange", () => {
-  const f = getF(), k = f.verdicts.join(",");
-  if (k !== lastQ) { lastQ = k; sel = 0; load(); } else { sel = 0; render(); }
+  sel = 0; render();
 });
 // coming back from a locus page: re-select the locus we left from
 window.addEventListener("pageshow", (e) => { if (e.persisted) load(); });
 initTooltip();
-{ const f = getF(); lastQ = f.verdicts.join(","); }
 load().then(() => {
   const last = lsGet("ir-queue-last");
   if (last) { try { const { key, id } = JSON.parse(last); const i = shown.findIndex((r) => r.key === key && r.id === id); if (i >= 0) { sel = i; render(); } } catch { /* ignore */ } }

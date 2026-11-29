@@ -142,6 +142,8 @@ def build(ds, verdicts=("TP",), cfg=config.DEFAULT) -> dict:
         in_tp53 = [t["change"] for t in tp53 if t.get("node") is not None and p["node"] is not None
                    and tipsets[p["node"]] <= tipsets[t["node"]]]
         ins.append({"id": lid, "verdict": rv["verdict"], "note": rv["note"], "carriers": carriers,
+                    "verdict2": rv["verdict2"], "note2": rv["note2"], "final": rv["final"],
+                    "second_required": rv["second_required"],
                     "carriers_source": src, "n_carriers": len(carriers),
                     "class": rv.get("ann_class") or a.get("class") or so.get("element_class"),
                     "class_pipeline": a.get("class") or so.get("element_class"),

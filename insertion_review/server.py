@@ -286,7 +286,8 @@ def create_app(results_root, cfg=config.DEFAULT, prefetch=True, preload=(), watc
                     patients[k].start(shared, loader)
         return jsonify([pt.info() for pt in patients.values()])
 
-    # ---- cross-patient somatic review (reads the .review/ sqlite files; no run has to be loaded)
+    # ---- cross-patient secondary review: first-pass TP LINE / ALU / SVA calls awaiting / carrying their
+    # second sign-off (reads the .review/ sqlite files; no run has to be loaded)
     @app.get("/somatic")
     def somatic_page():
         return send_from_directory(STATIC, "somatic.html")
@@ -297,8 +298,7 @@ def create_app(results_root, cfg=config.DEFAULT, prefetch=True, preload=(), watc
         for k, p in find_results_cached(results_root).items():
             if k not in patients:
                 patients[k] = Patient(k, p)
-        v = tuple(x for x in (request.args.get("verdicts") or "TP,unsure").split(",") if x)
-        return jsonify(crossrun.somatic_reviews(patients, verdicts=v))
+        return jsonify(crossrun.secondary_reviews(patients))
 
     @app.post("/api/patients/<key>/open")
     def open_patient(key):
@@ -393,7 +393,20 @@ def create_app(results_root, cfg=config.DEFAULT, prefetch=True, preload=(), watc
             ds.set_review(locus_id, body.get("verdict", "") or "", body.get("note", "") or "")
         except ValueError as e:
             return jsonify({"ok": False, "error": str(e)}), 400
-        return jsonify({"ok": True})
+        return jsonify({"ok": True, "review": ds.get_review(locus_id)})
+
+    @app.post("/p/<key>/api/review2/<path:locus_id>")
+    def review2(key, locus_id):
+        """Second sign-off (first verdict must be TP on a LINE / ALU / SVA call). Body {"verdict","note"}."""
+        ds = ready(key).ds
+        if not ds.has(locus_id):
+            return jsonify({"error": f"unknown locus {locus_id}"}), 404
+        body = request.get_json(force=True, silent=True) or {}
+        try:
+            ds.set_review2(locus_id, body.get("verdict", "") or "", body.get("note", "") or "")
+        except ValueError as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        return jsonify({"ok": True, "review": ds.get_review(locus_id)})
 
     @app.post("/p/<key>/api/annotation/<path:locus_id>")
     def annotation(key, locus_id):
@@ -411,7 +424,8 @@ def create_app(results_root, cfg=config.DEFAULT, prefetch=True, preload=(), watc
             return jsonify({"ok": False, "error": str(e), "current": e.current}), 409
         except ValueError as e:
             return jsonify({"ok": False, "error": str(e)}), 400
-        return jsonify({"ok": True, "annotation_override": cur})
+        # the class decides whether a second sign-off is needed: hand back the re-derived review state
+        return jsonify({"ok": True, "annotation_override": cur, "review": ds.get_review(locus_id)})
 
     @app.get("/p/<key>/api/reviews.tsv")
     def export_reviews(key):

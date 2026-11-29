@@ -82,6 +82,18 @@ export const REPEAT_KEYS = [
 ];
 
 /** Map an element class string (L1, Alu, SVA, ERV, ...) from annotation/RTE to a colour key. */
+/** Pill for a review ({verdict, verdict2, second_required, final}): {cls, text, tip}. LINE / ALU / SVA
+ *  first-pass TPs need a second sign-off; only TP + TP ("TP ✓✓") is a genuine true positive. */
+export function verdictPill(rv) {
+  const v = rv?.verdict || "";
+  if (!rv?.second_required) return { cls: `v-${v}`, text: v, tip: rv?.note || "" };
+  const f = rv.final || "pending";
+  const text = { TP: "TP ✓✓", pending: "TP · 2nd?", FP: "TP → FP", unsure: "TP → unsure" }[f] || f;
+  const what = { TP: "genuine TP: first review TP, second sign-off TP", pending: "first review TP — awaiting the second sign-off",
+    FP: "first review TP, REJECTED (FP) at the second review", unsure: "first review TP, unsure at the second review" }[f] || "";
+  return { cls: `v-${f}`, text, tip: [what, rv.note, rv.note2 ? "2nd: " + rv.note2 : ""].filter(Boolean).join("\n") };
+}
+
 export function elementKey(name) {
   const n = String(name || "").toUpperCase();
   if (n.startsWith("L1") || n.includes("LINE")) return "L1";

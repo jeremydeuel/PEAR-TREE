@@ -475,7 +475,45 @@ REVIEW_SCHEMA = """CREATE TABLE IF NOT EXISTS reviews (
 # reviewer annotation override (added later; migrated in place by ALTER TABLE, old files keep working).
 # ann_class '' = no override; the pipeline's annotation (<P>.annotated.csv.gz) is never modified.
 REVIEW_MIGRATIONS = {"ann_class": "TEXT NOT NULL DEFAULT ''", "ann_note": "TEXT NOT NULL DEFAULT ''",
-                     "ann_updated": "TEXT"}
+                     "ann_updated": "TEXT",
+                     # second sign-off (secondary review, /somatic): see second_required() / final_verdict()
+                     "verdict2": "TEXT NOT NULL DEFAULT ''", "note2": "TEXT NOT NULL DEFAULT ''",
+                     "updated2": "TEXT"}
+
+
+def rte_family(cls) -> str | None:
+    """'L1' / 'Alu' / 'SVA' for a LINE, ALU or SVA class (pipeline or reviewer wording), else None.
+    Same rule as elementKey() in static/util.js. PROVIRUS_LTR, pseudogenes, SVs, ... are not in it."""
+    n = str(cls or "").upper()
+    if n.startswith("L1") or "LINE" in n:
+        return "L1"
+    if n.startswith("ALU"):
+        return "Alu"
+    if n.startswith("SVA"):
+        return "SVA"
+    return None
+
+
+def second_required(verdict, cls) -> bool:
+    """A first-pass TP on a LINE / ALU / SVA call needs a second sign-off (cls = effective class:
+    the reviewer class when set, else the pipeline class)."""
+    return verdict == "TP" and rte_family(cls) is not None
+
+
+def final_verdict(verdict, verdict2, cls) -> str:
+    """The verdict that counts: '' / 'FP' / 'unsure' / 'TP' / 'pending'.
+    LINE / ALU / SVA: only TP + TP is a genuine 'TP'; a first TP without a second verdict is 'pending',
+    with a second FP / unsure it is 'FP' / 'unsure'. Every other class: the first verdict stands."""
+    if not second_required(verdict, cls):
+        return verdict or ""
+    return {"TP": "TP", "FP": "FP", "unsure": "unsure"}.get(verdict2 or "", "pending")
+
+
+def _review_dict(verdict, note, verdict2, note2, cls, updated=None, updated2=None) -> dict:
+    return {"verdict": verdict or "", "note": note or "", "updated": updated,
+            "verdict2": verdict2 or "", "note2": note2 or "", "updated2": updated2,
+            "second_required": second_required(verdict, cls),
+            "final": final_verdict(verdict, verdict2, cls)}
 # offered first in the reviewer-class dropdown; the run's own annotated classes follow, then free text
 ANNOTATION_CLASSES = ["LINE1", "ALU", "SVA", "ERV/LTR", "processed_pseudogene", "TPRT-related SV",
                       "SV (non-TPRT)", "tandem/small duplication", "templated_insertion", "microsatellite",
@@ -752,14 +790,16 @@ class Dataset:
                          ("class", "conclusion", "kind", "gap", "tprt_call", "tprt_score", "joint_best",
                           "n_carriers", "element"))
         cur = con.execute(
-            f"SELECT l.id, {cols}, s.tier, s.tier_note, r.verdict, r.note, r.ann_class, r.ann_note, r.ann_updated "
+            f"SELECT l.id, {cols}, s.tier, s.tier_note, r.verdict, r.note, r.verdict2, r.note2, "
+            "r.ann_class, r.ann_note, r.ann_updated "
             f"{self._FROM} WHERE {where} "
             f"ORDER BY {order} LIMIT ? OFFSET ?", args + [int(limit), int(offset)])
         rows = []
         for r in cur:
             d = {k: r[k] for k in ("id", "class", "conclusion", "kind", "gap", "tprt_call", "tprt_score",
                                    "joint_best", "n_carriers", "element", "tier", "tier_note")}
-            d["review"] = {"verdict": r["verdict"] or "", "note": r["note"] or ""} if r["verdict"] is not None else None
+            d["review"] = (_review_dict(r["verdict"], r["note"], r["verdict2"], r["note2"],
+                                        r["ann_class"] or r["class"]) if r["verdict"] is not None else None)
             d["annotation_override"] = _override(r["ann_class"], r["ann_note"], r["ann_updated"])
             rows.append(d)
         return total, rows
@@ -779,29 +819,47 @@ class Dataset:
         return (ids[i - 1] if i > 0 else None, ids[i + 1] if i + 1 < len(ids) else None, i, len(ids))
 
     def reviews(self, verdicts=None) -> list[dict]:
-        """Reviewed loci (verdict in `verdicts`, default any non-empty), oldest first.
-        Each row also carries ``ann_class`` / ``ann_note`` (reviewer annotation, '' = none)."""
+        """Reviewed loci, oldest first, filtered on the FINAL verdict (final_verdict(): 'TP' = genuine,
+        i.e. double-TP for LINE / ALU / SVA; 'pending' = first TP awaiting the second sign-off; 'FP';
+        'unsure'); default any. Each row carries ``verdict`` (first), ``verdict2`` / ``note2``, ``final``,
+        ``second_required`` and ``ann_class`` / ``ann_note`` (reviewer annotation, '' = none)."""
         con = self._con()
-        rows = con.execute("SELECT r.locus, r.verdict, r.note, r.updated, r.ann_class, r.ann_note FROM rv.reviews r "
+        rows = con.execute("SELECT r.locus, r.verdict, r.note, r.updated, r.verdict2, r.note2, r.updated2, "
+                           f"r.ann_class, r.ann_note, {_COLS['class']} AS class FROM rv.reviews r "
                            "JOIN so.somatic s ON s.locus = r.locus JOIN loci l ON l.id = r.locus "
                            "WHERE r.verdict != '' AND locus_ok(r.locus) ORDER BY r.updated").fetchall()
-        return [dict(r) for r in rows if not verdicts or r["verdict"] in verdicts]
+        out = []
+        for r in rows:
+            d = dict(r)
+            cls = d.pop("class")
+            d["second_required"] = second_required(d["verdict"], d["ann_class"] or cls)
+            d["final"] = final_verdict(d["verdict"], d["verdict2"], d["ann_class"] or cls)
+            if not verdicts or d["final"] in verdicts:
+                out.append(d)
+        return out
 
-    EXPORT_COLUMNS = ("locus", "verdict", "review_note", "review_updated", "class_pipeline",
+    EXPORT_COLUMNS = ("locus", "verdict", "review_note", "review_updated", "second_required", "verdict2",
+                      "review2_note", "review2_updated", "verdict_final", "class_pipeline",
                       "element_pipeline", "conclusion_pipeline", "tprt_call_pipeline", "class_reviewer",
                       "annotation_note", "annotation_updated", "class_effective")
 
     def export_reviews(self) -> list[dict]:
         """Every locus with a verdict or a reviewer annotation, pipeline AND reviewer columns
-        (EXPORT_COLUMNS), in run order. class_effective = class_reviewer if set, else class_pipeline."""
+        (EXPORT_COLUMNS), in run order. class_effective = class_reviewer if set, else class_pipeline.
+        verdict_final = final_verdict(): only it says whether a LINE / ALU / SVA call is a genuine TP."""
         cols = ", ".join(f"{_COLS[k]} AS {k}" for k in ("class", "element", "conclusion", "tprt_call"))
         rows = self._con().execute(
-            f"SELECT r.locus, r.verdict, r.note, r.updated, r.ann_class, r.ann_note, r.ann_updated, {cols} "
+            f"SELECT r.locus, r.verdict, r.note, r.updated, r.verdict2, r.note2, r.updated2, "
+            f"r.ann_class, r.ann_note, r.ann_updated, {cols} "
             "FROM rv.reviews r LEFT JOIN loci l ON l.id = r.locus LEFT JOIN so.somatic s ON s.locus = r.locus "
             "WHERE (r.verdict != '' OR r.ann_class != '' OR r.ann_note != '') AND locus_ok(r.locus) "
             "ORDER BY l.ord IS NULL, l.ord, r.locus").fetchall()
         return [{"locus": r["locus"], "verdict": r["verdict"], "review_note": r["note"],
-                 "review_updated": r["updated"], "class_pipeline": r["class"], "element_pipeline": r["element"],
+                 "review_updated": r["updated"],
+                 "second_required": "yes" if second_required(r["verdict"], r["ann_class"] or r["class"]) else "",
+                 "verdict2": r["verdict2"], "review2_note": r["note2"], "review2_updated": r["updated2"],
+                 "verdict_final": final_verdict(r["verdict"], r["verdict2"], r["ann_class"] or r["class"]),
+                 "class_pipeline": r["class"], "element_pipeline": r["element"],
                  "conclusion_pipeline": r["conclusion"], "tprt_call_pipeline": r["tprt_call"],
                  "class_reviewer": r["ann_class"], "annotation_note": r["ann_note"],
                  "annotation_updated": r["ann_updated"] if (r["ann_class"] or r["ann_note"]) else None,
@@ -856,9 +914,16 @@ class Dataset:
 
     # ---- reviews
     def get_review(self, locus_id):
-        r = self._con().execute("SELECT verdict, note, updated FROM rv.reviews WHERE locus=?",
-                                (locus_id,)).fetchone()
-        return {"verdict": r[0], "note": r[1], "updated": r[2]} if r else None
+        """{"verdict","note","updated","verdict2","note2","updated2","second_required","final"} or None."""
+        r = self._con().execute(
+            "SELECT r.verdict, r.note, r.updated, r.verdict2, r.note2, r.updated2, r.ann_class, "
+            "(SELECT COALESCE(l.class, s.class) FROM (SELECT 1) LEFT JOIN loci l ON l.id = r.locus "
+            " LEFT JOIN so.somatic s ON s.locus = r.locus) AS class "
+            "FROM rv.reviews r WHERE r.locus=?", (locus_id,)).fetchone()
+        if not r:
+            return None
+        return _review_dict(r["verdict"], r["note"], r["verdict2"], r["note2"], r["ann_class"] or r["class"],
+                            r["updated"], r["updated2"])
 
     def get_annotation(self, locus_id) -> dict:
         """Reviewer annotation {"class","note","updated"}; class/note '' and updated None when never set.
@@ -899,14 +964,33 @@ class Dataset:
         return {"class": new[0], "note": new[1], "updated": new[2]}
 
     def set_review(self, locus_id, verdict, note) -> None:
+        """First-pass verdict. CHANGING the verdict withdraws a second sign-off given on the old one
+        (verdict2 -> '', its note stays); re-saving the same verdict (a note edit) leaves it alone."""
         if verdict not in ("TP", "FP", "unsure", ""):
             raise ValueError(f"bad verdict {verdict!r}")
         con = sqlite3.connect(str(self.reviews_path), timeout=10)
         with con:
             con.execute(
                 "INSERT INTO reviews(locus, verdict, note, updated) VALUES (?,?,?,datetime('now')) "
-                "ON CONFLICT(locus) DO UPDATE SET verdict=excluded.verdict, note=excluded.note, "
+                "ON CONFLICT(locus) DO UPDATE SET "
+                "verdict2 = CASE WHEN reviews.verdict = excluded.verdict THEN reviews.verdict2 ELSE '' END, "
+                "updated2 = CASE WHEN reviews.verdict = excluded.verdict THEN reviews.updated2 ELSE NULL END, "
+                "verdict=excluded.verdict, note=excluded.note, "
                 "updated=excluded.updated", (locus_id, verdict, note or ""))
+        con.close()
+
+    def set_review2(self, locus_id, verdict, note) -> None:
+        """Second sign-off. Only on a locus whose first verdict is TP and whose effective class is
+        LINE / ALU / SVA (second_required); '' clears it."""
+        if verdict not in ("TP", "FP", "unsure", ""):
+            raise ValueError(f"bad verdict {verdict!r}")
+        cur = self.get_review(locus_id)
+        if not cur or not cur["second_required"]:
+            raise ValueError("a second sign-off needs a first-pass TP on a LINE / ALU / SVA call")
+        con = sqlite3.connect(str(self.reviews_path), timeout=10)
+        with con:
+            con.execute("UPDATE reviews SET verdict2=?, note2=?, updated2=datetime('now') "
+                        "WHERE locus=? AND verdict='TP'", (verdict, note or "", locus_id))
         con.close()
 
 

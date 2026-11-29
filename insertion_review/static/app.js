@@ -1,6 +1,6 @@
 // Insertion review SPA: routing (#/list, #/locus/<id>), review widget, keyboard shortcuts, prefetch.
 
-import { h, fmtInt, fmtNum, initTooltip, debounce, elementKey } from "./util.js";
+import { h, fmtInt, fmtNum, initTooltip, debounce, elementKey, verdictPill } from "./util.js";
 import * as api from "./api.js";
 import { renderTreePage } from "./treeview.js";
 import { header, site400, window40k, clipCard, discordant, annotationTable, somaticTable } from "./views.js";
@@ -62,7 +62,7 @@ function renderNav() {
   $nav.replaceChildren(...[
     h("a", { href: "/", class: "brand", "data-tip": "all patients" }, "insertion review"),
     h("a", { class: "navlink", href: "/", "data-tip": "back to the run overview" }, "← all runs"),
-    h("a", { class: "navlink", href: "/somatic", "data-tip": "somatic TP / unsure verdicts of every patient run" }, "somatic review"),
+    h("a", { class: "navlink", href: "/somatic", "data-tip": "second sign-off of the first-pass TP LINE / ALU / SVA calls of every patient run" }, "secondary review"),
     h("a", { class: "navlink", href: `#/list${api.filterQS(r.filters || {}) ? "?" + api.filterQS(r.filters || {}) : ""}`, "data-tip": "this patient's loci" }, "loci"),
     h("span", { class: "muted" }, state.meta ? `${state.meta.patient} · ${state.meta.assembly} · ${fmtInt(state.meta.n_loci)} somatic loci` : ""),
     api.isFixture() ? h("span", { class: "pill warn", "data-tip": window.__apiError ? `API error: ${window.__apiError}` : "?fixture=1" }, "FIXTURE MODE") : null,
@@ -129,7 +129,7 @@ async function showList(filters, offset) {
         h("td", {}, r.element || ""), h("td", { class: "concl-cell" }, r.conclusion || ""), h("td", {}, r.kind || ""),
         h("td", { class: "num" }, fmtNum(r.gap)), h("td", {}, r.tprt_call ? h("span", { class: `pill call call-${r.tprt_call}` }, r.tprt_call) : ""),
         h("td", { class: "num" }, fmtNum(r.tprt_score, 1)), h("td", {}, r.joint_best || ""), h("td", { class: "num" }, fmtNum(r.n_carriers)),
-        h("td", {}, v ? h("span", { class: `pill verdict v-${v}`, "data-tip": r.review?.note || "" }, v) : ""));
+        h("td", {}, v ? (() => { const vp = verdictPill(r.review); return h("span", { class: `pill verdict ${vp.cls}`, "data-tip": vp.tip }, vp.text); })() : ""));
     })));
   tableHost.replaceChildren(pager(), tbl, pager());
   setStatus(`${fmtInt(res.total)} loci`);
@@ -304,21 +304,72 @@ function reviewWidget(L) {
   });
   note.addEventListener("change", () => saveReview(currentVerdict(), { quiet: true }));
   return h("div", { class: "review", id: "review" },
-    h("div", { class: "rv-btns" }, btn("TP", "1", "tp"), btn("FP", "2", "fp"), btn("unsure", "3", "un"),
+    h("div", { class: "rv-btns" }, rv.second_required ? h("span", { class: "rv-lab muted small" }, "1st") : null,
+      btn("TP", "1", "tp"), btn("FP", "2", "fp"), btn("unsure", "3", "un"),
       h("button", { class: "rv rv-clear", onclick: () => saveReview(""), "data-tip": "clear verdict (0)" }, "0 clear")),
-    note, msg);
+    note, msg, secondWidget(L));
 }
 function currentVerdict() { return state.locus?.review?.verdict || ""; }
+
+// ---- second sign-off: a first-pass TP on a LINE / ALU / SVA call is a genuine TP only once it is
+// signed off TP a second time (review.second_required / review.final come from the server).
+/** true when the verdict keys (1/2/3/0) act on the SECOND sign-off: opened from the secondary review queue */
+function secondMode() { return state.route?.queue === "somatic" && !!state.locus?.review?.second_required; }
+const FINAL_TXT = { TP: "genuine TP ✓✓", pending: "awaiting second sign-off", FP: "rejected at second review", unsure: "unsure at second review" };
+function secondWidget(L) {
+  const rv = L.review || {};
+  if (!rv.second_required) return null;
+  const on = secondMode(), f = rv.final || "pending";
+  const note = h("textarea", { id: "note2", rows: 1, placeholder: "second-review note" }, rv.note2 || "");
+  const btn = (v, key, cls) => h("button", { class: `rv rv-${cls} ${rv.verdict2 === v ? "on" : ""}`, onclick: () => saveReview2(v),
+    "data-tip": on ? `second sign-off: ${v} (key ${key})` : `second sign-off: ${v}` }, on ? `${key} ${v}` : v);
+  note.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); note.blur(); }
+    if (e.key === "Escape") note.blur();
+  });
+  note.addEventListener("change", () => saveReview2(state.locus?.review?.verdict2 || "", { quiet: true }));
+  return h("div", { class: `review2 ${on ? "active" : ""}`, id: "review2" },
+    h("div", { class: "rv-btns" }, h("span", { class: "rv-lab small", "data-tip": "LINE / ALU / SVA: only TP at the first review AND TP at this second sign-off is a genuine true positive" }, "2nd"),
+      btn("TP", "1", "tp"), btn("FP", "2", "fp"), btn("unsure", "3", "un"),
+      h("button", { class: "rv rv-clear", onclick: () => saveReview2(""), "data-tip": on ? "clear the second sign-off (0)" : "clear the second sign-off" }, on ? "0 clear" : "clear"),
+      h("span", { class: `pill verdict v-${f}`, id: "rv2-final" }, FINAL_TXT[f] || f)),
+    note, h("span", { class: "rv2-msg muted small" }, on ? "keys 1 / 2 / 3 / 0 set the second sign-off" : ""));
+}
+/** redraw the review widget from state.locus.review (keeps a focused first-review note intact) */
+function redrawReview() {
+  const old = document.getElementById("review"); if (!old || !state.locus) return;
+  old.replaceWith(reviewWidget(state.locus));
+}
+async function saveReview2(verdict, { quiet = false, advance = false } = {}) {
+  const L = state.locus; if (!L || !L.review?.second_required) return;
+  const note = document.getElementById("note2")?.value ?? L.review.note2 ?? "";
+  const say = (t, c) => { const m = document.querySelector(".rv2-msg"); if (m) { m.textContent = t; m.className = `rv2-msg small ${c}`; } };
+  say("saving…", "busy");
+  try {
+    L.review = await api.postReview2(L.id, verdict, note);
+    redrawReview();
+    say(verdict ? `second sign-off saved: ${verdict}` : (quiet ? "note saved" : "second sign-off cleared"), "ok");
+    setStatus(`second sign-off saved for ${L.id}`, "ok");
+    if (advance && state.advance && neighbour(1)) setTimeout(() => nav(1), 150);
+  } catch (e) {
+    say(`save FAILED: ${e.message}`, "err");
+    setStatus("second sign-off save failed", "err");
+  }
+}
 
 async function saveReview(verdict, { quiet = false, advance = false } = {}) {
   const L = state.locus; if (!L) return;
   const note = document.getElementById("note")?.value ?? L.review?.note ?? "";
-  const msg = document.querySelector(".rv-msg");
+  let msg = document.querySelector(".rv-msg");
   if (msg) { msg.textContent = "saving…"; msg.className = "rv-msg small busy"; }
   try {
-    await api.postReview(L.id, verdict, note);
-    L.review = { verdict, note };
+    const had2 = L.review?.verdict2 || "";
+    const r = await api.postReview(L.id, verdict, note);
+    L.review = r.review || { verdict, note };
     document.querySelectorAll(".review .rv[data-v]").forEach((b) => b.classList.toggle("on", b.dataset.v === verdict));
+    // the second sign-off block appears / goes with a TP on a LINE / ALU / SVA call (not while typing a note)
+    if (!quiet) { redrawReview(); msg = document.querySelector(".rv-msg"); }
+    if (had2 && !L.review.verdict2) { const m2 = document.querySelector(".rv2-msg"); if (m2) { m2.textContent = `first verdict changed: second sign-off (${had2}) withdrawn`; m2.className = "rv2-msg small err"; } }
     if (msg) { msg.textContent = verdict ? `saved: ${verdict}` : (quiet ? "note saved" : "verdict cleared"); msg.className = "rv-msg small ok"; }
     setStatus(`review saved for ${L.id}`, "ok");
     if (advance && state.advance && neighbour(1)) setTimeout(() => nav(1), 150);
@@ -371,7 +422,9 @@ async function saveAnnotation(cls, note, msg) {
   msg.textContent = "saving…"; msg.className = "ao-msg small busy";
   try {
     const cur = await api.postAnnotation(L.id, cls, note, L.annotation_override?.updated ?? null);
-    L.annotation_override = cur;
+    const { review: rv, ...ov } = cur;
+    L.annotation_override = ov;
+    if (rv) L.review = rv;
     setStatus(cls || note ? `annotation saved for ${L.id}` : `annotation cleared for ${L.id}`, "ok");
     renderLocus();
     const m = document.querySelector(".ao-msg");
@@ -440,9 +493,9 @@ function queueBar() {
   if (!state.route?.queue) return null;
   const qp = queuePos();
   return h("div", { class: "queuebar" },
-    h("a", { href: "/somatic", "data-tip": "back to the cross-patient list" }, "◀ somatic review"),
+    h("a", { href: "/somatic", "data-tip": "back to the cross-patient list" }, "◀ secondary review"),
     qp ? h("span", {}, ` · ${fmtInt(qp.i + 1)} / ${fmtInt(qp.items.length)} in the queue (prev/next cross patient runs)`)
-      : h("span", { class: "warn-txt" }, " · this locus is not in the stored queue — reopen it from the somatic review list"));
+      : h("span", { class: "warn-txt" }, " · this locus is not in the stored queue — reopen it from the secondary review list"));
 }
 function setCollapse(v) { state.collapse = v; lsSet("ir-collapse", v ? "1" : "0"); renderLocus(); }
 
@@ -452,7 +505,7 @@ function errorBox(e, id) {
     h("div", { class: "muted small" }, "j/k still navigate if a neighbour is known; l = back to list"));
 }
 
-const HELP = [["j / →", "next locus"], ["k / ←", "previous locus"], ["1 / 2 / 3", "verdict TP / FP / unsure"], ["0", "clear verdict"],
+const HELP = [["j / →", "next locus"], ["k / ←", "previous locus"], ["1 / 2 / 3", "verdict TP / FP / unsure (opened from the secondary review: the SECOND sign-off)"], ["0", "clear verdict"],
   ["n", "focus note (Ctrl+Enter saves)"], ["g", "collapse transcripts to genes"], ["l", "back to list"], ["s", "somatic-xlsx loci only"], ["t", "phylogeny with reviewed insertions"], ["r", "insert reconstruction ⇄ locus page (somatic loci)"],
   ["list: j / k, Enter", "move selection, open"], ["?", "toggle this help"]];
 function toggleHelp() {
@@ -484,11 +537,11 @@ document.addEventListener("keydown", (e) => {
   }
   if (k === "j" || k === "ArrowRight") { e.preventDefault(); nav(1); }
   else if (k === "k" || k === "ArrowLeft") { e.preventDefault(); nav(-1); }
-  else if (k === "1") saveReview("TP", { advance: true });
-  else if (k === "2") saveReview("FP", { advance: true });
-  else if (k === "3") saveReview("unsure", { advance: true });
-  else if (k === "0") saveReview("");
-  else if (k === "n") { e.preventDefault(); document.getElementById("note")?.focus(); }
+  else if ("1230".includes(k) && k.length === 1) {
+    const v = { 1: "TP", 2: "FP", 3: "unsure", 0: "" }[k];
+    (secondMode() ? saveReview2 : saveReview)(v, { advance: k !== "0" });
+  }
+  else if (k === "n") { e.preventDefault(); document.getElementById(secondMode() ? "note2" : "note")?.focus(); }
   else if (k === "g") setCollapse(!state.collapse);
   else if (k === "l") { if (r.queue) location.href = "/somatic"; else go("list", null, r.filters, 0); }
   else if (k === "s" && state.meta?.somatic) go("list", null, { somatic: "all" }, 0);

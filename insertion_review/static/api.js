@@ -192,8 +192,18 @@ export async function postReview(id, verdict, note) {
   const r = await getJSON(`api/review/${encodeURIComponent(id)}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(review), timeout: 15000,
   });
-  patchCache(id, review);
+  patchCache(id, r.review || review);
   return r;
+}
+
+/** Second sign-off (first-pass TP on a LINE / ALU / SVA call). Returns the stored review state. */
+export async function postReview2(id, verdict, note) {
+  if (fixtureMode) throw new Error("no second sign-off in fixture mode");
+  const r = await getJSON(`api/review2/${encodeURIComponent(id)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ verdict, note }), timeout: 15000,
+  });
+  patchCache(id, r.review);
+  return r.review;
 }
 
 /** Reviewer annotation override (class + note; both "" clears). baseUpdated = the "updated" the page
@@ -213,7 +223,10 @@ export async function postAnnotation(id, cls, note, baseUpdated) {
     try { j = await r.json(); } catch { /* not json */ }
     if (!r.ok) throw Object.assign(new Error(`${r.status}: ${j.error || r.statusText}`), { status: r.status, current: j.current });
     cur = j.annotation_override;
+    // the class decides whether a second sign-off is needed: the server re-derives the review state
+    if (j.review) { patchCache(id, j.review); cur = { ...cur, review: j.review }; }
   }
-  for (const [k, p] of cache) if (k.startsWith(id + "?")) cache.set(k, p.then((L) => ({ ...L, annotation_override: cur })));
+  { const { review: _r, ...ov } = cur;
+    for (const [k, p] of cache) if (k.startsWith(id + "?")) cache.set(k, p.then((L) => ({ ...L, annotation_override: ov }))); }
   return cur;
 }

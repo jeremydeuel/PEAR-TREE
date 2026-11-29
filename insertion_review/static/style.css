@@ -113,6 +113,12 @@ details.carriers summary { cursor: pointer; color: var(--muted); font-size: 11.5
 .rv-un.on { background: var(--warn); color: #fff; border-color: var(--warn); }
 .rv-clear { font-weight: 400; color: var(--muted); }
 .review textarea { width: 100%; resize: vertical; min-height: 34px; font-size: 12px; }
+/* second sign-off (LINE / ALU / SVA first-pass TPs); .active = the verdict keys act on it */
+.review2 { display: grid; gap: 4px; padding: 4px 6px; border: 1px dashed var(--line); border-radius: 5px; }
+.review2.active { border: 2px solid var(--accent); }
+.review2 textarea { min-height: 24px; }
+.rv-btns { align-items: center; } .rv-lab { font-weight: 700; min-width: 24px; }
+.verdict.v-pending { background: transparent; color: var(--ok); outline: 1.5px dashed var(--ok); outline-offset: -1px; }
 /* ---- reviewer annotation override (pipeline class stays visible, read-only) */
 .annot-ov { display: grid; gap: 4px; align-content: start; min-width: 280px; }
 .annot-ov .ao-pipe { font-size: 12px; }
@@ -278,6 +284,7 @@ svg.tree { font: 10px var(--mono); }
 .ins-mk.el-fill-L1 { fill: var(--c-L1); } .ins-mk.el-fill-Alu { fill: var(--c-Alu); } .ins-mk.el-fill-SVA { fill: var(--c-SVA); }
 .ins-mk.el-fill-ERV { fill: var(--c-ERV); } .ins-mk.el-fill-other { fill: var(--c-other); }
 .ins-mk.v-unsure { fill-opacity: .35; stroke: var(--fg); stroke-width: 1; }
+.ins-mk.v-pending { fill-opacity: .15; stroke: var(--ok); stroke-width: 1.5; stroke-dasharray: 2 1.5; }
 path.ins-mk.v-FP { fill: none; stroke-width: 2.2; }
 path.ins-mk.v-FP.el-fill-L1 { stroke: var(--c-L1); } path.ins-mk.v-FP.el-fill-Alu { stroke: var(--c-Alu); }
 path.ins-mk.v-FP.el-fill-SVA { stroke: var(--c-SVA); } path.ins-mk.v-FP.el-fill-other { stroke: var(--c-other); }

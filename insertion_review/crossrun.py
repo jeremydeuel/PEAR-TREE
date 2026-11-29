@@ -1,5 +1,6 @@
-"""Cross-patient somatic review list + the run overview's per-run summary (both memoized): every run's reviewer verdicts (TP / unsure by default) joined to its
-somatic xlsx row, read straight from the `.review/` sqlite files -- no run needs to be loaded.
+"""Cross-patient SECONDARY review list + the run overview's per-run summary (both memoized): every run's
+first-pass TP verdicts on LINE / ALU / SVA calls (the ones that need a second sign-off, data.second_required)
+joined to their somatic xlsx row, read straight from the `.review/` sqlite files -- no run needs to be loaded.
 
 `<run>/.review/<P>.reviews.sqlite` (verdicts), `<P>.somatic.sqlite` (the xlsx sidecar, built when the run
 is first opened) and `<P>.sqlite` (the locus cache, for loci that are not in the somatic xlsx).
@@ -11,7 +12,7 @@ import sqlite3
 import threading
 from pathlib import Path
 
-from .data import _fingerprint, _sources, find_patient, locus_ok
+from .data import _fingerprint, _sources, final_verdict, find_patient, locus_ok, second_required
 
 # Both pages poll every run; every answer is memoized on the (size, mtime) of the files it was read from,
 # so a repeat costs a few stat() calls and a verdict saved anywhere invalidates exactly that run.
@@ -133,8 +134,11 @@ def _run_rows(key, path, patient, verdicts) -> list[dict]:
     con = _ro(rv)
     try:
         q = ",".join("?" * len(verdicts))
+        # a reviews file not opened since the second sign-off was added has no verdict2 columns yet
+        have = {r[1] for r in con.execute("PRAGMA table_info(reviews)")}
+        v2 = "verdict2, note2, updated2" if "verdict2" in have else "'' AS verdict2, '' AS note2, NULL AS updated2"
         reviews = [dict(r) for r in con.execute(
-            f"SELECT locus, verdict, note, updated, ann_class, ann_note FROM reviews WHERE verdict IN ({q})",
+            f"SELECT locus, verdict, note, updated, {v2}, ann_class, ann_note FROM reviews WHERE verdict IN ({q})",
             verdicts)]
     finally:
         con.close()
@@ -172,6 +176,7 @@ def _run_rows(key, path, patient, verdicts) -> list[dict]:
         l = loc.get(lid) or {}
         d = {"key": key, "patient": patient, "id": lid, "somatic": s is not None, "xlsx_row": srow,
              "verdict": r["verdict"], "note": r["note"] or "", "updated": r["updated"],
+             "verdict2": r["verdict2"] or "", "note2": r["note2"] or "", "updated2": r["updated2"],
              "ann_class": r["ann_class"] or "", "ann_note": r["ann_note"] or "", "ord": l.get("ord")}
         s = s or {}
         for c in SOMATIC_COLS:
@@ -182,6 +187,9 @@ def _run_rows(key, path, patient, verdicts) -> list[dict]:
                           ("kind", "kind"), ("conclusion", "conclusion")):
             if d[c] in (None, "") and l.get(lc_col) not in (None, ""):
                 d[c] = l[lc_col]
+        cls = d["ann_class"] or d["element_class"]
+        d["second_required"] = second_required(d["verdict"], cls)
+        d["final"] = final_verdict(d["verdict"], d["verdict2"], cls)
         if d["somatic"]:        # only somatic insertions are reviewed; old non-somatic verdicts stay hidden
             out.append(d)
     big = 1 << 40
@@ -190,14 +198,19 @@ def _run_rows(key, path, patient, verdicts) -> list[dict]:
     return out
 
 
-def somatic_reviews(patients: dict, verdicts=("TP", "unsure")) -> dict:
-    """{"rows": [...], "runs": [{"key","patient","state","n"}]} over every run (patients = {key: Patient})."""
-    rows, runs = [], []
+def secondary_reviews(patients: dict) -> dict:
+    """Secondary review list over every run (patients = {key: Patient}): the first-pass TPs on LINE / ALU /
+    SVA calls, each with its second sign-off. Nothing else is listed (PROVIRUS_LTR and the other classes
+    need no second sign-off; first-pass FP / unsure are not candidates).
+    {"rows": [... "verdict2","note2","final": "pending"|"TP"|"FP"|"unsure" ...],
+     "runs": [{"key","state","n","prepared"}], "counts": {final: n}}"""
+    rows, runs, counts = [], [], {"pending": 0, "TP": 0, "FP": 0, "unsure": 0}
     for key, pt in patients.items():
-        rr = run_rows(key, Path(pt.path), tuple(verdicts))
+        rr = [r for r in run_rows(key, Path(pt.path), ("TP",)) if r["second_required"]]
         for r in rr:
             r["state"] = pt.state
+            counts[r["final"]] = counts.get(r["final"], 0) + 1
         rows += rr
         runs.append({"key": key, "state": pt.state, "n": len(rr),
                      "prepared": (Path(pt.path) / ".review").is_dir()})
-    return {"rows": rows, "runs": runs}
+    return {"rows": rows, "runs": runs, "counts": counts}

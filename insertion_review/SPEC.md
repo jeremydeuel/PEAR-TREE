@@ -159,11 +159,23 @@ Note: evidence/reads use LEFT/RIGHT = clipped side of the read, which matches co
 
 - `GET /` → static/home.html (patient list); `GET /api/patients` → `[{"key","path","state":"idle"|"loading"|"ready"|"error","error","prepared",+meta when ready}]`;
   `POST /api/patients/<key>/open` starts loading a run (one at a time, in the background)
-- `GET /somatic` → static/somatic.html: cross-patient somatic review. `GET /api/somatic_reviews?verdicts=TP,unsure&somatic_only=1`
-  → `{"rows":[{"key","patient","id","verdict","note","tier","tier_note","element_class",...}],"runs":[...]}` read straight
-  from every run's `.review/` sqlite files (crossrun.py; no run is loaded). The page stores its filtered order in
-  localStorage `ir-queue`; a locus page opened as `#/locus/<id>?queue=somatic` walks that queue with prev/next, loading
-  and crossing into other runs.
+- **Second sign-off.** A first-review TP on a LINE / ALU / SVA call (effective class = reviewer class if set, else
+  pipeline class; `data.rte_family`, same rule as `elementKey` in util.js) needs a second TP before it counts:
+  `data.final_verdict(verdict, verdict2, cls)` → `"TP"` (genuine: TP + TP, or a first TP on any other class, e.g.
+  PROVIRUS_LTR), `"pending"` (first TP, no second verdict), `"FP"` / `"unsure"`. Stored in the reviews table as
+  `verdict2`, `note2`, `updated2` (migrated in place). Changing the first verdict withdraws the second one.
+  Every `review` object the API returns is `{"verdict","note","updated","verdict2","note2","updated2","second_required","final"}`.
+  `POST /api/review2/<id>` body `{"verdict":"TP"|"FP"|"unsure"|"","note":str}` → `{"ok":true,"review":{...}}`
+  (400 unless the first verdict is TP on a LINE / ALU / SVA call). `GET /api/tree?verdicts=` and the tree page filter on
+  the FINAL verdict (`TP`, `pending`, `unsure`, `FP`); `reviews.tsv` carries `second_required verdict2 review2_note
+  review2_updated verdict_final`.
+- `GET /somatic` → static/somatic.html: cross-patient SECONDARY review. `GET /api/somatic_reviews`
+  → `{"rows":[{"key","patient","id","verdict","note","verdict2","note2","final","tier","tier_note","element_class",...}],
+  "runs":[...],"counts":{"pending","TP","FP","unsure"}}`: only the first-review TPs on LINE / ALU / SVA calls (nothing
+  else is listed), read straight from every run's `.review/` sqlite files (crossrun.py; no run is loaded). The page
+  filters on `final` (default: pending) and stores its filtered order in localStorage `ir-queue`; a locus page opened as
+  `#/locus/<id>?queue=somatic` walks that queue with prev/next, loading and crossing into other runs, and there the
+  verdict keys 1 / 2 / 3 / 0 set the SECOND sign-off.
 - Locus page layout: four numbered groups — 1 insertion site / context (400 bp + 40 kb), 2 right clip (R, 5′ junction:
   clip card + R-side discordant pairs and clip mates), 3 left clip (L, 3′ junction, same), 4 other information
   (somatic xlsx row, unexpected clips/pairs, all annotation columns).
