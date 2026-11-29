@@ -10,6 +10,7 @@ Uniqueness: minimap2's MAPQ (>= UNIQUE_MAPQ = unique) plus the secondary alignme
 from __future__ import annotations
 
 import subprocess
+import os
 import threading
 import time
 from pathlib import Path
@@ -38,6 +39,11 @@ def start_loading(cfg=config.DEFAULT) -> None:
     global _state
     with _lock:
         if _state != "idle":
+            return
+        if os.environ.get("IR_GENOME_MAP", "1") == "0":      # e.g. a second (test) server next to the main one
+            _state = "missing"
+            _ready.set()
+            print("genome mapping off: IR_GENOME_MAP=0", flush=True)
             return
         if not mmi_path(cfg).exists():
             _state = "missing"

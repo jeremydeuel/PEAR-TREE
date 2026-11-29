@@ -163,6 +163,16 @@ export function getLocus(id, f) {
   while (cache.size > LRU_MAX) cache.delete(cache.keys().next().value);
   return p;
 }
+const rcache = new Map();          // id -> Promise<reconstruction>
+/** insert reconstruction (somatic review tool), api/reconstruct/<id> */
+export function getReconstruction(id) {
+  if (rcache.has(id)) return rcache.get(id);
+  const p = getJSON(`api/reconstruct/${encodeURIComponent(id)}`, { timeout: 180000 });
+  p.catch(() => rcache.delete(id));
+  rcache.set(id, p);
+  while (rcache.size > 8) rcache.delete(rcache.keys().next().value);
+  return p;
+}
 export function prefetch(id, f) { if (id) getLocus(id, f).catch(() => {}); }
 
 /** update cached copies after a review so going back shows the saved verdict */

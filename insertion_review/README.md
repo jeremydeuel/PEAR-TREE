@@ -40,3 +40,25 @@ insertion (TP by default; unsure/FP toggles) on the branch above its carriers' M
 somatic xlsx), non-monophyletic carrier sets flagged, and the TP53 clades from ~/Documents/TP53_HSPC_trees/index.tsv shaded.
 
 Tests: `venv/bin/python tests/test_genome.py`, `tests/test_align.py`, `tests/test_data.py`, `tests/test_tree.py`.
+
+Insert reconstruction (`#/reconstruct/<id>`, button "reconstruct insert ▸" in the locus header or key `r`;
+somatic loci only, `api/reconstruct/<id>`, insertion_review/reconstruct.py + static/reconstruct.js): assembles as
+much of the inserted sequence as the reads allow and lays it out against the young-element consensuses
+(L1HS, L1PA2, L1PA3, AluY/Ya5/Yb8, SVA_D/E/F from `resources/rte_library/consensus.fa`):
+- junction contigs: R = up flank + R clip, L = L clip + down flank; the far end of each clip consensus is cut back to
+  bases >= 2 reads support (never inside a poly-A/T), then extended base-by-base by column-majority over every read
+  and mate that overlaps the contig end (>= 25 bp, >= 90 % identity outside homopolymers, >= 18 informative bp);
+  contigs close on the far flank, merge on overlap, or meet inside the poly-A/T; contig bases that >= 3 reads
+  contradict (>= 70 %) are polished.
+- element: best total chain score (iterative local SW, both strands, poly-A masked); pieces the main element does not
+  explain are chained against the other families (second element). An unclosed middle is filled from the consensus
+  between the two facing segments (hatched, lower case; read-supported bases are upper-cased), else an N gap.
+- segments: element (strand, consensus interval, per-base alignment), poly-A/T, unmatched pieces mapped near the
+  site (+/- 5 kb, "local") or genome-wide (minimap2, "genomic"); events: inversion (strand switch, arm overlap/gap),
+  tandem duplication / rearrangement / internal deletion (consensus jumps), 5' truncation, 3' end, 3' transduction
+  candidate, contig conflicts; events across an unclosed middle say so.
+- every read (clip, discordant anchor, mate) is aligned to the allele model on both strands: substitutions (coloured
+  by base), insertions, deletions and unaligned ends (red) are drawn per read, pairs are drawn joined and checked
+  (both +, span <= 1.2 kb); mates off the model are placed on the consensus and genome-wide.
+- base-by-base panel: allele vs consensus mismatches, consensus bases missing, >= 30 % read-disagreement columns.
+`IR_GENOME_MAP=0` skips loading the 9 GB minimap2 index (e.g. for a second test server next to the main one).

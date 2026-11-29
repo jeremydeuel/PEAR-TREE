@@ -308,3 +308,77 @@ tr.clickrow { cursor: pointer; } tr.clickrow:hover { background: var(--line2); }
 @media (max-width: 900px) { .group { scroll-margin-top: 45px; } }
 .mapsum { margin: 2px 0 6px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .mapsum > div { flex-basis: 100%; }
+
+/* ---------------------------------------------------------------- insert reconstruction (reconstruct.js) */
+.rc-link { margin: 6px 0 2px; }
+.rc-link a.rv { display: inline-block; font-weight: 600; text-decoration: none; }
+.recon .card h2 .pill { vertical-align: 1px; }
+.rc-events { margin: 8px 0; padding-left: 0; list-style: none; columns: 2 420px; column-gap: 24px; }
+.rc-events li { margin: 2px 0; break-inside: avoid; }
+.rc-events .ev-ic { display: inline-block; width: 18px; text-align: center; color: var(--muted); font-weight: 700; }
+.rc-events .ev-sv { color: var(--accent); font-weight: 600; }
+.rc-events .ev-td { color: var(--c-ERV); font-weight: 600; }
+.rc-events .ev-warn { color: var(--warn); }
+.rc-events .ev-bad { color: var(--bad); font-weight: 600; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0 6px; align-items: center; }
+.legend .lg { display: inline-flex; align-items: center; gap: 4px; }
+.sw { display: inline-block; width: 14px; height: 10px; border-radius: 2px; vertical-align: middle; }
+.sw-unal { background: repeating-linear-gradient(90deg, var(--bad) 0 2px, transparent 2px 4px); outline: 1px solid var(--bad); }
+.sw-minus { background: transparent; outline: 1.5px dashed var(--bad); }
+.rc-svg { display: block; overflow: visible; }
+.rc-svg text { font: 10.5px var(--sans); }
+.rc-lab { fill: var(--muted); }
+.rc-tick { stroke: var(--muted); }
+.rc-tick-txt { fill: var(--muted); font-size: 9.5px !important; }
+.rc-junc { stroke: var(--bp); stroke-width: 1; stroke-dasharray: 3 3; opacity: .7; }
+.rc-seg { stroke: var(--card); stroke-width: .5; }
+.rc-seg.inferred { stroke: var(--muted); stroke-dasharray: 3 2; stroke-width: 1; }
+.rc-seg.rc-gap { stroke: var(--fg); stroke-dasharray: 2 2; }
+.rc-chev { fill: none; stroke: #fff; stroke-width: 1.4; opacity: .9; pointer-events: none; }
+.rc-tsd { fill: var(--tsd); opacity: .8; }
+.rc-ribbon { opacity: .28; stroke: none; }
+.rc-ribbon.anti { opacity: .38; }
+.rc-ribbon.inferred { opacity: .12; }
+.rc-ribbon:hover { opacity: .6; }
+.rc-ev { opacity: .85; }
+.rc-ev-deletion { fill: var(--bad); }
+.rc-ev-duplication { fill: var(--warn); }
+.rc-ev-inversion { fill: var(--accent); }
+.rc-cov { fill: color-mix(in srgb, var(--accent) 22%, transparent); stroke: var(--accent); stroke-width: .8; }
+.rc-dis { stroke: var(--warn); stroke-width: 1.5; }
+.rc-readscroll { max-height: 620px; overflow: auto; border: 1px solid var(--line2); border-radius: 4px; }
+.rc-read { cursor: pointer; }
+.rc-read:hover { stroke: var(--fg); stroke-width: 1; }
+.rc-read.minus { stroke: var(--bad); stroke-width: 1.2; stroke-dasharray: 2 1; }
+.rc-read.split { opacity: .65; }
+.rc-unal { fill: color-mix(in srgb, var(--bad) 45%, transparent); }
+.rc-x { pointer-events: none; }
+.rc-ins { fill: var(--ins); pointer-events: none; }
+.rc-del { fill: var(--fg); pointer-events: none; }
+.rc-pairline { stroke: var(--muted); stroke-width: 1; }
+.rc-pairline:not(.st-ok) { stroke: var(--bad); stroke-width: 1.4; }
+.rc-splitline { stroke: var(--fg); stroke-dasharray: 1 2; stroke-width: 1; }
+.rc-readdetail { margin-top: 6px; }
+.rc-basescroll { max-height: 640px; overflow: auto; }
+pre.rc-bases { font: 12px/1.3 var(--mono); margin: 0; }
+.rc-bases .rc-pos { color: var(--muted); }
+.rc-bases .b.t-flank { color: var(--muted); }
+.rc-bases .b.f-L1 { background: color-mix(in srgb, var(--c-L1) 16%, transparent); }
+.rc-bases .b.f-Alu { background: color-mix(in srgb, var(--c-Alu) 18%, transparent); }
+.rc-bases .b.f-SVA { background: color-mix(in srgb, var(--c-SVA) 18%, transparent); }
+.rc-bases .b.t-polyA { background: color-mix(in srgb, var(--ok) 20%, transparent); }
+.rc-bases .b.t-unmatched { background: color-mix(in srgb, var(--bad) 22%, transparent); }
+.rc-bases .b.t-genomic { background: color-mix(in srgb, var(--c-ERV) 22%, transparent); }
+.rc-bases .b.t-local { background: color-mix(in srgb, var(--c-LTR) 28%, transparent); }
+.rc-bases .b.p-inferred { color: var(--muted); }
+.rc-bases .b.mm, .demo.mm { background: var(--bad) !important; color: #fff !important; font-weight: 700; }
+.rc-bases .b.dis { text-decoration: underline wavy var(--warn); }
+.rc-bases .b.miss, .demo.miss { box-shadow: inset 2px 0 0 var(--ins); }
+.rc-bases .cmm { color: var(--bad); font-weight: 700; }
+.rc-bases .cins, .demo.cins { color: var(--ins); font-weight: 700; }
+.rc-bases .rdis, .demo.rdis { color: var(--warn); font-weight: 700; }
+.demo { font-family: var(--mono); padding: 0 2px; }
+.demo.p-inferred { color: var(--muted); }
+.rc-segt td, .rc-pairt td { vertical-align: top; }
+.rc-pairt tr.st-ok td { color: var(--muted); }
+.rc-ev-rearrangement { fill: var(--c-ERV); }

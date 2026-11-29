@@ -231,3 +231,13 @@ Note: evidence/reads use LEFT/RIGHT = clipped side of the read, which matches co
 Direction conventions shown to the user: every hit/rmsk/transcript strand is hs1 strand; clip/mate sequences are
 hs1-site-forward (as they read along hs1 + at the insertion site). An RTE hit with `strand:"-"` means the inserted
 element is antisense relative to hs1 + at the site. The frontend must make these directions visible (arrows / chevrons).
+- `GET /api/reconstruct/<id>` (somatic loci only, else 404) → insert reconstruction (reconstruct.py; README
+  "Insert reconstruction"): `{element:{name,family,len,strand,landmarks}, alternatives, contigs:{R,L,merged,how,
+  conflict,polished,r_insert,l_insert}, model:{seq (allele = up flank + insert + down flank, hs1-site-forward; lower
+  case = consensus-inferred), len, insert:[a,b), prov:[[s,e,"flank"|"observed"|"inferred"|"gap"]], tsd}, segments:[{type:
+  flank|element|polyA|unmatched|local|genomic|gap, start,end (model), strand, element, cons_start,cons_end, observed,
+  identity, aln:{q,m,r} (element sense), cons_track, cons_missing}], events:[{type,text,pos,len,cons}], reads:[{i,role,
+  side,sample,frag,r12,len,seq,place:{start,end,strand,q_start,q_end,identity,ops:[[pos,"X"|"I"|"D",bases]],aln,split}}],
+  pairs:[{anchor,mate,kind,status:ok|too_far|wrong_orientation|mate_off_model|anchor_off_model,span,mate_cons,
+  mate_genome}], coverage, disagree, diagnostics}`; frontend route `#/reconstruct/<id>`.
+

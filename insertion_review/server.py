@@ -51,6 +51,18 @@ class LocusCache:
             return locus_id in self._d
 
 
+class _ReconBuilder:
+    """LocusCache builder for the reconstruction view: built on top of the cached LOCUS JSON."""
+
+    def __init__(self, locus_cache):
+        from . import reconstruct
+        self.cache = locus_cache
+        self.r = reconstruct.Reconstructor(locus_cache.builder)
+
+    def build(self, locus_id):
+        return self.r.run(locus_id, self.cache.get(locus_id))
+
+
 def _filters(args) -> dict:
     f = {k: args.get(k) for k in FILTERS if args.get(k) not in (None, "")}
     if "min_carriers" in f:
@@ -100,7 +112,7 @@ class Patient:
     def __init__(self, key, path):
         self.key, self.path = key, path
         self.state, self.error = "idle", None      # idle | loading | ready | error
-        self.ds = self.cache = None
+        self.ds = self.cache = self.recon = None
         self._lock = threading.Lock()
         self._stale_since = None       # (source stamp, first seen) while a loaded run's files differ from its cache
 
@@ -135,6 +147,7 @@ class Patient:
             shared.warm(ds)
             ds.meta()            # memoized run summary, so the run overview never computes it
             self.cache = LocusCache(locus.LocusBuilder(ds, shared.genome, shared.align, shared.lib, shared.cfg))
+            self.recon = LocusCache(_ReconBuilder(self.cache), size=12)
             self.ds = ds
             self.state = "ready"
             print(f"{self.key}: ready ({ds.n_loci:,} loci)", flush=True)
@@ -343,6 +356,25 @@ def create_app(results_root, cfg=config.DEFAULT, prefetch=True, preload=(), watc
         obj["timings"] = dict(obj.get("timings", {}), request_ms=round((time.time() - t) * 1000), cached=cached)
         if prefetch and next_id and not cache.has(next_id):
             pre.submit(_safe, cache.get, next_id)
+        return jsonify(obj)
+
+    @app.get("/p/<key>/api/reconstruct/<path:locus_id>")
+    def get_reconstruction(key, locus_id):
+        """Somatic review only: insert reconstruction vs the young-element consensuses (reconstruct.py)."""
+        pt = ready(key)
+        ds = pt.ds
+        if not ds.has(locus_id):
+            return jsonify({"error": f"unknown locus {locus_id}"}), 404
+        som = ds.get_somatic(locus_id)
+        if not som:
+            return jsonify({"error": f"{locus_id} is not in this run's somatic table: the reconstruction "
+                                     "tool is for somatic review only"}), 404
+        t = time.time()
+        cached = pt.recon.has(locus_id)
+        obj = dict(pt.recon.get(locus_id))
+        obj.update(review=ds.get_review(locus_id) or {"verdict": "", "note": ""}, somatic=som,
+                   annotation_override=ds.get_annotation(locus_id))
+        obj["timings"] = dict(obj.get("timings", {}), request_ms=round((time.time() - t) * 1000), cached=cached)
         return jsonify(obj)
 
     @app.get("/p/<key>/api/tree")

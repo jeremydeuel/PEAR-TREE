@@ -4,6 +4,7 @@ import { h, fmtInt, fmtNum, initTooltip, debounce, elementKey } from "./util.js"
 import * as api from "./api.js";
 import { renderTreePage } from "./treeview.js";
 import { header, site400, window40k, clipCard, discordant, annotationTable, somaticTable } from "./views.js";
+import { reconstructPage } from "./reconstruct.js";
 
 const $main = document.getElementById("main");
 const $nav = document.getElementById("nav");
@@ -31,14 +32,16 @@ function parseHash() {
   for (const k of ["q", "cls", "call", "min_carriers", "reviewed", "somatic", "sort"]) if (p.get(k)) filters[k] = p.get(k);
   const offset = +(p.get("offset") || 0);
   if (path.startsWith("locus/")) return { view: "locus", id: decodeURIComponent(path.slice(6)), filters, queue: p.get("queue") || null };
+  if (path.startsWith("reconstruct/")) return { view: "reconstruct", id: decodeURIComponent(path.slice(12)), filters, queue: p.get("queue") || null };
   if (path === "tree") return { view: "tree", filters };
   return { view: "list", filters, offset };
 }
 export function go(view, id, filters, offset) {
   const qs = api.filterQS(filters || {});
   const extra = view === "list" && offset ? (qs ? "&" : "") + `offset=${offset}` : "";
-  const q = view === "locus" && state.route?.queue ? (qs ? "&" : "") + `queue=${encodeURIComponent(state.route.queue)}` : "";
-  location.hash = view === "locus" ? `#/locus/${encodeURIComponent(id)}${qs || q ? "?" + qs + q : ""}` : `#/list${qs || extra ? "?" + qs + extra : ""}`;
+  const one = view === "locus" || view === "reconstruct";
+  const q = one && state.route?.queue ? (qs ? "&" : "") + `queue=${encodeURIComponent(state.route.queue)}` : "";
+  location.hash = one ? `#/${view}/${encodeURIComponent(id)}${qs || q ? "?" + qs + q : ""}` : `#/list${qs || extra ? "?" + qs + extra : ""}`;
 }
 
 function setStatus(text, cls = "") { $status.textContent = text; $status.className = cls; }
@@ -46,6 +49,7 @@ function setStatus(text, cls = "") { $status.textContent = text; $status.classNa
 async function route() {
   state.route = parseHash();
   if (state.route.view === "locus") await showLocus(state.route.id, state.route.filters);
+  else if (state.route.view === "reconstruct") await showReconstruct(state.route.id, state.route.filters);
   else if (state.route.view === "tree") await showTree();
   else await showList(state.route.filters, state.route.offset || 0);
 }
@@ -194,11 +198,61 @@ async function showLocus(id, filters) {
   for (const d of [1, -1]) { const nb = neighbour(d); if (nb && nb.key === runKey()) api.prefetch(nb.id, filters); }
 }
 
+// ------------------------------------------------------------------ insert reconstruction (somatic review)
+async function showReconstruct(id, filters) {
+  const tok = ++state.token;
+  renderNav();
+  $main.replaceChildren(h("div", { class: "card" }, h("div", { class: "loading" }, h("span", { class: "spinner" }), ` reconstructing the insert of ${id}…`)));
+  setStatus(`reconstructing ${id}…`, "busy");
+  const t0 = performance.now();
+  let L, R;
+  try { [L, R] = await Promise.all([api.getLocus(id, filters), api.getReconstruction(id)]); }
+  catch (e) {
+    if (tok !== state.token) return;
+    $main.replaceChildren(errorBox(e, id));
+    setStatus("error", "err");
+    return;
+  }
+  if (tok !== state.token) return;
+  state.locus = L;
+  state.recon = R;
+  if (state.route.queue) lsSet("ir-queue-last", JSON.stringify({ key: runKey(), id: L.id }));
+  renderRecon();
+  setStatus(`reconstructed in ${Math.round(performance.now() - t0)} ms${R.timings?.total_ms ? ` (server ${R.timings.total_ms} ms)` : ""}`);
+}
+
+function locusHref(view, id) {
+  const qs = api.filterQS(state.route?.filters || {});
+  const q = state.route?.queue ? `${qs ? "&" : ""}queue=${encodeURIComponent(state.route.queue)}` : "";
+  return `#/${view}/${encodeURIComponent(id)}${qs || q ? "?" + qs + q : ""}`;
+}
+
+function renderRecon() {
+  const L = state.locus, R = state.recon;
+  if (!L || !R || R.id !== L.id) return;
+  const scroll = window.scrollY, same = $main.dataset.recon === R.id;
+  const w = contentWidth();
+  const page = h("div", { class: "locus recon" },
+    h("div", { class: "card headcard" }, header(L, state.meta), reviewWidget(L), queueBar(),
+      h("nav", { class: "toc" },
+        h("a", { href: locusHref("locus", L.id), "data-tip": "back to the locus page (r)" }, "◀ locus page"),
+        ...[["rc-summary", "summary"], ["rc-structure", "structure"], ["rc-reads", "reads"], ["rc-bases", "bases"], ["rc-segments", "segments"], ["rc-pairs", "mates"], ["rc-contigs", "contigs"]]
+          .map(([id, t]) => h("a", { href: "javascript:void 0", onclick: () => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }) }, t)))),
+    reconstructPage(R, w - 2, state.reconOpts || (state.reconOpts = {})));
+  $main.replaceChildren(page);
+  $main.dataset.recon = R.id;
+  $main.dataset.locus = "";
+  document.title = `${L.id} · reconstruction`;
+  renderNav();
+  window.scrollTo(0, same ? scroll : 0);
+}
+
 function contentWidth() {
   return Math.max(360, ($main.clientWidth || window.innerWidth) - 34);
 }
 
 function renderLocus() {
+  if (state.route?.view === "reconstruct") return renderRecon();
   const L = state.locus; if (!L) return;
   const scroll = window.scrollY;
   const sameLocus = $main.dataset.locus === L.id;
@@ -223,7 +277,11 @@ function renderLocus() {
   const toc = h("nav", { class: "toc" },
     GROUPS.map(([id, n, t]) => h("a", { href: "javascript:void 0", onclick: () => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }) }, `${n} ${t.split(" · ")[0]}`)));
   const page = h("div", { class: "locus" },
-    h("div", { class: "card headcard" }, header(L, state.meta), reviewWidget(L), annotationWidget(L), queueBar(), toc),
+    h("div", { class: "card headcard" }, header(L, state.meta), reviewWidget(L), annotationWidget(L), queueBar(),
+      L.somatic ? h("div", { class: "rc-link" }, h("a", { class: "rv", href: locusHref("reconstruct", L.id),
+        "data-tip": "somatic review: reconstruct the inserted sequence vs L1HS/L1PA2/L1PA3/AluY/SVA, inversions, duplications, transductions, mate matching (r)" },
+        "🧬 reconstruct insert ▸")) : null,
+      toc),
     GROUPS.map(([id, n, t, sub, body]) => h("div", { class: `group ${id}`, id },
       h("div", { class: "group-h" }, h("span", { class: "group-n" }, n), h("span", { class: "group-t" }, t), h("span", { class: "group-sub muted small" }, sub)),
       body.filter(Boolean))));
@@ -336,7 +394,7 @@ function nav(d) {
   const nb = neighbour(d);
   if (!nb) return;
   if (nb.key && nb.key !== runKey()) openInRun(nb);
-  else go("locus", nb.id, state.route.filters);
+  else go(state.route?.view === "reconstruct" ? "reconstruct" : "locus", nb.id, state.route.filters);
 }
 /** jump to a locus of another patient run, loading that run first (its /p/<key>/ would otherwise bounce to /) */
 async function openInRun(nb) {
@@ -349,7 +407,8 @@ async function openInRun(nb) {
     setStatus(`loading run ${nb.key}… (${n}s)`, "busy");
     await new Promise((res) => setTimeout(res, 1000));
   }
-  location.href = `/p/${encodeURIComponent(nb.key)}/#/locus/${encodeURIComponent(nb.id)}?queue=${encodeURIComponent(state.route.queue)}`;
+  const view = state.route?.view === "reconstruct" ? "reconstruct" : "locus";
+  location.href = `/p/${encodeURIComponent(nb.key)}/#/${view}/${encodeURIComponent(nb.id)}?queue=${encodeURIComponent(state.route.queue)}`;
 }
 
 // ------------------------------------------------------------------ cross-patient review queue
@@ -394,7 +453,7 @@ function errorBox(e, id) {
 }
 
 const HELP = [["j / →", "next locus"], ["k / ←", "previous locus"], ["1 / 2 / 3", "verdict TP / FP / unsure"], ["0", "clear verdict"],
-  ["n", "focus note (Ctrl+Enter saves)"], ["g", "collapse transcripts to genes"], ["l", "back to list"], ["s", "somatic-xlsx loci only"], ["t", "phylogeny with reviewed insertions"],
+  ["n", "focus note (Ctrl+Enter saves)"], ["g", "collapse transcripts to genes"], ["l", "back to list"], ["s", "somatic-xlsx loci only"], ["t", "phylogeny with reviewed insertions"], ["r", "insert reconstruction ⇄ locus page (somatic loci)"],
   ["list: j / k, Enter", "move selection, open"], ["?", "toggle this help"]];
 function toggleHelp() {
   const ex = document.getElementById("help");
@@ -433,12 +492,16 @@ document.addEventListener("keydown", (e) => {
   else if (k === "g") setCollapse(!state.collapse);
   else if (k === "l") { if (r.queue) location.href = "/somatic"; else go("list", null, r.filters, 0); }
   else if (k === "s" && state.meta?.somatic) go("list", null, { somatic: "all" }, 0);
+  else if (k === "r" && state.locus) {
+    if (r.view === "reconstruct") location.hash = locusHref("locus", state.locus.id);
+    else if (state.locus.somatic) location.hash = locusHref("reconstruct", state.locus.id);
+  }
 });
 
 let lastW = 0;
 window.addEventListener("resize", debounce(() => {
   const w = contentWidth();
-  if (state.route?.view === "locus" && state.locus && Math.abs(w - lastW) > 20) { lastW = w; renderLocus(); }
+  if ((state.route?.view === "locus" || state.route?.view === "reconstruct") && state.locus && Math.abs(w - lastW) > 20) { lastW = w; renderLocus(); }
 }, 200));
 
 // ------------------------------------------------------------------ boot
