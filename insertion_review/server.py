@@ -20,7 +20,7 @@ FILTERS = ("q", "cls", "call", "min_carriers", "reviewed", "sort", "somatic")
 class LocusCache:
     """Thread-safe LRU of built LOCUS JSON (filter-independent part); one build per id at a time."""
 
-    def __init__(self, builder, size=64):
+    def __init__(self, builder, size=24):     # per run; a built locus carries all its reads
         self.builder, self.size = builder, size
         self._d: OrderedDict = OrderedDict()
         self._lock = threading.Lock()
@@ -57,6 +57,21 @@ def _filters(args) -> dict:
         except ValueError:
             f.pop("min_carriers")
     return f
+
+
+_scan = {"t": 0.0, "root": None, "found": {}}
+_scan_lock = threading.Lock()
+SCAN_TTL = 15.0      # s: the overview polls every 1.5 s while a run loads; a rescan walks every run dir
+
+
+def find_results_cached(root) -> dict:
+    with _scan_lock:
+        if _scan["root"] == str(root) and time.time() - _scan["t"] < SCAN_TTL:
+            return dict(_scan["found"])
+    found = find_results(root)
+    with _scan_lock:
+        _scan.update(t=time.time(), root=str(root), found=found)
+    return dict(found)
 
 
 def find_results(root) -> dict:
@@ -108,12 +123,15 @@ class Patient:
             print(f"{self.key}: load failed: {self.error}", flush=True)
 
     def info(self) -> dict:
+        """Overview row. Counts come from crossrun.run_summary (memoized on file stamps), so the list
+        shows every run without loading any of them."""
+        from . import crossrun
         d = {"key": self.key, "path": str(self.path), "state": self.state, "error": self.error,
              "prepared": (self.path / ".review").is_dir()}
-        if self.ds is not None:
-            m = self.ds.meta()
-            d.update(patient=m["patient"], assembly=m["assembly"], n_loci=m["n_loci"],
-                     somatic=m["somatic"], reviewed=self.ds.n_reviewed())
+        try:
+            d.update(crossrun.run_summary(self.path))
+        except Exception as e:  # noqa: BLE001 - one broken run must not take the list down
+            d["summary_error"] = f"{type(e).__name__}: {e}"
         return d
 
 
@@ -193,8 +211,8 @@ def create_app(results_root, cfg=config.DEFAULT, prefetch=True, preload=()):
 
     @app.get("/api/patients")
     def list_patients():
-        # rescan so runs copied in after startup appear without a restart
-        for k, p in find_results(results_root).items():
+        # rescan (at most every SCAN_TTL s) so runs copied in after startup appear without a restart
+        for k, p in find_results_cached(results_root).items():
             if k not in patients:
                 patients[k] = Patient(k, p)
                 if open_all:
@@ -209,12 +227,11 @@ def create_app(results_root, cfg=config.DEFAULT, prefetch=True, preload=()):
     @app.get("/api/somatic_reviews")
     def somatic_reviews():
         from . import crossrun
-        for k, p in find_results(results_root).items():
+        for k, p in find_results_cached(results_root).items():
             if k not in patients:
                 patients[k] = Patient(k, p)
         v = tuple(x for x in (request.args.get("verdicts") or "TP,unsure").split(",") if x)
-        only = request.args.get("somatic_only", "1") not in ("0", "no", "false")
-        return jsonify(crossrun.somatic_reviews(patients, verdicts=v, somatic_only=only))
+        return jsonify(crossrun.somatic_reviews(patients, verdicts=v))
 
     @app.post("/api/patients/<key>/open")
     def open_patient(key):

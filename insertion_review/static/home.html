@@ -20,11 +20,12 @@
 <header id="topbar"><div id="nav"><span class="brand">insertion review</span><span class="muted">patients</span></div><div id="status"></div></header>
 <main id="home">
   <table>
-    <thead><tr><th>run</th><th>patient</th><th>assembly</th><th class="num">loci</th><th class="num">somatic</th><th class="num">reviewed</th><th>status</th><th></th></tr></thead>
+    <thead><tr><th>run</th><th>patient</th><th>assembly</th><th class="num">somatic loci</th><th>tiers</th><th class="num">reviewed</th><th>status</th><th></th></tr></thead>
     <tbody id="rows"><tr><td colspan="8" class="muted">loading…</td></tr></tbody>
   </table>
   <p><button id="loadall">load all</button> · <a href="/somatic">somatic review</a> <span class="muted">— your TP / unsure verdicts across every run</span></p>
-  <p class="muted">A run opens on first use (or start the server with <span class="mono">--open all</span>): its cache (<span class="mono">&lt;results&gt;/.review/</span>) is built once, which can take a few minutes, then reused.
+  <p class="muted">Only somatic insertions (the rows of each run's <span class="mono">&lt;P&gt;.somatic.xlsx</span>) are shown and cached; non-somatic loci are skipped.
+  A run opens on first use (or start the server with <span class="mono">--open all</span>): its cache (<span class="mono">&lt;results&gt;/.review/</span>) is built once, then reused.
   Reviews are stored per run next to its results.</p>
 </main>
 <script type="module">
@@ -53,9 +54,11 @@ async function refresh() {
     a.href = `/p/${encodeURIComponent(p.key)}/`; a.textContent = p.key; a.className = "mono";
     a.onclick = (e) => { if (p.state !== "ready") { e.preventDefault(); open(p.key); } };
     const k = document.createElement("td"); k.append(a); tr.append(k);
+    const tiers = p.somatic ? Object.entries(p.somatic.tiers).map(([t, n]) => `${t} ${n}`).join(" · ") : "";
     tr.append(cell(p.patient), cell(p.assembly), cell(p.n_loci?.toLocaleString(), "num"),
-              cell(p.somatic ? p.somatic.n : (p.state === "ready" ? "–" : ""), "num"), cell(p.reviewed, "num"));
-    const st = p.state === "idle" ? (p.prepared ? "not loaded" : "not prepared") : p.state === "loading" ? "loading…" : p.state;
+              cell(tiers, "muted"), cell(p.reviewed, "num"));
+    const cache = p.cache === "ok" ? "" : p.cache === "stale" ? " · cache rebuilds on open" : " · cache built on open";
+    const st = p.state === "idle" ? (p.prepared ? "not loaded" + cache : "not prepared") : p.state === "loading" ? "loading…" : p.state;
     tr.append(cell(p.error ? `error: ${p.error}` : st, p.error ? "err" : p.state));
     const b = document.createElement("button"); b.textContent = p.state === "ready" ? "open" : "load";
     b.disabled = p.state === "loading"; b.onclick = () => open(p.key);

@@ -43,7 +43,7 @@ import time
 import zlib
 from pathlib import Path
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5        # 5: the cache holds only the loci of <P>.somatic.xlsx
 SIDE = {"LEFT": "L", "RIGHT": "R", "L": "L", "R": "R"}
 ONE_SIDED_PREFIXES = ("polyA_", "disc_", "oneside_")
 _TOKEN_RE = re.compile(r"^(polyA|disc|oneside)_(\d+)$")
@@ -169,6 +169,7 @@ def _sources(rd: Path, P: str) -> dict:
         "full_bam": rd / f"{P}.bam",
         "genotypes": rd / f"{P}.genotypes.csv.gz",
         "joint": rd / f"{P}.joint.tsv",
+        "somatic_xlsx": rd / f"{P}.somatic.xlsx",
     }
 
 
@@ -267,7 +268,9 @@ def _bam_hits(path: Path, keep: set, recs: dict, which: str, t0=None) -> dict:
     return out
 
 
-def build_cache(results_dir, db_path: Path, P: str, src: dict) -> None:
+def build_cache(results_dir, db_path: Path, P: str, src: dict, only: set | None = None) -> None:
+    """Locus cache. ``only`` = the loci to keep (the somatic xlsx rows); None keeps every combined locus.
+    Everything else is dropped while streaming, so memory and the file scale with the somatic set."""
     t0 = time.time()
     tmp = db_path.with_suffix(".sqlite.tmp")
     if tmp.exists():
@@ -289,6 +292,8 @@ def build_cache(results_dir, db_path: Path, P: str, src: dict) -> None:
             fh.readline()
             name = h.decode()[1:].rstrip("\n")
             locus, _, side = name.rpartition(":")
+            if only is not None and locus not in only:
+                continue
             ins, flank = _split_case(seq, side)
             recs.setdefault(locus, {"L": None, "R": None}).setdefault(side, None)
             if recs[locus].get(side) is None:
@@ -296,7 +301,7 @@ def build_cache(results_dir, db_path: Path, P: str, src: dict) -> None:
     if proc:
         proc.wait()
     keep = set(recs)
-    _log(f"combined: {len(keep):,} loci", t0)
+    _log(f"combined: {len(keep):,} loci" + ("" if only is None else f" of {len(only):,} somatic"), t0)
 
     # annotated -----------------------------------------------------------------
     ann: dict[str, dict] = {}
@@ -305,16 +310,22 @@ def build_cache(results_dir, db_path: Path, P: str, src: dict) -> None:
         cols = fh.readline().rstrip("\n").split("\t")
         for i, line in enumerate(fh):
             v = line.rstrip("\n").split("\t")
+            order[v[0]] = i
+            if only is not None and v[0] not in only:
+                continue
             row = {c: _num(x) for c, x in zip(cols, v)}
             row["locus"] = v[0]
             ann[v[0]] = row
-            order[v[0]] = i
     missing = [k for k in ann if k not in keep]
     if missing:
         _log(f"WARNING {len(missing)} annotated loci not in combined (kept anyway, no records)", t0)
         for k in missing:
             recs[k] = {"L": None, "R": None}
         keep |= set(missing)
+    if only is not None:          # somatic rows in neither file still get a (record-less) locus
+        for k in only - keep:
+            recs[k] = {"L": None, "R": None}
+        keep |= only
     _log(f"annotated: {len(ann):,} rows", t0)
 
     # evidence ------------------------------------------------------------------
@@ -530,15 +541,24 @@ def _somatic_tiers(somatic):
     return sorted({t for t in v.upper() if t.isalpha()})
 
 
-def _order(sort, somatic):
-    if _somatic_tiers(somatic) is not None and (sort or "order") == "order":
+def _order(sort, somatic=None):
+    if (sort or "order") == "order":
         return SORTS["excel"]      # the xlsx order (tier, then its own ranking)
-    return SORTS.get(sort or "order", SORTS["order"])
+    return SORTS.get(sort, SORTS["excel"])
 
 
 SOMATIC_SCHEMA = """CREATE TABLE somatic (
   locus TEXT PRIMARY KEY, row INTEGER, tier TEXT, tier_note TEXT, class TEXT, conclusion TEXT,
   element TEXT, tprt_call TEXT, tprt_score REAL, joint_best TEXT, n_carriers INTEGER, row_json TEXT)"""
+
+
+def somatic_loci(somatic_path) -> set:
+    """Locus ids of the somatic sidecar (= the loci the app shows)."""
+    con = sqlite3.connect(f"file:{somatic_path}?mode=ro", uri=True)
+    try:
+        return {r[0] for r in con.execute("SELECT locus FROM somatic")}
+    finally:
+        con.close()
 
 
 def find_somatic_xlsx(results_dir, patient):
@@ -621,14 +641,15 @@ class Dataset:
         # root): the second waits, then finds the cache fresh instead of racing on the .tmp file
         with open(self.cache_dir / ".build.lock", "w") as lk:
             fcntl.flock(lk, fcntl.LOCK_EX)
-            if rebuild or not self._fresh():
-                build_cache(self.results_dir, self.db_path, self.patient, self.sources)
             build_somatic(self.results_dir, self.patient, self.somatic_path)
+            if rebuild or not self._fresh():
+                build_cache(self.results_dir, self.db_path, self.patient, self.sources,
+                            only=somatic_loci(self.somatic_path))
             _migrate_reviews(self.reviews_path)
         con = self._con()
         meta = dict(con.execute("SELECT key, value FROM meta"))
         self.assembly = meta["assembly"]
-        self.n_loci = con.execute(f"SELECT COUNT(*) FROM loci l WHERE ord IS NOT NULL AND {_GAP_OK}").fetchone()[0]
+        self.n_loci = con.execute(f"SELECT COUNT(*) {self._FROM} WHERE s.locus IS NOT NULL AND {_GAP_OK}").fetchone()[0]
 
     def _fresh(self) -> bool:
         if not self.db_path.exists():
@@ -668,16 +689,16 @@ class Dataset:
 
     def n_reviewed(self) -> int:
         return self._con().execute(
-            "SELECT COUNT(*) FROM rv.reviews WHERE verdict != '' AND locus_ok(locus)").fetchone()[0]
+            "SELECT COUNT(*) FROM rv.reviews r JOIN so.somatic s ON s.locus = r.locus "
+            "WHERE r.verdict != '' AND locus_ok(r.locus)").fetchone()[0]
 
     def _compute_meta(self) -> dict:
         con = self._con()
-        cls = [r[0] for r in con.execute(
-            f"SELECT class, COUNT(*) n FROM loci l WHERE ord IS NOT NULL AND class IS NOT NULL AND {_GAP_OK} "
-            "GROUP BY class ORDER BY n DESC")]
-        calls = [r[0] for r in con.execute(
-            f"SELECT tprt_call, COUNT(*) n FROM loci l WHERE ord IS NOT NULL AND tprt_call IS NOT NULL AND {_GAP_OK} "
-            "GROUP BY tprt_call ORDER BY n DESC")]
+        def top(col):
+            return [r[0] for r in con.execute(
+                f"SELECT {_COLS[col]} v, COUNT(*) n {self._FROM} WHERE s.locus IS NOT NULL AND v IS NOT NULL "
+                f"AND {_GAP_OK} GROUP BY v ORDER BY n DESC")]
+        cls, calls = top("class"), top("tprt_call")
         tiers = {r[0]: r[1] for r in con.execute(
             "SELECT tier, COUNT(*) FROM so.somatic WHERE locus_ok(locus) GROUP BY tier ORDER BY tier")}
         return {"patient": self.patient, "assembly": self.assembly, "n_loci": self.n_loci,
@@ -685,12 +706,12 @@ class Dataset:
                 "somatic": {"n": sum(tiers.values()), "tiers": tiers} if tiers else None}
 
     def _where(self, q=None, cls=None, call=None, min_carriers=None, reviewed=None, somatic=None):
+        # somatic only: every listing is the rows of the somatic xlsx (annotated or combined-only),
+        # optionally narrowed to some tiers; non-somatic loci are not in the cache at all
         tiers = _somatic_tiers(somatic)
-        if tiers is None:
-            w, a = ["l.ord IS NOT NULL"], []
-        elif tiers:
+        if tiers:
             w, a = [f"s.tier IN ({','.join('?' * len(tiers))})"], list(tiers)
-        else:               # every row of the somatic xlsx, annotated or combined-only
+        else:
             w, a = ["s.locus IS NOT NULL"], []
         w.append(_GAP_OK)
         if q:
@@ -761,8 +782,9 @@ class Dataset:
         """Reviewed loci (verdict in `verdicts`, default any non-empty), oldest first.
         Each row also carries ``ann_class`` / ``ann_note`` (reviewer annotation, '' = none)."""
         con = self._con()
-        rows = con.execute("SELECT locus, verdict, note, updated, ann_class, ann_note FROM rv.reviews "
-                           "WHERE verdict != '' AND locus_ok(locus) ORDER BY updated").fetchall()
+        rows = con.execute("SELECT r.locus, r.verdict, r.note, r.updated, r.ann_class, r.ann_note FROM rv.reviews r "
+                           "JOIN so.somatic s ON s.locus = r.locus JOIN loci l ON l.id = r.locus "
+                           "WHERE r.verdict != '' AND locus_ok(r.locus) ORDER BY r.updated").fetchall()
         return [dict(r) for r in rows if not verdicts or r["verdict"] in verdicts]
 
     EXPORT_COLUMNS = ("locus", "verdict", "review_note", "review_updated", "class_pipeline",
@@ -797,8 +819,8 @@ class Dataset:
 
     # ---- one locus
     def has(self, locus_id) -> bool:
-        return locus_ok(locus_id) and \
-            self._con().execute("SELECT 1 FROM loci WHERE id=?", (locus_id,)).fetchone() is not None
+        return locus_ok(locus_id) and self._con().execute(
+            "SELECT 1 FROM loci l JOIN so.somatic s ON s.locus = l.id WHERE l.id=?", (locus_id,)).fetchone() is not None
 
     def get(self, locus_id) -> dict:
         con = self._con()

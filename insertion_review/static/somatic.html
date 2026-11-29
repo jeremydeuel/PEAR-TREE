@@ -38,13 +38,12 @@ function lsSet(k, v) { try { localStorage.setItem(k, v); } catch { /* private mo
 // filters live in the hash so reload / back keep them
 function getF() {
   const p = new URLSearchParams(location.hash.replace(/^#/, ""));
-  return { verdicts: (p.get("verdicts") || "TP,unsure").split(",").filter(Boolean), somatic_only: p.get("somatic_only") !== "0",
+  return { verdicts: (p.get("verdicts") || "TP,unsure").split(",").filter(Boolean),
     run: p.get("run") || "", tier: p.get("tier") || "", q: p.get("q") || "" };
 }
 function setF(f) {
   const p = new URLSearchParams();
   p.set("verdicts", f.verdicts.join(","));
-  if (!f.somatic_only) p.set("somatic_only", "0");
   for (const k of ["run", "tier", "q"]) if (f[k]) p.set(k, f[k]);
   location.hash = p.toString();
 }
@@ -52,7 +51,7 @@ function setF(f) {
 async function load() {
   const f = getF();
   $st.textContent = "loading…"; $st.className = "busy";
-  const qs = new URLSearchParams({ verdicts: f.verdicts.join(",") || "TP", somatic_only: f.somatic_only ? "1" : "0" });
+  const qs = new URLSearchParams({ verdicts: f.verdicts.join(",") || "TP" });
   try { data = await (await fetch(`/api/somatic_reviews?${qs}`, { cache: "no-store" })).json(); }
   catch (e) { $st.textContent = `error: ${e}`; $st.className = "err"; return; }
   render();
@@ -104,12 +103,10 @@ function render() {
   $m.replaceChildren(h("section", { class: "card" },
     h("div", { class: "filters" },
       h("span", {}, "verdicts ", vchk("TP"), vchk("unsure"), vchk("FP")),
-      h("label", { class: "chk", "data-tip": "only loci that are rows of their run's <P>.somatic.xlsx" },
-        h("input", { type: "checkbox", checked: f.somatic_only, onchange: (e) => setF({ ...f, somatic_only: e.target.checked }) }), "somatic xlsx only"),
       h("label", {}, "tier ", h("select", { onchange: (e) => setF({ ...f, tier: e.target.value }) },
         h("option", { value: "" }, "any"), tiers.map((t) => h("option", { value: t, selected: f.tier === t }, t)))),
       h("label", {}, "search ", search),
-      h("button", { onclick: () => setF({ verdicts: ["TP", "unsure"], somatic_only: true }) }, "reset"),
+      h("button", { onclick: () => setF({ verdicts: ["TP", "unsure"] }) }, "reset"),
       h("span", { class: "muted" }, `${fmtInt(shown.length)} of ${fmtInt(data.rows.length)} loci`)),
     h("div", { class: "runs" },
       h("span", { class: `pill ${f.run ? "" : "on"}`, onclick: () => setF({ ...f, run: "" }) }, `all runs (${data.rows.length})`),
@@ -159,13 +156,13 @@ document.addEventListener("keydown", (e) => {
 
 let lastQ = null;
 window.addEventListener("hashchange", () => {
-  const f = getF(), k = f.verdicts.join(",") + "|" + f.somatic_only;
+  const f = getF(), k = f.verdicts.join(",");
   if (k !== lastQ) { lastQ = k; sel = 0; load(); } else { sel = 0; render(); }
 });
 // coming back from a locus page: re-select the locus we left from
 window.addEventListener("pageshow", (e) => { if (e.persisted) load(); });
 initTooltip();
-{ const f = getF(); lastQ = f.verdicts.join(",") + "|" + f.somatic_only; }
+{ const f = getF(); lastQ = f.verdicts.join(","); }
 load().then(() => {
   const last = lsGet("ir-queue-last");
   if (last) { try { const { key, id } = JSON.parse(last); const i = shown.findIndex((r) => r.key === key && r.id === id); if (i >= 0) { sel = i; render(); } } catch { /* ignore */ } }

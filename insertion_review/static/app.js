@@ -60,12 +60,11 @@ function renderNav() {
     h("a", { class: "navlink", href: "/", "data-tip": "back to the run overview" }, "← all runs"),
     h("a", { class: "navlink", href: "/somatic", "data-tip": "somatic TP / unsure verdicts of every patient run" }, "somatic review"),
     h("a", { class: "navlink", href: `#/list${api.filterQS(r.filters || {}) ? "?" + api.filterQS(r.filters || {}) : ""}`, "data-tip": "this patient's loci" }, "loci"),
-    h("span", { class: "muted" }, state.meta ? `${state.meta.patient} · ${state.meta.assembly} · ${fmtInt(state.meta.n_loci)} loci` : ""),
+    h("span", { class: "muted" }, state.meta ? `${state.meta.patient} · ${state.meta.assembly} · ${fmtInt(state.meta.n_loci)} somatic loci` : ""),
     api.isFixture() ? h("span", { class: "pill warn", "data-tip": window.__apiError ? `API error: ${window.__apiError}` : "?fixture=1" }, "FIXTURE MODE") : null,
     activeFilterChips(r.filters || {}),
     h("a", { class: "navlink", href: "#/tree", "data-tip": "phylogeny with the reviewed insertions + TP53 clades (t)" }, "tree"),
     api.isFixture() ? null : h("a", { class: "navlink", href: "api/reviews.tsv", download: "", "data-tip": "TSV of verdicts + reviewer annotations, with the pipeline columns" }, "export"),
-    state.meta?.somatic ? h("a", { class: "navlink", href: "#/list?somatic=all", "data-tip": "only the loci of <P>.somatic.xlsx (s)" }, `somatic (${state.meta.somatic.n})`) : null,
     h("span", { class: "spacer" }),
     isLocus ? [
       h("button", { class: "navbtn", disabled: !neighbour(-1), onclick: () => nav(-1), "data-tip": `previous locus${r.queue ? " in the cross-patient queue" : ""} (k / ←)` }, "◀ prev"),
@@ -147,10 +146,10 @@ function listForm(f) {
     h("label", {}, "class ", sel("cls", meta.classes || [], f.cls)),
     h("label", {}, "TPRT call ", sel("call", meta.calls || [], f.call)),
     h("label", {}, "reviewed ", sel("reviewed", [["yes", "reviewed"], ["no", "not reviewed"], ["TP", "TP"], ["FP", "FP"], ["unsure", "unsure"]], f.reviewed)),
-    meta.somatic ? h("label", { "data-tip": "rows of <P>.somatic.xlsx; default order = the xlsx order" }, "somatic ",
-      sel("somatic", [["all", `all tiers (${meta.somatic.n})`], ...Object.entries(meta.somatic.tiers).map(([t, n]) => [t, `tier ${t} (${n})`])], f.somatic)) : null,
+    meta.somatic ? h("label", { "data-tip": "only somatic loci are listed (rows of <P>.somatic.xlsx); narrow to a tier" }, "tier ",
+      sel("somatic", [...Object.entries(meta.somatic.tiers).map(([t, n]) => [t, `tier ${t} (${n})`])], f.somatic)) : null,
     h("label", {}, "min carriers ", h("input", { name: "min_carriers", type: "number", min: 0, value: f.min_carriers || "", style: { width: "5em" } })),
-    h("label", {}, "sort ", h("select", { name: "sort" }, [["order", f.somatic ? "xlsx order" : "genome order"], ["position", "position"], ["tier", "tier"], ["carriers", "carriers ↓"], ["tprt", "TPRT score ↓"]].map(([v, t]) => h("option", { value: v, selected: (f.sort || "order") === v }, t)))),
+    h("label", {}, "sort ", h("select", { name: "sort" }, [["order", "xlsx order"], ["position", "position"], ["tier", "tier"], ["carriers", "carriers ↓"], ["tprt", "TPRT score ↓"]].map(([v, t]) => h("option", { value: v, selected: (f.sort || "order") === v }, t)))),
     h("button", { type: "submit" }, "apply"),
     h("button", { type: "button", onclick: () => go("list", null, {}, 0) }, "reset"));
   return form;
