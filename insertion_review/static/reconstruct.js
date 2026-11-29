@@ -81,10 +81,13 @@ function summaryCard(R) {
       x.closed ? h("span", { class: "pill ok" }, " reached the far flank") : null,
       ...(x.readthrough || []).map((t) => h("span", {
         class: "pill warn",
-        "data-tip": `the reads crossing the poly-${t.base} disagree after it (sequencing after a long homopolymer is noisy): ` +
-          `${t.crossing} crossing read(s) in ${t.competing + 1} tail(s); the contig continues with the tail ` +
-          (t.guide ? `that matches the ${t.guide.element} consensus` : "carried by the read majority"),
-      }, ` read through the poly-${t.base}: ${t.tail_len} bp from ${t.reads}/${t.crossing} reads` +
+        "data-tip": t.anchored === false
+          ? `no read spans the poly-${t.base} from the junction; ${t.reads} of ${t.crossing} read(s) that start inside it leave it with ` +
+            `the same tail, which reaches the ${t.guide.element} 3′ end — joined inside the run, so its ${t.run} bp length is a lower bound`
+          : `the reads crossing the poly-${t.base} disagree after it (sequencing after a long homopolymer is noisy): ` +
+            `${t.crossing} crossing read(s) in ${t.competing + 1} tail(s); the contig continues with the tail ` +
+            (t.guide ? `that matches the ${t.guide.element} consensus` : "carried by the read majority"),
+      }, ` ${t.anchored === false ? "joined across" : "read through"} the poly-${t.base}: ${t.tail_len} bp from ${t.reads}/${t.crossing} reads` +
         (t.guide ? ` (${t.guide.element} ${t.guide.cons[0] + 1}-${t.guide.cons[1]}, ${Math.round(t.guide.identity * 100)}%)` : ""))));
   };
   const evIcon = { inversion: "⇄", duplication: "⧉", rearrangement: "↺", deletion: "✂", transduction: "⇢", truncation5: "◁", full5: "◀", end3: "▷",

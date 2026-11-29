@@ -251,6 +251,7 @@ RT_MIN_TAIL = 15       # min bases a read must carry beyond the run
 RT_CLUSTER_ID = 0.8    # tails agree over their first 20 bp
 RT_EL_MIN = 25         # consensus hit on a read-through tail: >= this many bases ...
 RT_EL_ID = 0.9         # ... at >= this identity
+RT_TD_MAX = 120        # unanchored read-through: consensus 3' end within this many tail bases
 
 
 def _strip_run(s, base):
@@ -267,34 +268,7 @@ def _strip_run(s, base):
         return i
 
 
-def _readthrough(C, reads, cons_entries, min_start=0):
-    """The contig ends in (or just after) a poly-A/T and majority extension stalled there: the sequence
-    read right after a long homopolymer is noisy (phasing), so the few reads that cross it carry
-    different tails and no column reaches a majority. Collect every read that matches the contig
-    just before the run and crosses it, cluster their post-run tails, and continue with the tail
-    that (a) aligns to a young-element consensus (>= RT_EL_MIN bp at >= RT_EL_ID; most reads, then
-    best score, wins) or else (b) holds >= 2 reads and >= 60 % of all crossing tails.
-    -> (new contig, info dict) or None."""
-    runs = [r for r in homopolymer_runs(C, 12) if r[1] >= len(C) - 8 and r[0] >= min_start + RT_ANCHOR]
-    if not runs:
-        return None
-    a0, a1, base = runs[-1]
-    anchor = C[a0 - RT_ANCHOR:a0]
-    if not _informative(anchor, 0, len(anchor), 20):
-        return None
-    ac = A.encode(anchor)
-    tails = []
-    for pq in reads:
-        a = A._best(pq, anchor, ac, False, ("+",), PAR)
-        if a is None or a.q_end - a.q_start < 20 or a.identity < EXT_MIN_ID or a.r_end < len(anchor) - 1:
-            continue
-        s = pq.seq[a.q_end + (len(anchor) - a.r_end):]
-        k = _strip_run(s, base)
-        if k < 8 or len(s) - k < RT_MIN_TAIL:
-            continue                   # read ends inside the run (or never enters it)
-        tails.append((k, s[k:]))
-    if not tails:
-        return None
+def _tail_clusters(tails):
     clusters = []                      # [[(run_len, tail), ...], ...]
     for t in sorted(tails, key=lambda x: -len(x[1])):
         for cl in clusters:
@@ -305,36 +279,109 @@ def _readthrough(C, reads, cons_entries, min_start=0):
                 break
         else:
             clusters.append([t])
+    return clusters
 
-    def consensus(cl):
-        out = []
-        for i in range(max(len(t) for _, t in cl)):
-            col = [t[i] for _, t in cl if i < len(t)]
-            out.append(max("ACGT", key=col.count))
-        return "".join(out)
 
-    best = None
-    for cl in clusters:
-        tail = consensus(cl)
-        hit = None
-        for ent in cons_entries:
-            h = A._best(A._Prepared(tail), ent["seq"], ent["codes"], False, ("+", "-"), PAR)
-            if h and h.q_end - h.q_start >= RT_EL_MIN and h.identity >= RT_EL_ID and (hit is None or h.score > hit[1].score):
-                hit = (ent["name"], h)
-        key = (hit is not None, len(cl), hit[1].score if hit else 0)
-        if best is None or key > best[0]:
-            best = (key, cl, tail, hit)
-    (has_hit, n, _), cl, tail, hit = best
-    if not has_hit and not (n >= 2 and n / len(tails) >= 0.6):
+def _tail_consensus(cl):
+    out = []
+    for i in range(max(len(t) for _, t in cl)):
+        col = [t[i] for _, t in cl if i < len(t)]
+        out.append(max("ACGT", key=col.count))
+    return "".join(out)
+
+
+def _guide(tail, cons_entries, at_3p=False):
+    """Best young-element consensus hit of a post-run tail (>= RT_EL_MIN bp at >= RT_EL_ID) or None.
+    at_3p: the hit must reach the consensus 3' end within the first RT_TD_MAX tail bases (the run is
+    the element's poly-A, possibly behind a short 3' transduction + inner poly-A:
+    TTTT | transduced | TTTT | revcomp(element 3' end))."""
+    hit = None
+    for ent in cons_entries:
+        h = A._best(A._Prepared(tail), ent["seq"], ent["codes"], False, ("+", "-"), PAR)
+        if not h or h.q_end - h.q_start < RT_EL_MIN or h.identity < RT_EL_ID:
+            continue
+        if at_3p and (h.q_start > RT_TD_MAX or h.r_end < ent["len"] - 10):
+            continue
+        if hit is None or h.score > hit[1].score:
+            hit = (ent["name"], h)
+    return hit
+
+
+def _readthrough(C, reads, cons_entries, min_start=0):
+    """The contig ends in (or just after) a poly-A/T and majority extension stalled there.
+
+    Anchored mode: the sequence read right after a long homopolymer is noisy (phasing), so the few
+    reads that cross it carry different tails and no column reaches a majority. Collect every read
+    that matches the contig just before the run and crosses it, cluster their post-run tails, and
+    continue with the tail that (a) aligns to a young-element consensus (>= RT_EL_MIN bp at
+    >= RT_EL_ID; most reads, then best score, wins) or else (b) holds >= 2 reads and >= 60 % of
+    all crossing tails.
+
+    Unanchored mode (no read crosses from the contig through the run: a poly-A longer than a read
+    minus its anchor): reads that start INSIDE the run and leave it (mates of the discordant
+    anchors) carry the element's 3' end; take their tail cluster if >= 2 reads agree and it reaches a
+    consensus 3' end within RT_TD_MAX bases (allowing a short 3' transduction before the element). The two pieces are joined inside
+    the run, whose length is then only a lower bound.
+    -> (new contig, info dict) or None."""
+    runs = [r for r in homopolymer_runs(C, 12) if r[1] >= len(C) - 8 and r[0] >= min_start + RT_ANCHOR]
+    if not runs:
         return None
-    run_len = max(a1 - a0, sorted(k for k, _ in cl)[len(cl) // 2])
-    info = {"base": base, "at": max(a0, min_start + SEED_FLANK), "run": run_len, "reads": n, "crossing": len(tails), "competing": len(clusters) - 1,
-            "tail_len": len(tail), "guide": None}
+    a0, a1, base = runs[-1]
+    anchor = C[a0 - RT_ANCHOR:a0]
+    if not _informative(anchor, 0, len(anchor), 20):
+        return None
+    ac = A.encode(anchor)
+    tails, inside = [], []
+    for pq in reads:
+        a = A._best(pq, anchor, ac, False, ("+",), PAR)
+        if a is not None and a.q_end - a.q_start >= 20 and a.identity >= EXT_MIN_ID and a.r_end >= len(anchor) - 1:
+            s = pq.seq[a.q_end + (len(anchor) - a.r_end):]
+            k = _strip_run(s, base)
+            if k >= 8 and len(s) - k >= RT_MIN_TAIL:
+                tails.append((k, s[k:]))
+            continue                   # anchored reads that end inside the run carry nothing
+        r = [x for x in homopolymer_runs(pq.seq, 12) if x[2] == base and x[0] <= 3]
+        if r:                          # read starts inside the run
+            k = _strip_run(pq.seq, base)
+            if k >= 12 and len(pq.seq) - k >= RT_EL_MIN:
+                inside.append((k, pq.seq[k:]))
+    pick = None
+    if tails:
+        best = None
+        for cl in _tail_clusters(tails):
+            tail = _tail_consensus(cl)
+            hit = _guide(tail, cons_entries)
+            key = (hit is not None, len(cl), hit[1].score if hit else 0)
+            if best is None or key > best[0]:
+                best = (key, cl, tail, hit)
+        (has_hit, n, _), cl, tail, hit = best
+        if has_hit or (n >= 2 and n / len(tails) >= 0.6):
+            pick = dict(cl=cl, tail=tail, hit=hit, crossing=len(tails), competing=len(_tail_clusters(tails)) - 1,
+                        anchored=True, run=max(a1 - a0, sorted(k for k, _ in cl)[len(cl) // 2]))
+    if pick is None and inside:
+        best = None
+        for cl in _tail_clusters(inside):
+            if len(cl) < 2:
+                continue
+            tail = _tail_consensus(cl)
+            hit = _guide(tail, cons_entries, at_3p=True)
+            if hit and (best is None or (len(cl), hit[1].score) > best[0]):
+                best = ((len(cl), hit[1].score), cl, tail, hit)
+        if best:
+            _, cl, tail, hit = best
+            pick = dict(cl=cl, tail=tail, hit=hit, crossing=len(inside), competing=len(_tail_clusters(inside)) - 1,
+                        anchored=False, run=max(a1 - a0, max(k for k, _ in cl)))
+    if pick is None:
+        return None
+    tail, hit = pick["tail"], pick["hit"]
+    info = {"base": base, "at": max(a0, min_start + SEED_FLANK), "run": pick["run"], "reads": len(pick["cl"]),
+            "crossing": pick["crossing"], "competing": pick["competing"], "tail_len": len(tail),
+            "anchored": pick["anchored"], "guide": None}
     if hit:
         h = hit[1]
         info["guide"] = {"element": hit[0], "strand": h.strand, "cons": [h.r_start, h.r_end],
                          "identity": round(h.identity, 4), "len": h.q_end - h.q_start}
-    return C[:a0] + base * run_len + tail, info
+    return C[:a0] + base * pick["run"] + tail, info
 
 
 def extend_through(seed, reads, max_len=MAX_INSERT, stop=None, cons_entries=(), min_start=0):

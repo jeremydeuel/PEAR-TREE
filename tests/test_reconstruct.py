@@ -94,6 +94,28 @@ def test_readthrough_past_polyt():
     assert RC._readthrough(seed, noise, CONS.entries) is None
 
 
+
+def test_readthrough_unanchored_transduction():
+    """PD53374 X:19337972: the poly-A next to the flank (>= 57 bp) is longer than any read can cross
+    with an anchor; mates starting inside it carry a 27-bp 3' transduction, the element's own
+    poly-A and the L1HS 3' end. Seen from the L contig (reverse-complemented): flank | T... | tail."""
+    flank = rand(400)
+    l1 = CONS.by_name["L1HS"]["seq"]
+    td = "TAACAATAAAATGAGATAAAATCTACT"
+    allele_3p = l1[5800:6019] + "A" * 20 + td + "A" * 60      # sense element end, as on the allele
+    tail = A.revcomp(allele_3p)                                  # contig orientation: T60 + rc(td) + T20 + rc(L1)
+    seed = flank[-RC.SEED_FLANK:] + "T" * 57
+    reads = [A._Prepared(flank[-70:] + "T" * 60),                             # anchored, ends inside the run
+             A._Prepared(tail[40:40 + 130]), A._Prepared(tail[44:44 + 130]),  # start inside the run
+             A._Prepared(tail[70:70 + 150]), A._Prepared(tail[100:100 + 150])]
+    C, n, at, info = RC.extend_through(seed, reads, RC.MAX_INSERT, None, CONS.entries)
+    assert A.revcomp(td) in C and A.revcomp(l1[5950:6019]) in C, C
+    assert info and info[0]["anchored"] is False and info[0]["guide"]["element"] == "L1HS", info
+    # a single inside read, or a tail that never reaches a consensus 3' end: nothing joined
+    assert RC._readthrough(seed, reads[1:2], CONS.entries) is None
+    junk = [A._Prepared("T" * 15 + rand(100)) for _ in range(3)]
+    assert RC._readthrough(seed, junk, CONS.entries) is None
+
 def test_main_strand_follows_3p_end():
     l1 = CONS.by_name["L1HS"]
     segs = [{"strand": "-", "q_start": 0, "q_end": 37, "cons_start": 5982, "cons_end": 6019},
