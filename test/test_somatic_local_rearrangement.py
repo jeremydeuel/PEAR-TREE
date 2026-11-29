@@ -52,6 +52,12 @@ class LocalRearrangement(unittest.TestCase):
         noisy = "".join(("G" if c != "G" else "T") if i % 30 == 5 else c for i, c in enumerate(REF[12000:12120]))
         self.assertEqual(run(noisy, ""), "")    # ~3 % mismatch: a paralog, not a copy
 
+    def test_well_supported_local_sv_kept(self):
+        l, r = revcomp(REF[17600:17667]), revcomp(REF[2400:2462])
+        cons = {(LOC, "L"): l.lower(), (LOC, "R"): r.lower()}
+        self.assertTrue(local_rearrangement(LOC, cons, {}, GENOME, 0, 3))
+        self.assertEqual(local_rearrangement(LOC, cons, {}, GENOME, 0, 4), "")
+
     def test_short_or_homopolymer_clip_ignored(self):
         self.assertEqual(run(REF[12000:12025], ""), "")      # 25 bp < LR_MIN_BP
         self.assertEqual(run("A" * 30, ""), "")

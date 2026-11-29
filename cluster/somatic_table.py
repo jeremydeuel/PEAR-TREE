@@ -61,7 +61,8 @@ Hard rules (Jeremy, 2026-10-08) EXCLUDE a candidate (moved to the `excluded` she
   * local rearr.      (--genome) every clip piece (split at homopolymers, >= 20 bp) is gapless reference within
                       20 kb at <= 1 % mismatch overall, one piece >= 100 bp from the site, poly-A < 40: a
                       template switch / fold-back onto a nearby, usually inverted, copy -- nothing inserted
-                      (Jeremy, 2026-11-29; Pair28 16:20071770; reviewed: 127/977 FPs, 0/928 TPs)
+                      and no colony with >= 4 junction fragments on both ends (a real local SV)
+                      (Jeremy, 2026-11-29; Pair28 16:20071770; reviewed: 139/1054 FPs, 0/923 TPs)
   * unrelated partners annotate_v2 `partner_conflict`: both clips map UNIQUELY (one placement, MAPQ
                       >= 30, trustworthy clip, no Dfam hit) to loci that cannot be one inserted piece
                       (other contig / > 10 kb apart) -- two independent chimeras paired into a fake TSD
@@ -125,7 +126,8 @@ LR_PIECE_MAX_MM = 0.05       # each piece gapless at <= 5 % mismatch,
 LR_MAX_MM = 0.01             # all pieces together at <= 1 % (an artefact copies the reference exactly),
 LR_MIN_BP = 30               # >= this many bp placed,
 LR_MIN_DIST = 100            # one piece from >= this far (not just the flank / TSD at the junction),
-LR_POLYA_MAX = 40            # and no poly-A this long (a real TPRT tail)
+LR_POLYA_MAX = 40            # and no poly-A this long (a real TPRT tail),
+LR_MAX_FRAGMENTS = 3         # and no colony with more independent junction fragments on BOTH ends (a real local SV)
 RTE_K = 11                 # tract-rule exemption: seed k-mer for the clip vs the RTE consensus library
 RTE_CLIP_MIN, RTE_CLIP_COV, RTE_CLIP_ID = 25, 0.6, 0.85   # clip is RTE sequence: >= 25 bp, >= 60 % aligned at >= 85 %
 
@@ -719,22 +721,23 @@ def nonlocal_mates(loc, reads_by, genome, window):
     return n
 
 
-def local_rearrangement(loc, cons, evid, genome, polya=0.0):
+def local_rearrangement(loc, cons, evid, genome, polya=0.0, min_frag=0):
     """'' unless the whole 'insert' is nearby reference -> the reason. Every non-homopolymer piece
     >= LR_PIECE_MIN bp of both clips places gaplessly within +-LR_WINDOW bp of the site, at most LR_MAX_MM
     mismatches overall, >= LR_MIN_BP bp placed in all, and at least one piece comes from >= LR_MIN_DIST bp
     away (a piece right at the junction is flank / TSD, which a genuine insertion's clip can carry too);
-    no poly-A >= LR_POLYA_MAX. Mates are NOT required (unlike the local-origin cap): these are template
+    no poly-A >= LR_POLYA_MAX, and min_frag (the best colony's independent junction fragments on its
+    weaker end) <= LR_MAX_FRAGMENTS. Mates are NOT required (unlike the local-origin cap): these are template
     switches / fold-back chimeras onto a nearby, usually INVERTED, reference copy (the review app's
     'near the site' segments; Pair28 16:20071770: a clip 12.6 kb and one 2.5 kb away, both minus strand).
-    Reviewed somatic calls of 33 runs (2026-11-29): 127/977 FPs, 0/928 TPs; 125 of the 127 in the four
-    Chapman 2024 HSCT runs (Pair28/31/38/41, where it fires on ~55 % of ALL somatic rows). The TPs
-    closest to it are young Alu insertions whose clip matches a neighbouring reference Alu at ~1.4 %
-    mismatch, which LR_MAX_MM keeps out, and local SVs reviewed as TP that sit > LR_WINDOW away.
-    Germline ROOT RTE loci (1500 sampled per run): 0.1 % fire in PD45886 / PD49226, 1.5-1.9 % in Pair28 /
-    Pair31 (some of which look like the same artefact)."""
+    Reviewed somatic calls of 33 runs, each on its own assembly (2026-11-29): 139/1054 FPs, 0/923 TPs;
+    125 of the 139 in the four Chapman 2024 HSCT runs (Pair28/31/38/41, where it fires on ~55 % of ALL
+    somatic rows). Every FP had 2-3 fragments on its weaker end; the only TPs the placement alone hits
+    are four genuine local inversions / SVs (PD49228 15:69488041 <-> 15:69500803, 1:97794367; PD49229
+    1:109660358) with 4-6 at VAF ~0.5 -- hence LR_MAX_FRAGMENTS. Young Alu TPs whose clip matches a
+    neighbouring reference Alu at ~1.4 % mismatch are kept out by LR_MAX_MM."""
     p = parse_locus(loc)
-    if not p or genome is None or polya >= LR_POLYA_MAX:
+    if not p or genome is None or polya >= LR_POLYA_MAX or min_frag > LR_MAX_FRAGMENTS:
         return ""
     c, a, b = p
     lo, hi = min(a, b), max(a, b)
@@ -1238,7 +1241,9 @@ def main():
                 violations.append(f"both clips <= {SHORT_CLIP_BP} bp (L{ln}/R{rn}) and no mate with sequence "
                                   f"off the local reference (+-{a.local_window} bp)")
         if genome is not None:
-            lr = local_rearrangement(loc, cons, evid, genome, fnum(an.get("polya_len"), 0))
+            mf = re.search(r"L(\d+)/R(\d+)", support or "")
+            lr = local_rearrangement(loc, cons, evid, genome, fnum(an.get("polya_len"), 0),
+                                     min(int(mf.group(1)), int(mf.group(2))) if mf else 0)
             if lr:
                 violations.append(lr)
         pc = an.get("partner_conflict", "")
@@ -1297,7 +1302,7 @@ def main():
                            f"read+mate within {DUP_SHIFT} bp = one PCR molecule) on BOTH ends in one colony; "
                            f"not both clips <= {SHORT_CLIP_BP} bp without a mate off the local reference; "
                            f"the clips not entirely reference within {LR_WINDOW // 1000} kb (<= {int(LR_MAX_MM * 100)} % mismatch, "
-                           f"one piece >= {LR_MIN_DIST} bp away, poly-A < {LR_POLYA_MAX}: a local template switch); "
+                           f"one piece >= {LR_MIN_DIST} bp away, poly-A < {LR_POLYA_MAX}, <= {LR_MAX_FRAGMENTS} fragments on an end: a local template switch); "
                            "the two clips not uniquely mapped to unrelated loci (annotate partner_conflict); "
                            "carriers not exactly the tips OUTSIDE clades with a copy-number loss / LOH of the locus "
                            f"(copy_number.tsv, +-{int(CN_TOLERANCE * 100)} % of tips: a germline insertion on the lost homolog)"
