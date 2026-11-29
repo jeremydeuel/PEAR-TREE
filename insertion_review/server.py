@@ -15,6 +15,8 @@ from . import config
 
 STATIC = Path(__file__).resolve().parent / "static"
 FILTERS = ("q", "cls", "call", "min_carriers", "reviewed", "sort", "somatic")
+# (pipeline wording, UI wording) — byte strings, rewritten in every JSON response
+_DISPLAY_TERMS = ((b"lentiviral vector", b"PROVIRUS_LTR"),)
 
 
 class LocusCache:
@@ -229,6 +231,18 @@ def create_app(results_root, cfg=config.DEFAULT, prefetch=True, preload=(), watc
     @app.after_request
     def no_cache(resp):
         resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"   # never stale JS / JSON
+        return resp
+
+    @app.after_request
+    def display_terms(resp):
+        # Display-only renames of pipeline wording, applied to every JSON payload so each view
+        # (list, locus, tree, somatic review, raw table columns) shows the same term. The stored
+        # results and the TSV export keep the pipeline's original text.
+        if resp.mimetype == "application/json" and not resp.direct_passthrough:
+            body = resp.get_data()
+            for old, new in _DISPLAY_TERMS:
+                body = body.replace(old, new)
+            resp.set_data(body)
         return resp
 
     @app.errorhandler(HTTPException)
