@@ -562,7 +562,7 @@ class Reconstructor:
         local = self.b.g.fetch(c, max(0, hs - LOCAL_BP), he + LOCAL_BP)
         local0 = max(0, hs - LOCAL_BP)
         local_c = A.encode(local)
-        gm_on = gmap.status().get("state") == "ready"
+        gm_on = gmap.available()        # waits for an index still loading (results are cached)
         for k, p in enumerate(pieces):
             off = piece_off[k]
             ivs = []
