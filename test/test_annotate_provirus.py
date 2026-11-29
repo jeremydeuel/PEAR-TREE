@@ -13,7 +13,8 @@
 # The test is anchored: the LTR terminus must abut the insert/flank boundary. That is what makes
 # it specific -- an unanchored 9-12-mer at 3-5 mismatches hits Alus all over the genome. On real
 # data: 210 of PD49229's 214 with ZERO false positives, 0 of 232k loci in PD51635 + PD56961,
-# and PD37580's single hit flagged as contamination rather than an integration.
+# and PD37580's single hit flagged as contamination rather than an integration. Admitting
+# RESECTED termini (section 8) closes the last 4: 214/214, still 0 FP on non-vector donors.
 #
 # Sequences below are real clip_consensus strings from those runs (insert lower-case, aligned
 # reference flank upper-case, as the combine evidence sidecar stores them).
@@ -147,6 +148,64 @@ check("suffix stripping", element_class("proviral LTR (U3 not covered; one junct
 # ---- 7. a single resolved junction is reported as such
 one = Insertion("one-sided", PLUS_L, "")._provirus_conclusion()
 contains("one junction", one, "one junction")
+
+# ---- 8. resected (nibbled) termini -- Insertion._ltr_terminus_resected()
+#
+# Integrase cuts after the conserved CA of each terminus, so the terminus is normally base-exact
+# at the junction. A minority of integrations have it chewed back a few bp before host repair
+# ligates, and then the terminal probe would have to hang off the END of the insert -- which the
+# +-3 bp slack of the exact test cannot do (it only moves the probe inward). Those loci classed
+# as `unknown (unmapped complex insertion)`; Jeremy flagged these two in PD49226 as "atypical".
+# Admitting resection up to _LTR_MAX_NIBBLE takes PD49229 from 210 to 214 -- exactly the
+# published VIS count -- and adds nothing on any non-vector donor (~500k loci).
+
+# PD49226 3:17697099-17697105 -- U5 resected by 1 bp: the terminal A of ...TCTCTAGCA went to the
+# flank (TSD AAACCT), so the insert tail ends one base short of the terminus. Right clip is pure
+# genome, hence a single resolved junction.
+RESECT1_L = ("ggaagggctaattcactcccaaagaagacaagatctgctttttgcctgtactgggtctctctggttagaccagatctgagcctggga"
+             "gctctctggctaactagggaacccactgcttaagcctcaataaagcttgccttgagtgctcaaagtagtgtgtgcccgtctgttgtg"
+             "tgactctggtaactagagatccctcagacccttttagtcagtgtggaaaatctctagcAAACCTGCAATAGGTTGAGGATCCCTAAT"
+             "CCGAAAATCTGAAATACTACAAAATCTGAAACTTTTTGAACGCTGACGTGATGCTCAAAAGAAATGCTCATTGGAACAAATATTCCA"
+             "AAATCAGAAAAAAAATCCGAATTCCAAAAT")
+RESECT1_R = "ACTATATATAACCATAATCCTAATAATGAGAAAACAATCATCTTCATTAAACCT"
+
+# PD49226 19:338401-338398 -- both junctions resected, by 18 bp (left, U3) and 2 bp (right, U5),
+# and the site carries a 3 bp DELETION instead of a TSD: an aberrant integration at both ends.
+RESECT18_L = ("tttcaagtccctgttcgggcgccactgctagagattttccacactgactaaaagggtctgagggatctctagttaccagagtcacac"
+              "aacagacgggcacacactactttgagcactcaaggcaagctttattgaggcttaagcagtgggttccctagttagccagagagctcc"
+              "caggctcagatctggtctaaccagagagacccagtacaggcaaaaagcagatcttgtcttctttgggAGTACTCTGAGTGAACAAAG"
+              "CAGTGTTGAAAGGAAGATCCAAGGGAATGTAAAGGCATCCCACGTTCATGGCTGAGAAGACAACATTAAGACGGCAACACCCCCCAC"
+              "TGATTGACAAATTCAACACCATGTCTATCAG")
+RESECT18_R = ("AAAAACTATTCAAACTACAGTGAGTTCAGCAAGGTTGCAGTACACAAAATCAATACATAAAAATCAATTTTATTTCTATATAAAAGC"
+              "AACAAATACAAAAAGAACAATTCCATTTACAATAGCATCAAGGGAAGTGTGAAATGTGctagagattttccacactgactaaaaggg"
+              "tctgagggatctctagttaccagagtcacacaacagacgggcacacactactttgagcactc")
+
+r1 = Insertion("resected 1 bp", RESECT1_L, RESECT1_R)._provirus_conclusion()
+contains("resected 1 bp: detected", r1, "proviral LTR")
+contains("resected 1 bp: terminus and length", r1, "left U5+ (resected 1 bp)")
+contains("resected 1 bp: one junction", r1, "one junction")
+contains("resected 1 bp: orientation", r1, "provirus +")
+check("resected 1 bp: class", element_class(r1), "PROVIRUS_LTR")
+
+r18 = Insertion("resected 18 bp", RESECT18_L, RESECT18_R)._provirus_conclusion()
+contains("resected 18 bp: left terminus", r18, "left U3- (resected 18 bp)")
+contains("resected 18 bp: right terminus", r18, "right U5- (resected 2 bp)")
+contains("resected 18 bp: both junctions", r18, "both junctions")
+contains("resected 18 bp: orientation", r18, "provirus -")
+check("resected 18 bp: class", element_class(r18), "PROVIRUS_LTR")
+
+# a base-exact terminus must still be reported as such, never as resected
+absent("exact terminus carries no resection note",
+       Insertion("p", PLUS_L, PLUS_R)._provirus_conclusion(), "resected")
+
+# the cap is enforced: truncating a plus-strand insert 30 bp short of its U5 terminus is beyond
+# _LTR_MAX_NIBBLE, so it must NOT fire -- otherwise the anchor stops meaning anything. (40 bp
+# would be the wrong test: U5 is 61 bp, so an insert ending 41 bp inward abuts the *other* end
+# of the U5 motif and the exact test legitimately finds it there.)
+_ins = PLUS_L[:next(i for i, c in enumerate(PLUS_L) if c.isupper())]
+_flank = PLUS_L[len(_ins):]
+check("resection beyond the cap does not fire",
+      Insertion("over-nibbled", _ins[:-30] + _flank, "")._provirus_conclusion(), None)
 
 if fails:
     print(f"FAIL ({len(fails)})")
