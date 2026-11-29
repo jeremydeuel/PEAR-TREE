@@ -157,6 +157,42 @@ log() { echo "[$(date +%H:%M:%S)] $*"; }
 
 bam_path() { echo "$STAGING_ROOT/$1/$2/mapped_sample/$2.sample.dupmarked.bam"; }  # proj sample
 
+# Copy one result into $RESULTS_DIR/$PATIENT_ID (NFS home, 50G quota). A plain `cp ... || true` here
+# once left 0-byte / missing files there when the quota filled (PD49226 2026-11), and nothing failed.
+# Now: copy to a temp name, check the size, then rename -- a reader never sees a partial file under the
+# real name. On failure the stale copy is removed (it would not match the new run) and the file is
+# listed in $RUNDIR/publish_failed.tsv; phases keep going (the Lustre results are fine), and
+# publish_retry at the end of the chain retries the list and FAILS the job if anything is left.
+publish() {   # <src> [dest name]
+    local src="$1" name="${2:-$(basename "$1")}" dir="$RESULTS_DIR/$PATIENT_ID"
+    local dst="$dir/$name" tmp="$dir/.$name.tmp.$$"
+    if [ -s "$src" ] && mkdir -p "$dir" && cp -f "$src" "$tmp" 2>/dev/null \
+       && [ "$(stat -c %s "$src")" = "$(stat -c %s "$tmp")" ] && mv -f "$tmp" "$dst"; then
+        return 0
+    fi
+    rm -f "$tmp" "$dst" 2>/dev/null || true
+    echo "PUBLISH FAILED: $src -> $dst (NFS quota? \`quota -s\`)" >&2
+    printf '%s\t%s\n' "$(readlink -f "$src" 2>/dev/null || echo "$src")" "$name" >> "$RUNDIR/publish_failed.tsv"
+    return 0
+}
+
+# Retry every file listed in publish_failed.tsv; exit 1 if any still fails.
+publish_retry() {
+    local list="$RUNDIR/publish_failed.tsv" src name
+    [ -s "$list" ] || return 0
+    mv -f "$list" "$list.retry"
+    while IFS=$'\t' read -r src name; do
+        [ -n "$src" ] && publish "$src" "$name"
+    done < <(sort -u "$list.retry")
+    rm -f "$list.retry"
+    if [ -s "$list" ]; then
+        echo "PUBLISH FAILED: $(wc -l < "$list") file(s) not copied to $RESULTS_DIR/$PATIENT_ID (listed in $list);" \
+             "the results are complete in $RUNDIR -- free NFS space and rerun this phase" >&2
+        exit 1
+    fi
+    log "publish: earlier failed copies now in $RESULTS_DIR/$PATIENT_ID"
+}
+
 # fields of a samples.tsv line: 1=sample 2=proj
 samp_field() { sed -n "${1}p" "$SAMPLES" | cut -f"$2"; }
 # the patient's SNV tree: $PATIENT_TREE if set, else the single *.tree under patients/*/<id>/
@@ -882,14 +918,17 @@ cmd_combine_genotypes() {
     local STATS_SUM="$PATIENT_ID.bam_stats.tsv"
     { printf 'sample\tn_reads\tread_len\tmean_cov\n'; cat stats/*.tsv 2>/dev/null; } > "$STATS_SUM"
 
-    mkdir -p "$RESULTS_DIR/$PATIENT_ID"
-    cp -f "$CALLS" "$STATS_SUM" "insertions/$PATIENT_ID".* "$RESULTS_DIR/$PATIENT_ID/" 2>/dev/null || true
-    [ -s "$PATIENT_ID.joint.tsv" ] && cp -f "$PATIENT_ID.joint.tsv" "$RESULTS_DIR/$PATIENT_ID/" || true
-    [ -s "$PATIENT_ID.joint.refbias.tsv" ] && cp -f "$PATIENT_ID.joint.refbias.tsv" "$RESULTS_DIR/$PATIENT_ID/" || true
-    for x in discover genotype; do
-        [ -s "${x}_excluded.tsv" ] && cp -f "${x}_excluded.tsv" "$RESULTS_DIR/$PATIENT_ID/" || true
+    rm -f "$RUNDIR/publish_failed.tsv"   # a fresh combine republishes everything
+    local f
+    for f in "$CALLS" "$STATS_SUM" "insertions/$PATIENT_ID".*; do [ -e "$f" ] && publish "$f"; done
+    for f in "$PATIENT_ID.joint.tsv" "$PATIENT_ID.joint.refbias.tsv" discover_excluded.tsv genotype_excluded.tsv; do
+        [ -s "$f" ] && publish "$f"
     done
-    log "calls: $CALLS  (copied to $RESULTS_DIR/$PATIENT_ID)"
+    if [ -s "$RUNDIR/publish_failed.tsv" ]; then
+        log "calls: $CALLS  ($(wc -l < "$RUNDIR/publish_failed.tsv") file(s) NOT copied to $RESULTS_DIR/$PATIENT_ID, see publish_failed.tsv)"
+    else
+        log "calls: $CALLS  (copied to $RESULTS_DIR/$PATIENT_ID)"
+    fi
 }
 
 # =============================================================================
@@ -925,9 +964,10 @@ cmd_annotate() {
     PYTHONPATH="$PT_ROOT${PYTHONPATH:+:$PYTHONPATH}" \
         "$VENV/bin/python" -u "$PT_ROOT/tools/annotate_v2.py" "$PATIENT_ID" "$PATIENT_ID.annotated.csv.gz"
     if [ -s "$PATIENT_ID.annotated.csv.gz" ]; then
-        mkdir -p "$RESULTS_DIR/$PATIENT_ID"
-        cp -f "$PATIENT_ID.annotated.csv.gz" "$RESULTS_DIR/$PATIENT_ID/"
+        publish "$PATIENT_ID.annotated.csv.gz"
         log "annotated -> $RESULTS_DIR/$PATIENT_ID/$PATIENT_ID.annotated.csv.gz"
+        # no report job follows a v1 run: annotate is the last phase, so it does the final check
+        [ "$GENOTYPE_IMPL" = v2 ] || publish_retry
     else
         log "annotate produced no output"; exit 1
     fi
@@ -960,9 +1000,13 @@ cmd_report() {
     local nf
     for nf in "$RUNDIR"/normal/*.txt.gz; do [ -s "$nf" ] && args+=(--normal "$nf"); done
     "$VENV/bin/python" "$PT_ROOT/cluster/somatic_table.py" "${args[@]}"
-    mkdir -p "$RESULTS_DIR/$PATIENT_ID"
-    cp -f "$PATIENT_ID.somatic.xlsx" "$RESULTS_DIR/$PATIENT_ID/"
-    [ -s "$FIT/summary.md" ] && cp -f "$FIT/summary.md" "$RESULTS_DIR/$PATIENT_ID/$PATIENT_ID.tree_fit_summary.md" || true
+    [ -s "$PATIENT_ID.somatic.xlsx" ] || { echo "somatic_table produced no $PATIENT_ID.somatic.xlsx" >&2; exit 1; }
+    [ -s "$FIT/summary.md" ] && publish "$FIT/summary.md" "$PATIENT_ID.tree_fit_summary.md"
+    # the xlsx goes LAST: fetch_hsc_results.sh copies a unit when its somatic.xlsx is newer,
+    # so it must not appear before the files it goes with
+    publish_retry                        # exits 1 here if the earlier copies still fail: no xlsx then
+    publish "$PATIENT_ID.somatic.xlsx"
+    publish_retry
     log "report -> $RESULTS_DIR/$PATIENT_ID/$PATIENT_ID.somatic.xlsx"
 }
 
@@ -1008,8 +1052,7 @@ cmd_normal() {
         log "$SAMPLE: -> $OUT"
         [ "${KEEP_BAMS:-0}" = 1 ] || { rm -rf "${STAGING_ROOT:?}/$PROJ/$SAMPLE"; rmdir "$STAGING_ROOT/$PROJ" 2>/dev/null || true; }
     fi
-    mkdir -p "$RESULTS_DIR/$PATIENT_ID"
-    cp -f "$OUT" "$RESULTS_DIR/$PATIENT_ID/$PATIENT_ID.normal.$SAMPLE.txt.gz"
+    publish "$OUT" "$PATIENT_ID.normal.$SAMPLE.txt.gz"
     cmd_report
 }
 
