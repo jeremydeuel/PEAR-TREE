@@ -393,6 +393,26 @@ class Insertion:
     _LTR_SHIFT = 3
     _LTR_SIN_MAX_U3_BP = 120
 
+    # Resected (nibbled) provirus termini.
+    #
+    # Integrase cuts after the conserved CA of each LTR terminus, so the terminus normally sits
+    # base-exact at the junction and the two anchors above find it. A minority of integrations
+    # instead have the terminus chewed back a few bp before the host repair ligates, and then
+    # NOTHING matches at the junction: the terminal probe would have to hang off the end of the
+    # insert, which no sliding of _LTR_SHIFT can do (the slack only moves the probe *inward*).
+    # Those loci fell through to `unknown (unmapped complex insertion)` -- Jeremy flagged three
+    # of them in PD49226 as "atypical", and they are resected by 1, 2, 12 and 18 bp.
+    #
+    # The fallback below keeps the junction anchor but lets the terminus be resected by 0..
+    # _LTR_MAX_NIBBLE bp: the insert's junction-proximal _LTR_ANCHOR_BP must then match the LTR
+    # sequence lying that far inward of the terminus. Still anchored, so still specific -- it
+    # adds 0 loci in PD45886, PD37580 and PD45534 (147k loci, no vector), and takes PD49229 from
+    # 210 to 214, exactly the published VIS count for that donor (Spencer Chapman 2023).
+    # Matching an inward window needs more sequence than the terminus motifs themselves, hence
+    # the extended 5' terminus (the U5 motif already spans the terminal 61 bp).
+    _LTR_U3_EXT = "TGGAAGGGCTAATTCACTCCCAAAGAAGACAAGATCTGCTTTTTGCCTGTACTGGGTCTCT"
+    _LTR_MAX_NIBBLE = 25
+
     @staticmethod
     def _revcomp(s):
         return s.translate(str.maketrans("ACGTacgt", "TGCAtgca"))[::-1].upper()
@@ -415,8 +435,8 @@ class Insertion:
         return seq[start:]
 
     def _ltr_terminus(self, side):
-        """(terminus, strand, mismatches) when this junction's insert abuts a proviral LTR
-        terminus, else None.
+        """(terminus, strand, mismatches, resected_bp) when this junction's insert abuts a
+        proviral LTR terminus, else None. resected_bp is 0 for a base-exact terminus.
 
         The window compared is the junction-proximal end of the insert: its TAIL on the left,
         its HEAD on the right, with _LTR_SHIFT bp of slack for junction microhomology. Which end
@@ -435,7 +455,37 @@ class Insertion:
                     for i in range(0, len(zone) - L + 1):
                         mm = self._mm(zone[i:i + L], win)
                         if mm <= self._LTR_MAX_MM and (best is None or mm < best[2]):
-                            best = (name, strand, mm)
+                            best = (name, strand, mm, 0)
+        return best if best is not None else self._ltr_terminus_resected(side)
+
+    def _ltr_terminus_resected(self, side):
+        """(terminus, strand, mismatches, resected_bp) for a provirus whose terminus was chewed
+        back before ligation, else None. Fallback for _ltr_terminus only -- a base-exact
+        terminus is always preferred.
+
+        Unlike the exact test, which tries both ends of both strands, this one is orientation-
+        aware: a LEFT junction can only carry a terminus that is the outward *end* of the
+        oriented LTR sequence, a RIGHT junction only one that is its *start*. The resection
+        length is the smallest that fits, and is reported, because it is the whole point -- the
+        junction is real but aberrant."""
+        ins = self._insert_part(side).upper()
+        L = self._LTR_ANCHOR_BP
+        if len(ins) < L:
+            return None
+        if side == 'L':
+            cands = (('U3', '-', self._revcomp(self._LTR_U3_EXT)), ('U5', '+', self._LTR_U5_3P))
+        else:
+            cands = (('U3', '+', self._LTR_U3_EXT), ('U5', '-', self._revcomp(self._LTR_U5_3P)))
+        seg = ins[-L:] if side == 'L' else ins[:L]
+        best = None
+        for name, strand, seq in cands:
+            for n in range(1, self._LTR_MAX_NIBBLE + 1):
+                if len(seq) - n < L:
+                    break
+                win = seq[:len(seq) - n][-L:] if side == 'L' else seq[n:][:L]
+                mm = self._mm(seg, win)
+                if mm <= self._LTR_MAX_MM and (best is None or (n, mm) < (best[3], best[2])):
+                    best = (name, strand, mm, n)
         return best
 
     def _ltr_u3_intact(self):
@@ -477,6 +527,7 @@ class Insertion:
         strands = {h[1] for h in hits.values()}
         bits = ', '.join(f"{'left' if s == 'L' else 'right'} {h[0]}{h[1]}"
                          + (f" ({h[2]} mm)" if h[2] else '')
+                         + (f" (resected {h[3]} bp)" if h[3] else '')
                          for s, h in sorted(hits.items()))
         intact = self._ltr_u3_intact()
         if intact == 'conflict':
@@ -1406,7 +1457,8 @@ class Insertion:
         # the answer, and the alternatives are wrong rather than incomplete (a vector landing in
         # a reference Alu is not an Alu insertion). The test is anchored on an LTR terminus, so
         # it is specific: 0 loci in PD51635 + PD56961 (232k loci), 1 weak 12 bp artefact in
-        # PD45886, against 196 in PD49229.
+        # PD45886, against 214 in PD49229 (the published VIS count for that donor, reached
+        # exactly once resected termini are admitted -- 210 are base-exact, 4 are nibbled).
         ltr = self._provirus_conclusion()
         if ltr is not None:
             return ltr
