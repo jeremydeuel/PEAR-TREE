@@ -1,0 +1,340 @@
+// reconstruct.py step 1: junction contigs (seed trimming, majority extension, poly-A read-through,
+// R/L merging). Faithful port; see the Python docstrings for the rationale of each rule.
+import Foundation
+import PTAlign
+import PTModels
+
+let FLANK = 600
+let SEED_FLANK = 50
+let EXT_MIN_OVL = 25
+let EXT_MIN_ID = 0.90
+let EXT_STEP = 80
+let MAX_INSERT = 8000
+let MAX_READS = 700
+let PAIR_MAX_SPAN = 1200
+let SEG_MIN = 25
+let SEG_MIN_ID = 0.78
+let SEG_MIN_SCORE = 40
+let LOCAL_BP = 5000
+
+let RT_ANCHOR = 30
+let RT_MIN_TAIL = 15
+let RT_CLUSTER_ID = 0.8
+let RT_EL_MIN = 25
+let RT_EL_ID = 0.9
+let RT_TD_MAX = 120
+
+/// One young-element consensus (reconstruct.Consensus entry).
+struct ConsEntry {
+    let name: String
+    let family: String
+    let ref: EncodedRef
+    var len: Int { ref.count }
+    let landmarks: [RteLandmark]
+}
+
+let FAMILY: [String: String] = ["L1HS": "L1", "L1PA2": "L1", "L1PA3": "L1", "ALU_Y": "Alu", "ALU_YA5": "Alu",
+                                "ALU_YB8": "Alu", "SVA_D": "SVA", "SVA_E": "SVA", "SVA_F": "SVA"]
+
+func consensusEntries(_ lib: RteLibrary) -> [ConsEntry] {
+    lib.entries.compactMap { e in
+        guard e.library == "consensus", let fam = FAMILY[e.name] else { return nil }
+        return ConsEntry(name: e.name, family: fam, ref: e.ref, landmarks: lib.landmarks[e.name] ?? [])
+    }
+}
+
+/// trim_seed -> (seed, n trimmed)
+func trimSeed(_ seed: Bytes, _ reads: [PreparedQuery], _ keep: Int, minSupport: Int = 2) -> (Bytes, Int) {
+    if seed.count <= keep { return (seed, 0) }
+    let mask = hpMask(seed)
+    let sc = EncodedRef(bytes: seed)
+    var sup = [Int](repeating: 0, count: seed.count)
+    for pq in reads {
+        guard let a = best(pq, sc, PLUS) else { continue }
+        if a.rEnd <= keep || !informative(seed, a.rStart, a.rEnd) { continue }
+        if infIdentity(a, mask) < EXT_MIN_ID { continue }
+        var j = a.rStart
+        let q = Array(a.qAln.utf8), r = Array(a.rAln.utf8)
+        for k in 0..<q.count {
+            if r[k] == C.dash { continue }
+            if q[k] == r[k] { sup[j] += 1 }
+            j += 1
+        }
+    }
+    var e = seed.count
+    while e > keep && sup[e - 1] < minSupport { e -= 1 }
+    for (a, b, base) in homopolymerRuns(seed) where a < e && e < b {
+        while e < seed.count && seed[e] == base { e += 1 }
+    }
+    let tailMax = sup[keep...].max() ?? 0
+    if e == seed.count || tailMax == 0 { return (seed, 0) }
+    return (Array(seed[..<e]), seed.count - e)
+}
+
+/// _closer: stop() for extend_right (far flank's first 60 bp found in the contig after the seed).
+struct Closer {
+    let probe: Bytes
+    let pq: PreparedQuery
+    let startAfter: Int
+    init(farFlank: Bytes, startAfter: Int) {
+        probe = sl(farFlank, nil, 60)
+        pq = PreparedQuery(bytes: probe)
+        self.startAfter = startAfter
+    }
+    func callAsFunction(_ C: Bytes) -> Int? {
+        if probe.count < 30 { return nil }
+        let w0 = max(startAfter, C.count - 400)
+        let win = sl(C, w0, nil)
+        if let a = best(pq, EncodedRef(bytes: win), PLUS),
+           a.qStart <= 3 && a.qEnd - a.qStart >= 30 && a.identity >= 0.92 {
+            return w0 + a.rStart - a.qStart
+        }
+        return nil
+    }
+}
+
+/// extend_right -> (contig, n supporting reads, closed_at)
+func extendRight(_ seed: Bytes, _ reads: [PreparedQuery], maxLen: Int = MAX_INSERT, stop: Closer?) -> (Bytes, Int, Int?) {
+    var Cg = seed
+    var done = Set<Int>()
+    var support = Set<Int>()
+    for _ in 0..<(maxLen / 20) {
+        let tl = min(Cg.count, 250)
+        let tail = Array(Cg[(Cg.count - tl)...])
+        let tc = EncodedRef(bytes: tail)
+        let mask = hpMask(tail)
+        let hp = homopolymerRuns(sl(tail, -12, nil), 8)
+        let hpBase: UInt8? = (hp.last.map { $0.1 == 12 } ?? false) ? hp.last!.2 : nil
+        var votes: [ArraySlice<UInt8>] = []
+        for (k, pq) in reads.enumerated() {
+            if done.contains(k) { continue }
+            guard let a = best(pq, tc, PLUS), a.qEnd - a.qStart >= EXT_MIN_OVL else { continue }
+            if a.rEnd < tl - 2 || (a.qStart > 2 && a.rStart > 2) { continue }
+            if !informative(tail, a.rStart, a.rEnd) || infIdentity(a, mask) < EXT_MIN_ID { continue }
+            let trim = tl - a.rEnd
+            let from = a.qEnd + trim
+            var ext: ArraySlice<UInt8> = from < pq.seq.count ? pq.seq[from...] : []
+            if let hb = hpBase {
+                while let f = ext.first, f == hb { ext = ext.dropFirst() }
+            }
+            support.insert(k)
+            if ext.isEmpty {
+                if a.qStart <= 2 { done.insert(k) }
+                continue
+            }
+            votes.append(ext)
+        }
+        if votes.isEmpty { break }
+        var add: Bytes = []
+        for i in 0..<EXT_STEP {
+            var col: [UInt8] = []
+            for v in votes where i < v.count { col.append(v[v.startIndex + i]) }
+            if col.isEmpty { break }
+            let (b, bc) = majority(countACGT(col))
+            if col.count >= 2 && Double(bc) / Double(col.count) < 0.6 { break }
+            add.append(b)
+        }
+        if add.isEmpty { break }
+        Cg += add
+        if let stop, let at = stop(Cg) { return (Cg, support.count, at) }
+        if Cg.count - seed.count > maxLen { break }
+    }
+    return (Cg, support.count, nil)
+}
+
+/// _strip_run
+func stripRun(_ s: ArraySlice<UInt8>, _ base: UInt8) -> Int {
+    let b0 = s.startIndex, n = s.count
+    var i = 0
+    while true {
+        while i < n && s[b0 + i] == base { i += 1 }
+        if i < n && i + 11 <= n {
+            var c = 0
+            for k in (i + 1)..<(i + 11) where s[b0 + k] == base { c += 1 }
+            if c >= 8 { i += 1; continue }
+        }
+        return i
+    }
+}
+
+typealias Tail = (k: Int, t: Bytes)
+
+func tailClusters(_ tails: [Tail]) -> [[Tail]] {
+    var clusters: [[Tail]] = []
+    for t in stableSorted(tails, by: { -$0.t.count }) {
+        var placed = false
+        for ci in 0..<clusters.count {
+            let ref = clusters[ci][0].t
+            let n = min(20, t.t.count, ref.count)
+            var same = 0
+            for i in 0..<n where t.t[i] == ref[i] { same += 1 }
+            if Double(same) / Double(n) >= RT_CLUSTER_ID {
+                clusters[ci].append(t); placed = true; break
+            }
+        }
+        if !placed { clusters.append([t]) }
+    }
+    return clusters
+}
+
+func tailConsensus(_ cl: [Tail]) -> Bytes {
+    let m = cl.map { $0.t.count }.max() ?? 0
+    var out: Bytes = []
+    for i in 0..<m {
+        var col: [UInt8] = []
+        for x in cl where i < x.t.count { col.append(x.t[i]) }
+        out.append(majority(countACGT(col)).0)
+    }
+    return out
+}
+
+func guide(_ tail: Bytes, _ cons: [ConsEntry], at3p: Bool = false) -> (String, Alignment)? {
+    var hit: (String, Alignment)? = nil
+    let pq = PreparedQuery(bytes: tail)
+    for ent in cons {
+        guard let h = best(pq, ent.ref, BOTH), h.qEnd - h.qStart >= RT_EL_MIN, h.identity >= RT_EL_ID else { continue }
+        if at3p && (h.qStart > RT_TD_MAX || h.rEnd < ent.len - 10) { continue }
+        if hit == nil || h.score > hit!.1.score { hit = (ent.name, h) }
+    }
+    return hit
+}
+
+/// _readthrough info (positions in contig coordinates).
+struct RTInfo {
+    var base: UInt8, at: Int, run: Int, reads: Int, crossing: Int, competing: Int, tailLen: Int, anchored: Bool
+    var guide: ReadthroughGuide?
+}
+
+func readthrough(_ Cg: Bytes, _ reads: [PreparedQuery], _ cons: [ConsEntry], minStart: Int = 0) -> (Bytes, RTInfo)? {
+    let runs = homopolymerRuns(Cg, 12).filter { $0.1 >= Cg.count - 8 && $0.0 >= minStart + RT_ANCHOR }
+    guard let (a0, a1, base) = runs.last else { return nil }
+    let anchor = Array(Cg[(a0 - RT_ANCHOR)..<a0])
+    if !informative(anchor, 0, anchor.count, 20) { return nil }
+    let ac = EncodedRef(bytes: anchor)
+    var tails: [Tail] = [], inside: [Tail] = []
+    for pq in reads {
+        if let a = best(pq, ac, PLUS), a.qEnd - a.qStart >= 20, a.identity >= EXT_MIN_ID, a.rEnd >= anchor.count - 1 {
+            let from = a.qEnd + (anchor.count - a.rEnd)
+            let s: ArraySlice<UInt8> = from < pq.seq.count ? pq.seq[from...] : []
+            let k = stripRun(s, base)
+            if k >= 8 && s.count - k >= RT_MIN_TAIL { tails.append((k, Array(s.dropFirst(k)))) }
+            continue
+        }
+        let r = homopolymerRuns(pq.seq, 12).contains { $0.2 == base && $0.0 <= 3 }
+        if r {
+            let k = stripRun(pq.seq[...], base)
+            if k >= 12 && pq.seq.count - k >= RT_EL_MIN { inside.append((k, Array(pq.seq[k...]))) }
+        }
+    }
+    struct Pick { var cl: [Tail]; var tail: Bytes; var hit: (String, Alignment)?; var crossing: Int; var competing: Int
+                  var anchored: Bool; var run: Int }
+    var pick: Pick? = nil
+    if !tails.isEmpty {
+        var bestK: (Bool, Int, Int)? = nil
+        var bestV: ([Tail], Bytes, (String, Alignment)?)? = nil
+        let cls = tailClusters(tails)
+        for cl in cls {
+            let tail = tailConsensus(cl)
+            let hit = guide(tail, cons)
+            let key = (hit != nil, cl.count, hit?.1.score ?? 0)
+            if bestK == nil || tupleGreater(key, bestK!) { bestK = key; bestV = (cl, tail, hit) }
+        }
+        let (hasHit, n, _) = bestK!
+        let (cl, tail, hit) = bestV!
+        if hasHit || (n >= 2 && Double(n) / Double(tails.count) >= 0.6) {
+            let ks = cl.map(\.k).sorted()
+            pick = Pick(cl: cl, tail: tail, hit: hit, crossing: tails.count, competing: cls.count - 1,
+                        anchored: true, run: max(a1 - a0, ks[cl.count / 2]))
+        }
+    }
+    if pick == nil && !inside.isEmpty {
+        var bestK: (Int, Int)? = nil
+        var bestV: ([Tail], Bytes, (String, Alignment))? = nil
+        let cls = tailClusters(inside)
+        for cl in cls {
+            if cl.count < 2 { continue }
+            let tail = tailConsensus(cl)
+            if let hit = guide(tail, cons, at3p: true) {
+                let key = (cl.count, hit.1.score)
+                if bestK == nil || key > bestK! { bestK = key; bestV = (cl, tail, hit) }
+            }
+        }
+        if let (cl, tail, hit) = bestV {
+            pick = Pick(cl: cl, tail: tail, hit: hit, crossing: inside.count, competing: cls.count - 1,
+                        anchored: false, run: max(a1 - a0, cl.map(\.k).max()!))
+        }
+    }
+    guard let p = pick else { return nil }
+    var info = RTInfo(base: base, at: max(a0, minStart + SEED_FLANK), run: p.run, reads: p.cl.count,
+                      crossing: p.crossing, competing: p.competing, tailLen: p.tail.count, anchored: p.anchored,
+                      guide: nil)
+    if let (name, h) = p.hit {
+        info.guide = ReadthroughGuide(element: name, strand: h.strand.rawValue, cons: [h.rStart, h.rEnd],
+                                      identity: pyRound(h.identity, 4), len: h.qEnd - h.qStart)
+    }
+    return (Array(Cg[..<a0]) + Bytes(repeating: base, count: p.run) + p.tail, info)
+}
+
+@inline(__always) func tupleGreater(_ a: (Bool, Int, Int), _ b: (Bool, Int, Int)) -> Bool {
+    if a.0 != b.0 { return a.0 && !b.0 }
+    if a.1 != b.1 { return a.1 > b.1 }
+    return a.2 > b.2
+}
+
+/// extend_through -> (contig, n supporting reads, closed_at, [read-through info])
+func extendThrough(_ seed: Bytes, _ reads: [PreparedQuery], maxLen: Int = MAX_INSERT, stop: Closer?,
+                   cons: [ConsEntry], minStart: Int = 0) -> (Bytes, Int, Int?, [RTInfo]) {
+    var (Cg, n, at) = extendRight(seed, reads, maxLen: maxLen, stop: stop)
+    var info: [RTInfo] = []
+    for _ in 0..<2 {
+        if at != nil || cons.isEmpty { break }
+        guard let (C2, inf) = readthrough(Cg, reads, cons, minStart: minStart) else { break }
+        info.append(inf)
+        if let stop {
+            at = stop(C2)
+            if at != nil { Cg = C2; break }
+        }
+        let (C3, n2, at2) = extendRight(C2, reads, maxLen: maxLen, stop: stop)
+        Cg = C3; at = at2
+        n = max(n, n2)
+    }
+    return (Cg, n, at, info)
+}
+
+/// _join_homopolymer
+func joinHomopolymer(_ r: Bytes, _ l: Bytes) -> Bytes? {
+    func whole(_ x: Bytes) -> UInt8? {
+        let h = homopolymerRuns(x, 8)
+        return (h.count == 1 && h[0].0 <= 2 && h[0].1 >= x.count - 2) ? h[0].2 : nil
+    }
+    let rb = whole(r), lb = whole(l)
+    if let rb {
+        let h = homopolymerRuns(l, 8).filter { $0.0 <= 2 && $0.2 == rb }
+        if let h0 = h.first {
+            let n = max(r.count, h0.1)
+            return Bytes(repeating: rb, count: n) + sl(l, h0.1, nil)
+        }
+    }
+    if let lb {
+        let h = homopolymerRuns(r, 8).filter { $0.1 >= r.count - 2 && $0.2 == lb }
+        if let hl = h.last {
+            let n = max(l.count, hl.1 - hl.0)
+            return sl(r, nil, hl.0) + Bytes(repeating: lb, count: n)
+        }
+    }
+    return nil
+}
+
+/// merge_inserts: R insert suffix overlapping the L insert prefix -> merged insert or nil.
+func mergeInserts(_ r: Bytes, _ l: Bytes) -> Bytes? {
+    if r.isEmpty || l.isEmpty { return nil }
+    let q = sl(l, nil, 300)
+    let rt0 = max(0, r.count - 600)
+    let rt = Array(r[rt0...])
+    guard let a = best(PreparedQuery(bytes: q), EncodedRef(bytes: rt), PLUS) else { return nil }
+    if a.qEnd - a.qStart < 20 || infIdentity(a, hpMask(rt)) < 0.9 { return nil }
+    if a.qStart > 3 && !hpMask(q)[..<a.qStart].allSatisfy({ $0 }) { return nil }
+    if a.rEnd < rt.count - 3 && a.qEnd < q.count - 3 { return nil }
+    if !informative(rt, a.rStart, a.rEnd, 15) { return nil }
+    return Array(r[..<(rt0 + a.rStart)]) + sl(l, a.qStart, nil)
+}
