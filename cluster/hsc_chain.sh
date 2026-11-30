@@ -126,7 +126,7 @@ fi
 [ "${KEEP_BAMS:-0}" != 1 ] || die "KEEP_BAMS=1 submits no cleanup job, so there is nothing to chain on"
 
 TABLE="$HSC_ROOT/chain.$(date +%Y%m%d%H%M%S).tsv"
-[ "${HSC_CHAIN_DRY:-0}" = 1 ] && TABLE=/dev/null
+[ "${HSC_CHAIN_DRY:-0}" = 1 ] && TABLE=/dev/null || mkdir -p "$HSC_ROOT"   # a fresh HSC_ROOT does not exist yet
 printf 'unit\tstatus\tsd_jobid\tcleanup_jobid\twaits_on_gate\n' > "$TABLE"
 
 prev="${HSC_CHAIN_AFTER:-}"
