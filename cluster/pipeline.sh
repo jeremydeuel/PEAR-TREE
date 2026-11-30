@@ -123,6 +123,9 @@ PT_MIN_READLEN="${PT_MIN_READLEN:-100}"
 # --- resources (tuned from the PD44579 run) -----------------------------------
 STAGE_THROTTLE="${STAGE_THROTTLE:-20}"   # concurrent stageBam.pl -> bounds iRODS + Lustre I/O
 PT_RESTAGE="${PT_RESTAGE:-0}"            # 1 = drop each BAM after discovery, re-stage it for genotyping (drop_bam)
+PT_DIRECT_BAM="${PT_DIRECT_BAM:-0}"      # 1 = symlink the iRODS vault file over /nfs, stageBam.pl only as fallback (link_bam)
+IRODS_MODULE="${IRODS_MODULE:-IRODS}"
+IRODS_NFS_PREFIX="${IRODS_NFS_PREFIX:-/nfs}"     # where the /cgp resources (/irods-cgp-<srv>-<disk>) are mounted
 GT_THROTTLE="${GT_THROTTLE:-30}"
 # tier1 budgets are MEASURED on the full PD44579 run (peak RSS from LSF, with headroom):
 #   discovery          12.2 GB peak  -> 16 GB
@@ -269,6 +272,8 @@ PT_MIN_READLEN='$PT_MIN_READLEN'
 PT_ASSEMBLY='$PT_ASSEMBLY'
 STAGE_THROTTLE='$STAGE_THROTTLE'
 PT_RESTAGE='$PT_RESTAGE'
+PT_DIRECT_BAM='$PT_DIRECT_BAM'
+IRODS_MODULE='$IRODS_MODULE'
 SD_MEM_T2='$SD_MEM_T2'
 GT_MEM_T2='$GT_MEM_T2'
 RETRY_QUEUE='$RETRY_QUEUE'
@@ -417,6 +422,48 @@ submit_dag() {
 # =============================================================================
 # phase 1 — stage THIS sample, then discover it (fault-isolated, idempotent)
 # =============================================================================
+# PT_DIRECT_BAM=1: instead of COPYING the BAM out of iRODS (stageBam.pl: ~0.8 h/colony, team273 Lustre
+# quota, transfers that hang until the 12 h RUNLIMIT), symlink bam_path to the iRODS vault file itself.
+# The /cgp zone's storage resources are NFS-mounted on farm22 as /nfs/<resource>/intproj/... (sb01-13,
+# sr05-15; the ig* resources are NOT mounted), group `cancer` readable, ~400 MB/s (measured on head2,
+# 2026-11-30: PD53373b_lo0553, 15.5 GB). Every object has 2 replicas on different servers and the BAM and
+# its .bai usually sit on DIFFERENT ones, so each file is looked up on its own with iquest
+# (DATA_PATH = /<resource>/intproj/...) and the first good replica (DATA_REPL_STATUS 1) whose /nfs copy is
+# readable AND has iRODS's DATA_SIZE wins. Highest .v<N>. wins, like stageBam.pl.
+# Returns 0 = BAM linked at $BAM, 1 = off / no usable replica (the caller falls back to stage_bam,
+# which also decides "iRODS has nothing" -> missing/). Links cost no quota; drop_bam / cleanup's
+# rm -rf removes only the links (rm never follows them). Uses SAMPLE / PROJ / BAM from the caller.
+link_bam() {
+    [ "${PT_DIRECT_BAM:-0}" = 1 ] || return 1
+    local coll="/cgp/intproj/$PROJ/sample/$SAMPLE" rows
+    rows="$( { module load "${IRODS_MODULE:-IRODS}" >/dev/null 2>&1 || true
+               iquest --no-page $'%s\t%s\t%s\t%s' "SELECT DATA_NAME, DATA_SIZE, DATA_REPL_STATUS, DATA_PATH WHERE COLL_NAME = '$coll' AND DATA_NAME like '$SAMPLE.v%.sample.dupmarked.bam%'"
+             } 2>/dev/null | awk -F'\t' 'NF == 4' )" || true
+    if [ -z "$rows" ]; then log "$SAMPLE: direct BAM: iquest lists nothing in $coll -> stageBam.pl"; return 1; fi
+    local v
+    v="$(awk -F'\t' -v s="$SAMPLE" '{ n = $1; if (sub("^" s "\\.v", "", n) && n ~ /^[0-9]+\.sample\.dupmarked\.bam$/) { sub(/\..*/, "", n); print n } }' <<<"$rows" | sort -n | tail -1)"
+    if [ -z "$v" ]; then log "$SAMPLE: direct BAM: no $SAMPLE.v<N>.sample.dupmarked.bam in $coll -> stageBam.pl"; return 1; fi
+    local dir; dir="$(dirname "$BAM")"
+    local suf name path size st cand got linked=()
+    for suf in "" .bai .bas .met.gz; do
+        name="$SAMPLE.v$v.sample.dupmarked.bam$suf"; got=""
+        while IFS=$'\t' read -r _ size st path; do
+            [ "$st" = 1 ] || continue
+            case "$path" in /nfs/*) cand="$path" ;; *) cand="$IRODS_NFS_PREFIX$path" ;; esac
+            [ -r "$cand" ] && [ "$(stat -L -c %s "$cand" 2>/dev/null)" = "$size" ] && { got="$cand"; break; }
+        done < <(awk -F'\t' -v n="$name" '$1 == n' <<<"$rows")
+        if [ -z "$got" ]; then
+            [ -z "$suf" ] && { log "$SAMPLE: direct BAM: no readable replica of $name under /nfs -> stageBam.pl"; return 1; }
+            continue                    # index/stats are optional: genotype indexes a BAM that has none
+        fi
+        mkdir -p "$dir"
+        ln -sfn "$got" "$dir/$SAMPLE.sample.dupmarked.bam$suf"
+        linked+=("${suf:-.bam}=$got")
+    done
+    [ -s "$BAM" ] || { log "$SAMPLE: direct BAM: link $BAM does not resolve -> stageBam.pl"; rm -f "$BAM"; return 1; }
+    log "$SAMPLE: direct BAM (no staging): ${linked[*]}"
+}
+
 # Stage ONE sample's BAM from iRODS into bam_path (callers check the file with -s afterwards).
 # Returns 0 (stageBam.pl ran), 2 = iRODS lists no files for this sample (legit no-data),
 # 1 = stageBam.pl failure. Uses SAMPLE / PROJ / BAM from the caller.
@@ -502,7 +549,7 @@ cmd_stage_discover() {
     if [ -s "$OUT" ]; then log "$SAMPLE: discovery exists, skipping"; exit 0; fi
 
     local BAM; BAM="$(bam_path "$PROJ" "$SAMPLE")"
-    if [ ! -s "$BAM" ]; then
+    if [ ! -s "$BAM" ] && ! link_bam; then
         local src=0; stage_bam || src=$?
         if [ "$src" -eq 2 ]; then : > "$RUNDIR/missing/$SAMPLE"; exit 0; fi
         [ "$src" -eq 0 ] || exit 1
@@ -772,6 +819,10 @@ cmd_genotype() {
     if [ -s "$OUT" ]; then log "$SAMPLE: genotype exists, skipping"; exit 0; fi
 
     local BAM; BAM="$(bam_path "$PROJ" "$SAMPLE")"
+    # PT_DIRECT_BAM: re-linking is free, so do it whatever PT_RESTAGE says
+    if [ ! -s "$BAM" ] && [ ! -e "$RUNDIR/missing/$SAMPLE" ] && [ -s "$RUNDIR/discovery/$SAMPLE.txt.gz" ]; then
+        link_bam || true
+    fi
     if [ ! -s "$BAM" ] && [ "${PT_RESTAGE:-0}" = 1 ] && [ ! -e "$RUNDIR/missing/$SAMPLE" ] \
             && [ -s "$RUNDIR/discovery/$SAMPLE.txt.gz" ]; then
         log "$SAMPLE: PT_RESTAGE -> staging again for genotyping"
@@ -1027,7 +1078,7 @@ cmd_normal() {
     else
         [ "$GENOTYPE_IMPL" = v2 ] || { echo "matched normal needs GENOTYPE_IMPL=v2 (run used $GENOTYPE_IMPL)" >&2; exit 1; }
         local BAM; BAM="$(bam_path "$PROJ" "$SAMPLE")"
-        if [ ! -s "$BAM" ]; then
+        if [ ! -s "$BAM" ] && ! link_bam; then
             local src=0; stage_bam || src=$?
             { [ "$src" -eq 0 ] && [ -s "$BAM" ]; } || { log "$SAMPLE: STAGING FAILED -- no BAM at $BAM"; exit 1; }
         fi

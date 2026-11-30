@@ -33,7 +33,8 @@
 #          $HSC_ROOT/tmp/<P>/      annotate scratch
 #          $HOME/results/hsc/<P>/  NFS copies: calls, joint table, annotation, <P>.somatic.xlsx
 # Env overrides: HSC_ROOT, VENV, HSC_ASSEMBLY, KEEP_BAMS=1 (skip the staged-BAM cleanup),
-# PT_RESTAGE=1 (drop each BAM after discovery, stage it again for genotyping: large patients), plus every
+# PT_DIRECT_BAM=0 (always stageBam.pl; default 1 = symlink the iRODS vault copy over /nfs, staging only
+# when no readable replica), # PT_RESTAGE=1 (drop each BAM after discovery, stage it again for genotyping: large patients), plus every
 # pipeline.sh knob (GT_THROTTLE, CI_MEM, ...).
 # =============================================================================
 set -euo pipefail
@@ -47,6 +48,9 @@ HSC_ROOT="${HSC_ROOT:-$JD/hsc}"
 VENV="${VENV:-$TPRT_ROOT/PEAR-TREE/venv}"            # the tprt kit venv (edlib, mappy, pandas, scipy)
 RESULTS_ROOT="${RESULTS_ROOT:-$HOME/results/hsc}"
 RUST_MODULE="${RUST_MODULE:-rust/1.87.0}"
+# read BAMs straight off the iRODS vault NFS mounts (pipeline.sh link_bam), stageBam.pl only as fallback;
+# PT_DIRECT_BAM=0 restores always-stage
+export PT_DIRECT_BAM="${PT_DIRECT_BAM:-1}"
 
 die()  { echo "hsc_run: $*" >&2; exit 1; }
 note() { echo "[$(date +%H:%M:%S)] $*" >&2; }
@@ -211,7 +215,9 @@ cmd_submit() {
     # capacity: without PT_RESTAGE every BAM stays staged until genotyping ends (~25 GB per colony
     # at ~15-30x). Refuse a run that cannot fit the team's free Lustre quota (PD49229: 722 colonies
     # ~17 TB vs 8.2 TB free, 2026-10-07); PT_RESTAGE=1 bounds the peak to the running jobs.
-    if [ "${PT_RESTAGE:-0}" != 1 ]; then
+    if [ "${PT_DIRECT_BAM:-0}" = 1 ]; then
+        note "PT_DIRECT_BAM=1: BAMs read in place over /nfs/irods-cgp-*; stageBam.pl only for colonies without a mounted replica"
+    elif [ "${PT_RESTAGE:-0}" != 1 ]; then
         local need_tb free_tb
         need_tb=$(awk -v n="$n" -v g="${HSC_GB_PER_BAM:-25}" 'BEGIN { printf "%.1f", n * g / 1000 }')
         free_tb=$(lfs quota -g team273 /lustre/scratch126 2>/dev/null \
