@@ -312,3 +312,88 @@ PD45790	int.Pair3 DONOR (DROPPED)	peripheral blood	CD34+ HSPC colony (plated, no
 PD45791	int.Pair3 RECIPIENT (DROPPED)	peripheral blood	CD34+ HSPC colony (plated, no tree)	?	?	recruited then excluded before final analysis; reason not stated	0	EGAD00001010872	SpencerChapman 2024 Nature 10.1038/s41586-024-08128-y
 PD45796	int.Pair18 DONOR (DROPPED)	peripheral blood	CD34+ HSPC colony (plated, no tree)	?	?	recruited then excluded before final analysis; reason not stated	0	EGAD00001010872	SpencerChapman 2024 Nature 10.1038/s41586-024-08128-y
 PD45797	int.Pair18 RECIPIENT (DROPPED)	peripheral blood	CD34+ HSPC colony (plated, no tree)	?	?	recruited then excluded before final analysis; reason not stated	0	EGAD00001010872	SpencerChapman 2024 Nature 10.1038/s41586-024-08128-y
+#
+# ---- Healthy colon crypts added 2026-12-01 (trees: github.com/hmarshall14/ChildhoodColibactinExposure @deb129e) ----
+# (a) Lee-Six 2019 donors WITHOUT colorectal cancer, re-analysed trees from the Marshall repo. Most BCSP patients
+#     have NO PD id of their own: crypts sit under shared batch PD numbers (PD36813 = 12 people) and the letter
+#     suffix is NOT the patient (PD36813a is in O189/O208/O251/OO94/OO99). Donor = paper label; sample->patient
+#     key = github.com/HLee-Six/colon_microbiopsies files_added_post_publication/Key_matching_Ids.csv.
+#     Excluded: the 15 BCSP patients WITH CRC; 312, 300, OO35, O311 (no tree). PD28690 = autopsy, metastatic
+#     oesophageal cancer -- colon normal but NOT a healthy person; probably the chemo case Olafsson 2020 dropped.
+# (b) Marshall 2026 children WITHOUT IBD (UK PD65106-45, Denmark PD69082-100). Excluded: PD65141 (FAP),
+#     PD65115/30/34/35 (2-4 crypts, no tree), the 33 IBD children PD67979-PD68026.
+# NOT added (no tree published): Moore 2021 Nature 10.1038/s41586-021-03822-7 organ donors with colon crypts
+#     PD43850 (54F, 14 colon + 20 small bowel), PD43851 (47M, 16 + 13), PD42563/4/6/8 (2-3 each), plus 10 more
+#     PD28690 colon crypts (PD28690cc_COL_*); EGAD00001006641.
+PD65106	-	colorectal crypt	LCM crypt	15	M	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	3	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65107	-	colorectal crypt	LCM crypt	13	F	normal child (UK; Painless PR Bleeding; Histologically Normal)	19	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65108	-	colorectal crypt	LCM crypt	11	M	normal child (UK; Ab Pain / Exclude IBD; Threadworm)	8	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65109	-	colorectal crypt	LCM crypt	14	F	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	23	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65110	-	colorectal crypt	LCM crypt	10	M	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	7	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65111	-	colorectal crypt	LCM crypt	15	F	normal child (UK; Painless PR Bleeding; Histologically Normal)	6	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65112	-	colorectal crypt	LCM crypt	14	F	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	12	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65113	-	colorectal crypt	LCM crypt	12	M	normal child (UK; Painless PR Bleeding; Histologically Normal)	12	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65114	-	colorectal crypt	LCM crypt	8	M	normal child (UK; Painless PR Bleeding; Histologically Normal)	23	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65116	-	colorectal crypt	LCM crypt	14	M	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	24	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65117	-	colorectal crypt	LCM crypt	13	F	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	19	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65118	-	colorectal crypt	LCM crypt	15	M	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	18	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65119	-	colorectal crypt	LCM crypt	11	M	normal child (UK; NA; Histologically Normal)	16	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65120	-	colorectal crypt	LCM crypt	15	F	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	12	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65121	-	colorectal crypt	LCM crypt	14	F	normal child (UK; Painless PR Bleeding; Histologically Normal)	9	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65122	-	colorectal crypt	LCM crypt	8	F	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	21	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65123	-	colorectal crypt	LCM crypt	15	F	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	4	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65124	-	colorectal crypt	LCM crypt	15	M	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	12	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65125	-	colorectal crypt	LCM crypt	13	F	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	12	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65126	-	colorectal crypt	LCM crypt	15	F	normal child (UK; Painless PR Bleeding; Histologically Normal)	15	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65127	-	colorectal crypt	LCM crypt	12	F	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	13	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65128	-	colorectal crypt	LCM crypt	15	M	normal child (UK; Painless PR Bleeding; Histologically Normal)	22	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65129	-	colorectal crypt	LCM crypt	10	F	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	8	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65131	-	colorectal crypt	LCM crypt	15	F	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	32	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65132	-	colorectal crypt	LCM crypt	13	F	normal child (UK; Ab Pain / Exclude IBD; Threadworm)	18	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65133	-	colorectal crypt	LCM crypt	14	F	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	9	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65136	-	colorectal crypt	LCM crypt	12	M	normal child (UK; Painless PR Bleeding; Histologically Normal)	6	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65137	-	colorectal crypt	LCM crypt	9	F	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	12	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65138	-	colorectal crypt	LCM crypt	14	M	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	3	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65139	-	colorectal crypt	LCM crypt	14	M	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	11	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65140	-	colorectal crypt	LCM crypt	14	F	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	26	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65142	-	colorectal crypt	LCM crypt	3	M	normal child (UK; Painless PR Bleeding; Juvenile Polyp)	5	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65143	-	colorectal crypt	LCM crypt	13	F	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	9	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65144	-	colorectal crypt	LCM crypt	14	F	normal child (UK; Ab Pain / Exclude IBD; Histologically Normal)	8	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD65145	-	colorectal crypt	LCM crypt	4	M	normal child (UK; Painless PR Bleeding; Histologically Normal)	17	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD69082	-	colorectal crypt	LCM crypt	13.86	F	normal child (Denmark; Evaluation IBD; Histologically Normal)	6	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD69083	-	colorectal crypt	LCM crypt	14.24	F	normal child (Denmark; Evaluation IBD; Histologically Normal)	10	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD69084	-	colorectal crypt	LCM crypt	13.84	M	normal child (Denmark; Evaluation IBD; Histologically Normal)	7	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD69085	-	colorectal crypt	LCM crypt	8.52	F	normal child (Denmark; Evaluation IBD; Histologically Normal)	8	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD69086	-	colorectal crypt	LCM crypt	7.59	M	normal child (Denmark; Evaluation IBD; Juvenile Polyp)	47	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD69087	-	colorectal crypt	LCM crypt	17	F	normal child (Denmark; Evaluation IBD; Histologically Normal)	7	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD69088	-	colorectal crypt	LCM crypt	13.14	M	normal child (Denmark; Evaluation IBD; Histologically Normal)	5	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD69089	-	colorectal crypt	LCM crypt	17.41	M	normal child (Denmark; Evaluation IBD; Histologically Normal)	9	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD69090	-	colorectal crypt	LCM crypt	10.98	F	normal child (Denmark; Evaluation IBD; Infection)	7	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD69091	-	colorectal crypt	LCM crypt	12.19	F	normal child (Denmark; Evaluation IBD; Histologically Normal)	10	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD69094	-	colorectal crypt	LCM crypt	15.88	F	normal child (Denmark; Evaluation IBD; Histologically Normal)	7	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD69095	-	colorectal crypt + terminal ileum (biopsy PD69095c)	LCM crypt	1.68	M	normal child (Denmark; Evaluation IBD; Juvenile Polyp)	37	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD69096	-	colorectal crypt	LCM crypt	13.44	F	normal child (Denmark; Evaluation IBD; Lymphocytic gastritis)	11	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD69097	-	colorectal crypt	LCM crypt	2.59	F	normal child (Denmark; Evaluation IBD; Histologically Normal)	3	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD69098	-	colorectal crypt + terminal ileum (biopsy PD69098c)	LCM crypt	2.39	M	normal child (Denmark; Evaluation IBD; Juvenile Polyp)	30	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD69099	-	colorectal crypt + terminal ileum (biopsy PD69099c)	LCM crypt	5.8	F	normal child (Denmark; Evaluation IBD; Histologically Normal)	30	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+PD69100	-	colorectal crypt	LCM crypt	6.68	M	normal child (Denmark; Evaluation IBD; Histologically Normal)	12	EGAD00001015830	Marshall 2026 bioRxiv 10.64898/2026.11.16.766949
+HLS	-	colorectal crypt	LCM crypt	60	F	normal (transplant organ donor); crypts named HLS_* (this donor has no PD id)	6	EGAD00001004192	Lee-Six 2019 Nature 10.1038/s41586-019-1672-7 (tree: Marshall 2026 bioRxiv re-analysis)
+O132	-	colorectal crypt	LCM crypt	67	F	normal (BCSP colonoscopy after +FOBT; no adenoma/cancer); crypts under shared batch PD sample prefixes PD36813h,PD36813r,PD36813u (letter suffix != patient)	6	EGAD00001004192	Lee-Six 2019 Nature 10.1038/s41586-019-1672-7 (tree: Marshall 2026 bioRxiv re-analysis)
+O162	-	colorectal crypt	LCM crypt	72	M	normal (BCSP colonoscopy after +FOBT; no adenoma/cancer); crypts under shared batch PD sample prefixes PD36813g,PD36813s,PD36813v (letter suffix != patient)	4	EGAD00001004192	Lee-Six 2019 Nature 10.1038/s41586-019-1672-7 (tree: Marshall 2026 bioRxiv re-analysis)
+O187	-	colorectal crypt	LCM crypt	60	F	normal (BCSP colonoscopy after +FOBT; no adenoma/cancer); crypts under shared batch PD sample prefixes PD36813e,PD36813t,PD36813x (letter suffix != patient)	6	EGAD00001004192	Lee-Six 2019 Nature 10.1038/s41586-019-1672-7 (tree: Marshall 2026 bioRxiv re-analysis)
+O189	-	colorectal crypt	LCM crypt	62	F	normal (BCSP colonoscopy after +FOBT; no adenoma/cancer); crypts under shared batch PD sample prefixes PD36813a,PD36813d (letter suffix != patient)	6	EGAD00001004192	Lee-Six 2019 Nature 10.1038/s41586-019-1672-7 (tree: Marshall 2026 bioRxiv re-analysis)
+O208	-	colorectal crypt	LCM crypt	68	F	normal (BCSP colonoscopy after +FOBT; no adenoma/cancer); crypts under shared batch PD sample prefixes PD36813a,PD36813c (letter suffix != patient)	6	EGAD00001004192	Lee-Six 2019 Nature 10.1038/s41586-019-1672-7 (tree: Marshall 2026 bioRxiv re-analysis)
+O251	-	colorectal crypt	LCM crypt	71	F	normal (BCSP colonoscopy after +FOBT; no adenoma/cancer); crypts under shared batch PD sample prefixes PD36813a,PD36813b (letter suffix != patient)	8	EGAD00001004192	Lee-Six 2019 Nature 10.1038/s41586-019-1672-7 (tree: Marshall 2026 bioRxiv re-analysis)
+O325	-	colorectal crypt	LCM crypt	62	M	normal (BCSP colonoscopy after +FOBT; no adenoma/cancer); crypts under shared batch PD sample prefixes PD37513a,PD37513b (letter suffix != patient)	8	EGAD00001004192	Lee-Six 2019 Nature 10.1038/s41586-019-1672-7 (tree: Marshall 2026 bioRxiv re-analysis)
+O342	-	colorectal crypt	LCM crypt	62	M	normal (BCSP colonoscopy after +FOBT; no adenoma/cancer); crypts under shared batch PD sample prefixes PD37514a,PD37514b (letter suffix != patient)	6	EGAD00001004192	Lee-Six 2019 Nature 10.1038/s41586-019-1672-7 (tree: Marshall 2026 bioRxiv re-analysis)
+OO13	-	colorectal crypt	LCM crypt	60	M	normal (BCSP colonoscopy after +FOBT; no adenoma/cancer); crypts under shared batch PD sample prefixes PD36719a (letter suffix != patient)	9	EGAD00001004192	Lee-Six 2019 Nature 10.1038/s41586-019-1672-7 (tree: Marshall 2026 bioRxiv re-analysis)
+OO23	-	colorectal crypt	LCM crypt	66	M	normal (BCSP colonoscopy after +FOBT; no adenoma/cancer); crypts under shared batch PD sample prefixes PD36813m,PD36813n (letter suffix != patient)	4	EGAD00001004192	Lee-Six 2019 Nature 10.1038/s41586-019-1672-7 (tree: Marshall 2026 bioRxiv re-analysis)
+OO39	-	colorectal crypt	LCM crypt	68	M	normal (BCSP colonoscopy after +FOBT; no adenoma/cancer); crypts under shared batch PD sample prefixes PD36813y (letter suffix != patient)	4	EGAD00001004192	Lee-Six 2019 Nature 10.1038/s41586-019-1672-7 (tree: Marshall 2026 bioRxiv re-analysis)
+OO82	-	colorectal crypt	LCM crypt	64	F	normal (BCSP colonoscopy after +FOBT; no adenoma/cancer); crypts under shared batch PD sample prefixes PD36813k,PD36813o,PD36813z (letter suffix != patient)	11	EGAD00001004192	Lee-Six 2019 Nature 10.1038/s41586-019-1672-7 (tree: Marshall 2026 bioRxiv re-analysis)
+OO94	-	colorectal crypt	LCM crypt	66	F	normal (BCSP colonoscopy after +FOBT; no adenoma/cancer); crypts under shared batch PD sample prefixes PD36813a,PD36813j,PD36813p (letter suffix != patient)	10	EGAD00001004192	Lee-Six 2019 Nature 10.1038/s41586-019-1672-7 (tree: Marshall 2026 bioRxiv re-analysis)
+OO99	-	colorectal crypt	LCM crypt	66	M	normal (BCSP colonoscopy after +FOBT; no adenoma/cancer); crypts under shared batch PD sample prefixes PD36813a,PD36813q (letter suffix != patient)	8	EGAD00001004192	Lee-Six 2019 Nature 10.1038/s41586-019-1672-7 (tree: Marshall 2026 bioRxiv re-analysis)
+PD28690	-	colorectal crypt	LCM crypt	79	M	warm autopsy; metastatic OESOPHAGEAL cancer (colon normal)	6	EGAD00001004192	Lee-Six 2019 Nature 10.1038/s41586-019-1672-7 (tree: Marshall 2026 bioRxiv re-analysis)
+PD34199	-	colorectal crypt	LCM crypt	67	M	normal (transplant organ donor)	21	EGAD00001004192	Lee-Six 2019 Nature 10.1038/s41586-019-1672-7 (tree: Marshall 2026 bioRxiv re-analysis)
+PD34201	-	colorectal crypt	LCM crypt	38	M	normal (transplant organ donor)	56	EGAD00001004192	Lee-Six 2019 Nature 10.1038/s41586-019-1672-7 (tree: Marshall 2026 bioRxiv re-analysis)
+PD34202	-	colorectal crypt	LCM crypt	13	M	paediatric colonoscopy to exclude IBD, normal	6	EGAD00001004192	Lee-Six 2019 Nature 10.1038/s41586-019-1672-7 (tree: Marshall 2026 bioRxiv re-analysis)
+PD37266	-	colorectal crypt	LCM crypt	67	F	normal (transplant organ donor)	19	EGAD00001004192	Lee-Six 2019 Nature 10.1038/s41586-019-1672-7 (tree: Marshall 2026 bioRxiv re-analysis)

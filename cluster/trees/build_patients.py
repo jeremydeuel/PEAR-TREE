@@ -16,7 +16,8 @@ OUT=os.path.join(os.path.dirname(os.path.dirname(ROOT)),'patients')  # repo_root
 TREE_DIRS=['coorens2025stomach','mitchell2025','mitchell2022','chapman2021',
   'chapman2024hsct/trees_main','chapman2025/EM','chapman2025/KY','chapman2025/MF',
   'chapman2025/MSC_BMT','chapman2025/MSC_fetal','chapman2025/NW','chapman2025/SN',
-  'robinson2022mutyh','bcl_unpublished','leesix2019colorectal','williams2022mpn']
+  'robinson2022mutyh','bcl_unpublished','leesix2019colorectal','williams2022mpn',
+  'marshall2026colibactin/leesix2019','marshall2026colibactin/children']
 
 def leaves(fp):
     s=open(fp).read()
