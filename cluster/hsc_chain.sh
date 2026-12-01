@@ -72,13 +72,27 @@ next_wait() {     # dependency the NEXT unit's stage array waits on
 # --- gate (runs as an LSF job) ---------------------------------------------------------------
 if [ "${1:-}" = --gate ]; then
     U="${2:?--gate <UNIT>}"; J="$HSC_ROOT/$U/jobids.tsv"; R="$HSC_ROOT/$U/$U"
-    cu="$(jid_of "$J" cu)"; cs="$(stat_of "$cu")"
-    if [ "$cs" = DONE ] || { [ -z "$cs" ] && [ -s "$R/$U.genotypes.csv.gz" ]; }; then
-        note "$U: cleanup $cu ${cs:-gone, genotypes present} -> unit OK, releasing the chain"; exit 0
-    fi
-    failed=""
-    for p in sdr ci gtr cg cu; do
-        j="$(jid_of "$J" "$p")"; [ "$(stat_of "$j")" = EXIT ] && failed="$failed $p($j)"
+    cu="$(jid_of "$J" cu)"
+    # LSF can wake this gate although nothing failed: PD43974 (2026-12-01) fired 17 min after cg
+    # finished, cleanup still RUN, every step DONE -- the exit() terms are evaluated against jobs
+    # mbatchd has already purged. So a wake with no visible EXIT and cleanup still alive is NOT a
+    # failure: wait for cleanup to leave PEND/RUN (or for its dependency to become unsatisfiable).
+    while :; do
+        cs="$(stat_of "$cu")"
+        if [ "$cs" = DONE ] || { [ -z "$cs" ] && [ -s "$R/$U.genotypes.csv.gz" ]; }; then
+            note "$U: cleanup $cu ${cs:-gone, genotypes present} -> unit OK, releasing the chain"; exit 0
+        fi
+        failed=""
+        for p in sdr ci gtr cg cu; do
+            j="$(jid_of "$J" "$p")"; [ "$(stat_of "$j")" = EXIT ] && failed="$failed $p($j)"
+        done
+        [ -n "$failed" ] && break
+        case "$cs" in PEND|RUN|PSUSP|USUSP|SSUSP|WAIT|PROV) ;; *) break ;; esac
+        if [ "$cs" = PEND ] && bjobs -noheader -o pend_reason "$cu" 2>/dev/null | grep -qiE 'never satisfied|invalid'; then
+            break
+        fi
+        note "$U: woken with no step EXITed and cleanup $cu $cs -- not a failure, waiting"
+        sleep 120
     done
     { echo "$(date '+%F %T') unit failed at:${failed:- unknown (cleanup $cu: ${cs:-not found})}"
       echo "logs: $R/logs"; } | tee "$HSC_ROOT/$U/CHAIN_FAILED" >&2
