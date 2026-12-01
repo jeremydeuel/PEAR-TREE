@@ -12,7 +12,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT="${OUT:-/lustre/scratch126/casm/teams/team273/users/jd43/ax001_hsc}"
-mkdir -p "$OUT"; cd "$OUT"
+mkdir -p "$OUT"; cd "$OUT"; rm -f p3837_header.txt
 module load IRODS samtools-1.19 >/dev/null 2>&1
 
 awk -F'\t' '!/^#/ && $1!="sample" && ($5=="yes" || $5=="check") {print $1"\t"$5"\t"$2}' "$HERE/hsc_samples.tsv" | sort -u > wanted.tsv
@@ -30,7 +30,7 @@ sort -u irods.tsv -o irods.tsv
 printf 'sample\tuse\tstudy\tproj\tassembly\tds\tnfs_path\n' > inventory.tsv
 declare -A seen
 while IFS=$'\t' read -r coll name st path; do
-    s="${name%.sample.dupmarked.bam}"
+    s="${name%.sample.dupmarked.bam}"; s="$(sed -E 's/\.v[0-9]+$//' <<<"$s")"   # objects are <sample>.v<N>.sample.dupmarked.bam
     u="$(awk -F'\t' -v s="$s" '$1==s {print $2"\t"$3; exit}' wanted.tsv)"; [ -n "$u" ] || continue
     k="$coll/$name"; [ -n "${seen[$k]:-}" ] && continue
     [ "$st" = 1 ] && [ -r "/nfs$path" ] || continue
@@ -46,6 +46,7 @@ while IFS=$'\t' read -r coll name st path; do
     esac
     ds="$(grep -m1 '^@RG' <<<"$h" | tr '\t' '\n' | sed -n 's/^DS://p' | head -1)"
     printf '%s\t%s\t%s\t%s\t%s\t/nfs%s\n' "$s" "$u" "$p" "$a" "${ds:-NA}" "$path" >> inventory.tsv
+    [ "$p" = 3837 ] && [ ! -s p3837_header.txt ] && { echo "### /nfs$path"; grep -E '^@(RG|CO)' <<<"$h" | head -5; } > p3837_header.txt
 done < irods.tsv
 
 # proposed colonies.tsv: per use=yes sample one GRCh38 WGS copy (highest project id if several)
@@ -65,8 +66,8 @@ awk -F'\t' 'NR>2 {c[$2]++} END {for (k in c) print "  " k "\t" c[k]}' colonies.h
 
 # project 3837: what are these 188? dump the iRODS AVUs of the first two, then likely-useful fields for all
 : > p3837_avus.txt
-for o in $(awk -F'\t' '$1 ~ /\/3837\// {print $1"/"$2}' irods.tsv | sort -u | head -2); do
-    echo "### $o" >> p3837_avus.txt; imeta ls -d "$o" >> p3837_avus.txt 2>&1
+for c in $(awk -F'\t' '$1 ~ /\/3837\// {print $1}' irods.tsv | sort -u | head -2); do
+    echo "### collection $c" >> p3837_avus.txt; imeta ls -C "$c" >> p3837_avus.txt 2>&1
 done
 for attr in sample_supplier_name sample_common_name sample_description sample_cohort; do
     iquest --no-page $'%s\t%s' "SELECT DATA_NAME, META_DATA_ATTR_VALUE WHERE COLL_NAME like '%/3837/%' AND DATA_NAME like '%.sample.dupmarked.bam' AND META_DATA_ATTR_NAME = '$attr'" 2>/dev/null \
@@ -74,5 +75,6 @@ for attr in sample_supplier_name sample_common_name sample_description sample_co
 done
 echo "== project 3837 (use=check): sample metadata, value counts per attribute =="
 awk -F'\t' 'NF==3 {v=$3; gsub(/_?[A-H][0-9]+$/, "_<well>", v); c[$1"\t"v]++} END {for (k in c) print "  " c[k] "\t" k}' p3837_avus.txt | sort -k2,2 -k1,1nr | head -40
-echo "== first 3837 object, all AVUs =="; sed -n '1,60p' p3837_avus.txt | grep -E '^###|^attribute|^value' | paste - - | head -40
+echo "== first two 3837 sample collections, all AVUs =="; grep -E '^###|^attribute|^value' p3837_avus.txt | sed 's/^attribute: //; s/^value: /    = /' | head -60
+echo "== one 3837 BAM header, @RG/@CO =="; cat p3837_header.txt 2>/dev/null
 echo "files: $OUT/inventory.tsv  $OUT/colonies.hsc.tsv  $OUT/p3837_avus.txt"
