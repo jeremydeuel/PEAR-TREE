@@ -1,6 +1,6 @@
 # AX001 (PD43976) every sequenced sample from /Users/jeremy/Downloads/pando_metadata.xlsx summary sheet (2026-12-01).
 # celltype: summary sheet; 3910/3913 from NANGCSCI_000006_metadata; Lee-Six 2018 colonies are all HSC (Jeremy, 2026-12-01; prefixes BMH/BMP/BMPBHC).
-# use: yes = HSC colony to run; check = project 3837, cell type not in the workbook; no = lymphocyte/progenitor/MPP/bulk/targeted.
+# use: yes = HSC colony to run; no = lymphocyte/progenitor/MPP/bulk/targeted, and project 3837 (PD43976oc.., 188 GRCh38 WGS = remaps of the original TG001 colonies per Jeremy 2026-12-01).
 sample	study	celltype	proj_ids	use
 BMH10	LeeSix2018	HSC (Lee-Six 2018, BMH)	1321;2318	yes
 BMH100	LeeSix2018	HSC (Lee-Six 2018, BMH)	1321;2318	yes
@@ -813,194 +813,194 @@ PD43976ny	twistSeq	Unknown	2760	no
 PD43976nz	twistSeq	Unknown	2760	no
 PD43976oa	twistSeq	Unknown	2760	no
 PD43976ob	twistSeq	Unknown	2760	no
-PD43976oc	Unknown	Unknown	3837	check
-PD43976od	Unknown	Unknown	3837	check
-PD43976oe	Unknown	Unknown	3837	check
-PD43976of	Unknown	Unknown	3837	check
-PD43976og	Unknown	Unknown	3837	check
-PD43976oh	Unknown	Unknown	3837	check
-PD43976oi	Unknown	Unknown	3837	check
-PD43976oj	Unknown	Unknown	3837	check
-PD43976ok	Unknown	Unknown	3837	check
-PD43976ol	Unknown	Unknown	3837	check
-PD43976om	Unknown	Unknown	3837	check
-PD43976on	Unknown	Unknown	3837	check
-PD43976oo	Unknown	Unknown	3837	check
-PD43976op	Unknown	Unknown	3837	check
-PD43976oq	Unknown	Unknown	3837	check
-PD43976or	Unknown	Unknown	3837	check
-PD43976os	Unknown	Unknown	3837	check
-PD43976ot	Unknown	Unknown	3837	check
-PD43976ou	Unknown	Unknown	3837	check
-PD43976ov	Unknown	Unknown	3837	check
-PD43976ow	Unknown	Unknown	3837	check
-PD43976ox	Unknown	Unknown	3837	check
-PD43976oy	Unknown	Unknown	3837	check
-PD43976oz	Unknown	Unknown	3837	check
-PD43976pa	Unknown	Unknown	3837	check
-PD43976pb	Unknown	Unknown	3837	check
-PD43976pc	Unknown	Unknown	3837	check
-PD43976pd	Unknown	Unknown	3837	check
-PD43976pe	Unknown	Unknown	3837	check
-PD43976pf	Unknown	Unknown	3837	check
-PD43976ph	Unknown	Unknown	3837	check
-PD43976pi	Unknown	Unknown	3837	check
-PD43976pj	Unknown	Unknown	3837	check
-PD43976pk	Unknown	Unknown	3837	check
-PD43976pl	Unknown	Unknown	3837	check
-PD43976pm	Unknown	Unknown	3837	check
-PD43976pn	Unknown	Unknown	3837	check
-PD43976po	Unknown	Unknown	3837	check
-PD43976pp	Unknown	Unknown	3837	check
-PD43976pq	Unknown	Unknown	3837	check
-PD43976pr	Unknown	Unknown	3837	check
-PD43976ps	Unknown	Unknown	3837	check
-PD43976pt	Unknown	Unknown	3837	check
-PD43976pu	Unknown	Unknown	3837	check
-PD43976pv	Unknown	Unknown	3837	check
-PD43976pw	Unknown	Unknown	3837	check
-PD43976px	Unknown	Unknown	3837	check
-PD43976py	Unknown	Unknown	3837	check
-PD43976pz	Unknown	Unknown	3837	check
-PD43976qa	Unknown	Unknown	3837	check
-PD43976qc	Unknown	Unknown	3837	check
-PD43976qd	Unknown	Unknown	3837	check
-PD43976qe	Unknown	Unknown	3837	check
-PD43976qf	Unknown	Unknown	3837	check
-PD43976qg	Unknown	Unknown	3837	check
-PD43976qh	Unknown	Unknown	3837	check
-PD43976qi	Unknown	Unknown	3837	check
-PD43976qj	Unknown	Unknown	3837	check
-PD43976qk	Unknown	Unknown	3837	check
-PD43976ql	Unknown	Unknown	3837	check
-PD43976qm	Unknown	Unknown	3837	check
-PD43976qn	Unknown	Unknown	3837	check
-PD43976qo	Unknown	Unknown	3837	check
-PD43976qp	Unknown	Unknown	3837	check
-PD43976qq	Unknown	Unknown	3837	check
-PD43976qr	Unknown	Unknown	3837	check
-PD43976qs	Unknown	Unknown	3837	check
-PD43976qt	Unknown	Unknown	3837	check
-PD43976qu	Unknown	Unknown	3837	check
-PD43976qw	Unknown	Unknown	3837	check
-PD43976qx	Unknown	Unknown	3837	check
-PD43976qy	Unknown	Unknown	3837	check
-PD43976qz	Unknown	Unknown	3837	check
-PD43976ra	Unknown	Unknown	3837	check
-PD43976rb	Unknown	Unknown	3837	check
-PD43976rc	Unknown	Unknown	3837	check
-PD43976rd	Unknown	Unknown	3837	check
-PD43976re	Unknown	Unknown	3837	check
-PD43976rf	Unknown	Unknown	3837	check
-PD43976rg	Unknown	Unknown	3837	check
-PD43976rh	Unknown	Unknown	3837	check
-PD43976ri	Unknown	Unknown	3837	check
-PD43976rj	Unknown	Unknown	3837	check
-PD43976rk	Unknown	Unknown	3837	check
-PD43976rl	Unknown	Unknown	3837	check
-PD43976rm	Unknown	Unknown	3837	check
-PD43976rn	Unknown	Unknown	3837	check
-PD43976ro	Unknown	Unknown	3837	check
-PD43976rp	Unknown	Unknown	3837	check
-PD43976rq	Unknown	Unknown	3837	check
-PD43976rr	Unknown	Unknown	3837	check
-PD43976rs	Unknown	Unknown	3837	check
-PD43976rt	Unknown	Unknown	3837	check
-PD43976ru	Unknown	Unknown	3837	check
-PD43976rv	Unknown	Unknown	3837	check
-PD43976rw	Unknown	Unknown	3837	check
-PD43976rx	Unknown	Unknown	3837	check
-PD43976ry	Unknown	Unknown	3837	check
-PD43976rz	Unknown	Unknown	3837	check
-PD43976sa	Unknown	Unknown	3837	check
-PD43976sb	Unknown	Unknown	3837	check
-PD43976sc	Unknown	Unknown	3837	check
-PD43976sd	Unknown	Unknown	3837	check
-PD43976se	Unknown	Unknown	3837	check
-PD43976sf	Unknown	Unknown	3837	check
-PD43976sg	Unknown	Unknown	3837	check
-PD43976sh	Unknown	Unknown	3837	check
-PD43976si	Unknown	Unknown	3837	check
-PD43976sj	Unknown	Unknown	3837	check
-PD43976sk	Unknown	Unknown	3837	check
-PD43976sl	Unknown	Unknown	3837	check
-PD43976sm	Unknown	Unknown	3837	check
-PD43976sn	Unknown	Unknown	3837	check
-PD43976so	Unknown	Unknown	3837	check
-PD43976sp	Unknown	Unknown	3837	check
-PD43976sq	Unknown	Unknown	3837	check
-PD43976sr	Unknown	Unknown	3837	check
-PD43976ss	Unknown	Unknown	3837	check
-PD43976st	Unknown	Unknown	3837	check
-PD43976su	Unknown	Unknown	3837	check
-PD43976sv	Unknown	Unknown	3837	check
-PD43976sw	Unknown	Unknown	3837	check
-PD43976sx	Unknown	Unknown	3837	check
-PD43976sy	Unknown	Unknown	3837	check
-PD43976sz	Unknown	Unknown	3837	check
-PD43976ta	Unknown	Unknown	3837	check
-PD43976tb	Unknown	Unknown	3837	check
-PD43976tc	Unknown	Unknown	3837	check
-PD43976td	Unknown	Unknown	3837	check
-PD43976te	Unknown	Unknown	3837	check
-PD43976tf	Unknown	Unknown	3837	check
-PD43976tg	Unknown	Unknown	3837	check
-PD43976th	Unknown	Unknown	3837	check
-PD43976ti	Unknown	Unknown	3837	check
-PD43976tj	Unknown	Unknown	3837	check
-PD43976tk	Unknown	Unknown	3837	check
-PD43976tl	Unknown	Unknown	3837	check
-PD43976tm	Unknown	Unknown	3837	check
-PD43976tn	Unknown	Unknown	3837	check
-PD43976to	Unknown	Unknown	3837	check
-PD43976tp	Unknown	Unknown	3837	check
-PD43976tq	Unknown	Unknown	3837	check
-PD43976tr	Unknown	Unknown	3837	check
-PD43976ts	Unknown	Unknown	3837	check
-PD43976tt	Unknown	Unknown	3837	check
-PD43976tu	Unknown	Unknown	3837	check
-PD43976tv	Unknown	Unknown	3837	check
-PD43976tw	Unknown	Unknown	3837	check
-PD43976tx	Unknown	Unknown	3837	check
-PD43976ty	Unknown	Unknown	3837	check
-PD43976tz	Unknown	Unknown	3837	check
-PD43976ua	Unknown	Unknown	3837	check
-PD43976ub	Unknown	Unknown	3837	check
-PD43976ud	Unknown	Unknown	3837	check
-PD43976ue	Unknown	Unknown	3837	check
-PD43976uf	Unknown	Unknown	3837	check
-PD43976ug	Unknown	Unknown	3837	check
-PD43976uh	Unknown	Unknown	3837	check
-PD43976ui	Unknown	Unknown	3837	check
-PD43976uj	Unknown	Unknown	3837	check
-PD43976uk	Unknown	Unknown	3837	check
-PD43976ul	Unknown	Unknown	3837	check
-PD43976um	Unknown	Unknown	3837	check
-PD43976un	Unknown	Unknown	3837	check
-PD43976uo	Unknown	Unknown	3837	check
-PD43976up	Unknown	Unknown	3837	check
-PD43976uq	Unknown	Unknown	3837	check
-PD43976ur	Unknown	Unknown	3837	check
-PD43976us	Unknown	Unknown	3837	check
-PD43976ut	Unknown	Unknown	3837	check
-PD43976uu	Unknown	Unknown	3837	check
-PD43976uv	Unknown	Unknown	3837	check
-PD43976uw	Unknown	Unknown	3837	check
-PD43976ux	Unknown	Unknown	3837	check
-PD43976uy	Unknown	Unknown	3837	check
-PD43976uz	Unknown	Unknown	3837	check
-PD43976va	Unknown	Unknown	3837	check
-PD43976vb	Unknown	Unknown	3837	check
-PD43976vc	Unknown	Unknown	3837	check
-PD43976vd	Unknown	Unknown	3837	check
-PD43976ve	Unknown	Unknown	3837	check
-PD43976vf	Unknown	Unknown	3837	check
-PD43976vg	Unknown	Unknown	3837	check
-PD43976vh	Unknown	Unknown	3837	check
-PD43976vi	Unknown	Unknown	3837	check
-PD43976vj	Unknown	Unknown	3837	check
-PD43976vk	Unknown	Unknown	3837	check
-PD43976vl	Unknown	Unknown	3837	check
+PD43976oc	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976od	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976oe	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976of	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976og	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976oh	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976oi	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976oj	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ok	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ol	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976om	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976on	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976oo	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976op	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976oq	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976or	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976os	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ot	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ou	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ov	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ow	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ox	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976oy	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976oz	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976pa	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976pb	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976pc	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976pd	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976pe	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976pf	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ph	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976pi	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976pj	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976pk	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976pl	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976pm	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976pn	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976po	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976pp	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976pq	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976pr	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ps	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976pt	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976pu	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976pv	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976pw	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976px	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976py	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976pz	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qa	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qc	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qd	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qe	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qf	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qg	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qh	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qi	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qj	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qk	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ql	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qm	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qn	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qo	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qp	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qq	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qr	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qs	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qt	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qu	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qw	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qx	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qy	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976qz	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ra	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976rb	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976rc	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976rd	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976re	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976rf	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976rg	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976rh	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ri	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976rj	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976rk	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976rl	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976rm	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976rn	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ro	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976rp	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976rq	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976rr	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976rs	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976rt	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ru	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976rv	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976rw	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976rx	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ry	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976rz	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976sa	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976sb	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976sc	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976sd	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976se	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976sf	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976sg	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976sh	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976si	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976sj	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976sk	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976sl	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976sm	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976sn	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976so	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976sp	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976sq	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976sr	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ss	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976st	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976su	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976sv	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976sw	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976sx	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976sy	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976sz	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ta	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976tb	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976tc	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976td	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976te	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976tf	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976tg	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976th	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ti	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976tj	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976tk	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976tl	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976tm	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976tn	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976to	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976tp	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976tq	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976tr	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ts	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976tt	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976tu	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976tv	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976tw	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976tx	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ty	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976tz	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ua	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ub	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ud	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ue	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976uf	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ug	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976uh	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ui	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976uj	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976uk	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ul	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976um	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976un	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976uo	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976up	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976uq	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ur	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976us	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ut	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976uu	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976uv	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976uw	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ux	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976uy	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976uz	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976va	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976vb	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976vc	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976vd	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976ve	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976vf	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976vg	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976vh	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976vi	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976vj	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976vk	Unknown	remap of TG001 (project 3837)	3837	no
+PD43976vl	Unknown	remap of TG001 (project 3837)	3837	no
 PD43976abn_lo0001	10 year analysis	CD38neg_naive_B_col	3913	no
 PD43976abn_lo0002	10 year analysis	CD38neg_naive_B_col	3913	no
 PD43976abn_lo0003	10 year analysis	CD38pos_naive_B_col	3913	no
