@@ -46,10 +46,14 @@ queue=(); printf '%-9s %5s %5s  %s\n' donor tips cols action >&2
 for d in "$CRC"/*/; do
     U="$(basename "$d")"; n="$(ntips "$d")"
     if [ -s "$HSC_ROOT/$U/jobids.tsv" ]; then printf '%-9s %5s %5s  %s\n' "$U" "$n" - "already in $HSC_ROOT -- skip" >&2; continue; fi
-    if has_rows "$d/colonies.tsv"; then
-        c="$(awk '!/^#/ && NF' "$d/colonies.tsv" | tail -n +2 | wc -l)"; act="queue (existing colonies.tsv)"
+    p="$INV/colonies/$U.tsv"
+    old=0; has_rows "$d/colonies.tsv" && old="$(awk '!/^#/ && NF' "$d/colonies.tsv" | tail -n +2 | wc -l)"
+    new=0; [ -s "$p" ] && new="$(tail -n +3 "$p" | wc -l)"
+    if [ "$old" -gt 0 ] && [ "$old" -ge "$new" ]; then
+        c="$old"; act="queue (existing colonies.tsv)"
     else
-        p="$INV/colonies/$U.tsv"
+        # an existing colonies.tsv for an OLDER, smaller tree (PD34200 5 -> 49 tips) is replaced, kept as .bak
+        if [ "$old" -gt 0 ] && [ "$DRY" != 1 ]; then cp "$d/colonies.tsv" "$d/colonies.tsv.bak.$(date +%Y%m%d%H%M%S)"; fi
         if [ ! -s "$p" ]; then printf '%-9s %5s %5s  %s\n' "$U" "$n" 0 "NO WGS BAM found -- skip" >&2; continue; fi
         c="$(tail -n +3 "$p" | wc -l)"
         if awk -v c="$c" -v n="$n" -v f="$MIN_FRAC" 'BEGIN { exit !(c < f * n) }'; then
@@ -57,21 +61,39 @@ for d in "$CRC"/*/; do
         fi
         [ "$DRY" = 1 ] || cp "$p" "$d/colonies.tsv"
         act="queue ($(awk -F'\t' 'NR==3 {print $6}' "$p"), colonies.tsv installed)"
+        [ "$old" -gt 0 ] && act="$act, replaces the old $old-row one"
     fi
     printf '%-9s %5s %5s  %s\n' "$U" "$n" "$c" "$act" >&2
     queue+=("$U")
 done
 [ "${#queue[@]}" -gt 0 ] || die "nothing to queue"
 
-# ---- 3. chain tail ----
-T="$(ls -1 "$HSC_ROOT"/chain.*.tsv 2>/dev/null | sort | tail -1)"
-after=""
-if [ -n "$T" ]; then
-    last="$(awk -F'\t' '$2=="submitted" {u=$1} END {print u}' "$T")"
-    g="$(awk -F'\t' '$1 ~ /^gate[0-9]*$/ {j=$2} END {print j}' "$HSC_ROOT/$last/jobids.tsv" 2>/dev/null)"
-    gs="$( [ -n "$g" ] && bjobs -a -noheader -o stat "$g" 2>/dev/null | head -1 | tr -d ' ')"
-    case "$gs" in PEND|RUN|PSUSP|USUSP|SSUSP|WAIT) after="$g"; note "chain tail: $last gate $g ($gs) from $T" ;;
-                  *) note "chain tail: $last gate ${g:-?} is ${gs:-gone} -- crypts start without a wait" ;; esac
+# ---- 3. chain tail: the live gate that NO unit's stage array waits on ----
+# (not "last row of the newest chain table": in-place resubmits like AX001 write a newer table for a
+# MID-chain unit). TAIL_GATE=<jobid> overrides.
+after="${TAIL_GATE:-}"
+if [ -z "$after" ]; then
+    live=(); deps=""
+    for J in "$HSC_ROOT"/*/jobids.tsv; do
+        u="$(basename "$(dirname "$J")")"
+        g="$(awk -F'\t' '$1 ~ /^gate[0-9]*$/ {j=$2} END {print j}' "$J")"
+        sd="$(awk -F'\t' '$1=="sd" {j=$2} END {print j}' "$J")"
+        [ -n "$sd" ] && deps="$deps $(bjobs -a -noheader -o 'dependency' "$sd" 2>/dev/null | tr -c '0-9\n' ' ')"
+        [ -n "$g" ] || continue
+        case "$(bjobs -a -noheader -o stat "$g" 2>/dev/null | head -1 | tr -d ' ')" in
+            PEND|RUN|PSUSP|USUSP|SSUSP|WAIT) live+=("$u:$g") ;; esac
+    done
+    # + every gate a chain table recorded as waited on (covers sd jobs mbatchd has already purged)
+    deps="$deps $(awk -F'\t' 'FNR>1 {print $5}' "$HSC_ROOT"/chain.*.tsv 2>/dev/null | tr -c '0-9\n' ' ')"
+    tails=()
+    for x in ${live[@]+"${live[@]}"}; do
+        grep -qw "${x#*:}" <<<"$deps" || tails+=("$x")
+    done
+    case "${#tails[@]}" in
+        0) note "no live gate in $HSC_ROOT -- crypts start without a wait" ;;
+        1) after="${tails[0]#*:}"; note "chain tail: ${tails[0]%%:*} gate $after (no stage array waits on it)" ;;
+        *) die "several live gates nobody waits on: ${tails[*]} -- set TAIL_GATE=<jobid>" ;;
+    esac
 fi
 
 # ---- 4. submit ----
