@@ -9,8 +9,9 @@
 #   $OUT/inventory.tsv               one row per BAM copy of a tree tip
 #   $OUT/unmatched.tsv               tips with NO BAM object at all, + example object names
 #                                    under the same PD prefix (to spot naming mismatches)
-#   $OUT/colonies/<donor>.tsv        proposed colonies.tsv: one GRCh38 WGS copy per tip
-#                                    (highest project id if several), only when one exists
+#   $OUT/colonies/<donor>.tsv        proposed colonies.tsv: one WGS copy per tip in ONE assembly
+#                                    per donor (GRCh38, or hs37d5 when that covers more tips;
+#                                    highest project id if several), only when one exists
 # and prints a per-donor summary.
 #
 # Why iRODS + /nfs and not nst_links: nst_links is gone on head2 and never linked many
@@ -97,15 +98,21 @@ while IFS=$'\t' read -r d t; do
     printf '%s\t%s\t%s\n' "$d" "$t" "${ex:-none}" >> unmatched.tsv
 done < wanted.tsv
 
-# ---- 5. proposed colonies.tsv per donor: GRCh38 + WGS DS, highest project ----
+# ---- 5. proposed colonies.tsv per donor: ONE assembly per donor (hsc_run.sh refuses mixed), WGS DS,
+#      highest project. GRCh38 unless more tips have an hs37d5 WGS copy (Lee-Six 2019 era); plain
+#      GRCh37/hg19 copies are never proposed (the GRCh37 discovery config needs hs37d5 contig names).
 rm -f colonies/*.tsv
-awk -F'\t' -v today="$(date +%F)" 'NR>1 && $4=="GRCh38" && $5 ~ /^WGS/ {
-        k=$1"\t"$2; if (!(k in p) || $3+0 > p[k]+0) {p[k]=$3; ds[k]=$5; rl[k]=$6} }
-    END { for (k in p) { split(k, a, "\t"); f="colonies/" a[1] ".tsv"
+awk -F'\t' -v today="$(date +%F)" 'NR>1 && $5 ~ /^WGS/ && ($4=="GRCh38" || $4=="hs37d5_GRCh37") {
+        k=$1"\t"$2"\t"$4; if (!(k in p) || $3+0 > p[k]+0) {p[k]=$3; ds[k]=$5; rl[k]=$6} }
+    END { for (k in p) { split(k, a, "\t"); n[a[1]"\t"a[3]]++ }
+          for (k in p) { split(k, a, "\t"); d=a[1]
+            pick = (n[d"\tGRCh38"]+0 >= n[d"\ths37d5_GRCh37"]+0) ? "GRCh38" : "hs37d5_GRCh37"
+            if (a[3] != pick) continue
+            f="colonies/" d ".tsv"
             if (!(f in hdr)) { hdr[f]=1
               print "donor\tproj\tds\treadlen\tmapped\tassembly\tsample" > f
-              print "# built " today " by cluster/inventory_crypts.sh: one GRCh38 WGS BAM per tree tip (iRODS + /nfs header reads; readlen = max of first 200 reads)." > f }
-            print a[1] "\t" p[k] "\t" ds[k] "\t" rl[k] "\tNA\tGRCh38\t" a[2] > f } }' inventory.tsv
+              print "# built " today " by cluster/inventory_crypts.sh: one " pick " WGS BAM per tree tip (iRODS + /nfs header reads; readlen = max of first 200 reads)." > f }
+            print d "\t" p[k] "\t" ds[k] "\t" rl[k] "\tNA\t" a[3] "\t" a[2] > f } }' inventory.tsv
 for f in colonies/*.tsv; do [ -e "$f" ] || continue; { head -2 "$f"; tail -n +3 "$f" | sort -k7,7; } > "$f.s" && mv "$f.s" "$f"; done
 
 # ---- 6. summary ----
@@ -126,7 +133,7 @@ awk -F'\t' '
             printf "  %-9s %4d | %4d | %4d | %4d | %4d | %4d | %s\n", d, n[d], G[d]+0, H[d]+0, O[d]+0, U[d]+0, noobj[d]+0, (s?s:"-") } }' \
     wanted.tsv unmatched.tsv inventory.tsv | sort -k1,1
 echo
-echo "totals: $(wc -l < wanted.tsv) tips; $(awk -F'\t' 'NR>2' colonies/*.tsv 2>/dev/null | wc -l) with a GRCh38 WGS BAM; $(($(wc -l < unmatched.tsv)-1)) with no iRODS object"
+echo "totals: $(wc -l < wanted.tsv) tips; $(awk -F'\t' 'FNR>2' colonies/*.tsv 2>/dev/null | wc -l) in a proposed colonies.tsv ($(awk -F'\t' 'FNR>2 && $6=="GRCh38"' colonies/*.tsv 2>/dev/null | wc -l) GRCh38, $(awk -F'\t' 'FNR>2 && $6!="GRCh38"' colonies/*.tsv 2>/dev/null | wc -l) hs37d5); $(($(wc -l < unmatched.tsv)-1)) with no iRODS object"
 echo "== first unmatched tips (name mismatch?) =="; head -12 unmatched.tsv | column -t -s $'\t'
 echo
 echo "files: $OUT/inventory.tsv  $OUT/unmatched.tsv  $OUT/colonies/<donor>.tsv"
