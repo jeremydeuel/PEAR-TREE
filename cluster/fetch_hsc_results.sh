@@ -5,6 +5,7 @@
 #
 #   bash cluster/fetch_hsc_results.sh            # copy every finished unit not yet local
 #   FETCH_DRY=1 bash cluster/fetch_hsc_results.sh   # report only
+#   FETCH_UNITS="PD48402 PD43974" bash cluster/fetch_hsc_results.sh   # just these units
 #
 # "Finished" = <U>.somatic.xlsx exists in $REMOTE_ROOT/<U> (the report step's last copy).
 # A unit already present locally is re-copied only if the farm's somatic.xlsx is newer.
@@ -22,6 +23,8 @@ LOCAL_ROOT="${LOCAL_ROOT:-$HOME/Documents/hsc_results}"
 TSH="${TSH:-tsh}"
 
 units=$(awk -F'\t' '!/^#/ && $1!="pd" && $6!="" {print $6}' "$PT_ROOT/patients/run_tracker.tsv" | sort -u)
+# FETCH_UNITS="PD48402 PD43974": only these units (still must be in the roster)
+[ -n "${FETCH_UNITS:-}" ] && units=$(printf '%s\n' $units | grep -xF -f <(printf '%s\n' $FETCH_UNITS))
 
 # one remote round-trip: "<root>\t<unit>\t<mtime epoch>" for every somatic.xlsx
 listing=$("$TSH" ssh "$FARM_USER@$FARM_HOST" "for r in $REMOTE_ROOTS; do for u in $(echo $units); do
