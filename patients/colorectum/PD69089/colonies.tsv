@@ -1,2 +1,10 @@
 donor	proj	ds	readlen	mapped	assembly	sample
-# PENDING — populated from the farm per-tip header probe (see patients/PLAN.md); placeholder only
+# built 2026-12-02 by cluster/inventory_crypts.sh: one GRCh38 WGS BAM per tree tip (iRODS + /nfs header reads; readlen = max of first 200 reads).
+PD69089	3641	WGS_ILLUMINA_short	151	NA	GRCh38	PD69089b_lo0002
+PD69089	3641	WGS_ILLUMINA_short	151	NA	GRCh38	PD69089b_lo0003
+PD69089	3641	WGS_ILLUMINA_short	151	NA	GRCh38	PD69089b_lo0006
+PD69089	3641	WGS_ILLUMINA_short	151	NA	GRCh38	PD69089b_lo0008
+PD69089	3641	WGS_ILLUMINA_short	151	NA	GRCh38	PD69089b_lo0009
+PD69089	3641	WGS_ILLUMINA_short	151	NA	GRCh38	PD69089b_lo0012
+PD69089	3641	WGS_ILLUMINA_short	151	NA	GRCh38	PD69089b_lo0013
+PD69089	3641	WGS_ILLUMINA_short	151	NA	GRCh38	PD69089b_lo0015
