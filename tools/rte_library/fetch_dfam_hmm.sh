@@ -58,6 +58,6 @@ if [ "$missing" -gt 0 ] && [ $((missing * 100)) -gt "$n" ]; then
     echo "fetch_dfam_hmm: $missing of $n HMMs did not download -- rerun" >&2; exit 1
 fi
 [ "$missing" -eq 0 ] || echo "fetch_dfam_hmm: WARNING $missing of $n families left out (listed above)" >&2
-while read -r a; do have "$a" && cat "$work/hmm/$a.hmm"; done < "$work/acc.txt" > "$OUT.part"
+while read -r a; do if have "$a"; then cat "$work/hmm/$a.hmm"; fi; done < "$work/acc.txt" > "$OUT.part"
 mv -f "$OUT.part" "$OUT"
 echo "fetch_dfam_hmm: $((n - missing)) HMMs -> $OUT ($(grep -c '^//' "$OUT") records)" >&2
