@@ -5,12 +5,15 @@
 #   install.sh detect-assembly <BAM|CRAM>   print the assembly of a BAM's @SQ header
 #   install.sh check   [--bam B | --assembly A] [--annotate]   verify, download nothing
 #   install.sh install [--bam B | --assembly A] [--annotate]   verify and fetch what is missing
-#   install.sh build-index <hs1|mm39>       download the fasta and bowtie2-build it (slow)
+#   install.sh build-index <hs1|mm39|mm10>  download the fasta and bowtie2-build it (slow)
 #   install.sh build-exons <asm> [--bam B]  build the Feature B exon model from Ensembl (~2 min)
+#   install.sh setup-mouse [mouse_bams.tsv] every GRCm38 (mm10) input of cluster/hsc_run.sh, fetched
+#                                           or built under $RES; checks mouse BAM headers (see below)
 #
 # WHY THE ASSEMBLY MATTERS. Discovery and genotyping are assembly-agnostic — they
 # only ever read the BAM. combine_insertions is NOT: it remaps clipped consensuses
-# to the most complete assembly of the species (hs1 for human, mm39 for mouse) and
+# to the most complete assembly of the species (hs1 for human; mm10 itself for GRCm38 mouse
+# BAMs -- no T2T mouse, identity chain -- and mm39 for mm39 BAMs) and
 # then lifts those hits back onto the BAM's own coordinates with a pyliftover chain,
 # and it pulls reference flanks from a 2bit of the BAM's assembly. Point either of
 # those at the wrong assembly and you do not get an error — you get silently wrong
@@ -64,13 +67,13 @@ assembly_from_len() {
 #   2bit   = genome_2bit        (reference flanks, in the BAM's coordinates)
 #   remap  = bowtie2_index(2)   (best assembly of the species; clips are mapped here)
 #   chain  = bowtie2_index2_lo  (remap-assembly -> BAM-assembly, reconciles the two)
-remap_for()  { case "$1" in hg19|hg38) echo hs1 ;; mm10|mm39) echo mm39 ;; *) echo "" ;; esac; }
+# mm10: remapped to mm10 itself (cluster/hsc_run.sh GRCm38 runs; 2026-12 mouse port), like mm39
+remap_for()  { case "$1" in hg19|hg38) echo hs1 ;; mm10) echo mm10 ;; mm39) echo mm39 ;; *) echo "" ;; esac; }
 chain_ucsc() {
     case "$1" in
         hg19) echo "hs1/liftOver/hs1ToHg19.over.chain.gz" ;;
         hg38) echo "hs1/liftOver/hs1ToHg38.over.chain.gz" ;;
-        mm10) echo "mm39/liftOver/mm39ToMm10.over.chain.gz" ;;
-        mm39) echo "" ;;   # remap target IS the BAM assembly -> identity chain, synthesised
+        mm10|mm39) echo "" ;;   # remap target IS the BAM assembly -> identity chain, synthesised
         *)    echo "" ;;
     esac
 }
@@ -79,7 +82,7 @@ chain_candidates() {
     case "$1" in
         hg19) echo "$RES/hs1.hg19.all.chain.gz $RES/hs1ToHg19.over.chain.gz" ;;
         hg38) echo "$RES/pt_hu_trees/hs1.hg38.all.chain.gz $RES/hs1.hg38.all.chain.gz $RES/hs1ToHg38.over.chain.gz" ;;
-        mm10) echo "$RES/mm39ToMm10.over.chain.gz $RES/mm39.mm10.all.chain.gz" ;;
+        mm10) echo "$RES/mm10.identity.chain.gz" ;;
         mm39) echo "$RES/mm39.identity.chain.gz" ;;
     esac
 }
@@ -87,15 +90,19 @@ index_candidates() {
     case "$(remap_for "$1")" in
         hs1)  echo "$RES/pt_hu_trees/hs1/hs1 $RES/hs1/hs1" ;;
         mm39) echo "$RES/mm39/mm39" ;;
+        mm10) echo "$RES/mm10/mm10" ;;
     esac
 }
-rmsk_ucsc() { case "$(remap_for "$1")" in hs1) echo "hs1/bigZips/hs1.repeatMasker.out.gz" ;; mm39) echo "mm39/bigZips/mm39.fa.out.gz" ;; esac; }
+rmsk_ucsc() { case "$(remap_for "$1")" in hs1) echo "hs1/bigZips/hs1.repeatMasker.out.gz" ;; mm39) echo "mm39/bigZips/mm39.fa.out.gz" ;; mm10) echo "mm10/bigZips/mm10.fa.out.gz" ;; esac; }
 rmsk_candidates() {
     case "$(remap_for "$1")" in
         hs1)  echo "$RES/pt_hu_trees/hs1.repeatMasker.out.gz $RES/hs1.repeatMasker.out.gz" ;;
         mm39) echo "$RES/mm39.fa.out.gz" ;;
+        mm10) echo "$RES/mm10.fa.out.gz" ;;
     esac
 }
+# curated Dfam HMM library of the species (annotate's dfamscan.pl)
+dfam_hmm() { case "$1" in hg19|hg38) echo "$RES/Dfam-curated_only-hs.hmm" ;; mm10|mm39) echo "$RES/Dfam-curated_only-mm.hmm" ;; esac; }
 
 # -----------------------------------------------------------------------------
 # Feature B (splice / processed-pseudogene) exon model.
@@ -268,10 +275,11 @@ check_assembly() {
         # the clip mappings, which live in $remap space.
         [ -n "${rmsk:-}" ] && echo "        (note: this is $remap-space rmsk — correct for annotate; a $asm rmsk would be wrong)"
 
-        for f in "$RES/Dfam-curated_only-hs.hmm" "$RES/dfamscan.pl"; do
+        local hmm; hmm="$(dfam_hmm "$asm")"
+        for f in "$hmm" "$RES/dfamscan.pl"; do
             [ -s "$f" ] && ok "$(basename "$f")" || bad "$(basename "$f") — Dfam library / dfamscan.pl (see tools/annotate_v2.py)"
         done
-        [ -s "$RES/Dfam-curated_only-hs.hmm.h3i" ] || warn "Dfam HMM not hmmpress'd — run: hmmpress $RES/Dfam-curated_only-hs.hmm"
+        [ -s "$hmm.h3i" ] || warn "Dfam HMM not hmmpress'd — run: hmmpress $hmm"
         [ -x "$RES/hmmer-3.3.2/bin/nhmmscan" ] || command -v nhmmscan >/dev/null \
             || bad "nhmmscan — HMMER 3.x (hmmer.org)"
     fi
@@ -432,8 +440,8 @@ check_exons() {
 # build-index — one-off, expensive
 # -----------------------------------------------------------------------------
 cmd_build_index() {
-    local asm="${1:?usage: install.sh build-index <hs1|mm39>}"
-    case "$asm" in hs1|mm39) ;; *) die "build-index takes hs1 or mm39 (the remap targets)" ;; esac
+    local asm="${1:?usage: install.sh build-index <hs1|mm39|mm10>}"
+    case "$asm" in hs1|mm39|mm10) ;; *) die "build-index takes hs1, mm39 or mm10 (the remap targets)" ;; esac
     local dir="$RES/$asm" fa="$RES/$asm/$asm.fa"
     mkdir -p "$dir"
     [ -s "$fa" ] || { fetch "$UCSC/$asm/bigZips/$asm.fa.gz" "$fa.gz"; gunzip -f "$fa.gz"; }
@@ -450,6 +458,103 @@ cmd_build_index() {
 }
 
 # -----------------------------------------------------------------------------
+# setup-mouse — every GRCm38 (mm10) input of a cluster/hsc_run.sh mouse run, one command, idempotent
+#
+#   bash cluster/install.sh setup-mouse [<mouse_bams.tsv>]     (default $RES/mouse_bams.tsv)
+#
+# Mouse colony BAMs are GRCm38 with Ensembl numeric contigs; there is no T2T mouse, so clips are
+# remapped to mm10 itself and lifted through an identity chain (cluster/tprt/arm_config.py MOUSE).
+# Fetches / builds under $RES (and $TPRT_RES for the gene model):
+#   mm10.2bit, mm10.chrom.sizes, mm10.identity.chain.gz      UCSC; chain synthesised
+#   mm10/mm10.*.bt2                                           bowtie2 index: a bsub job (bt2build_mm10, ~2-3 h)
+#   mm10.fa.out.gz                                            UCSC RepeatMasker (remap-space rmsk)
+#   grcm38.exons.bed.gz                                       Ensembl 102, numeric contigs (discovery Feature B)
+#   $TPRT_RES/mm10.gene_model.tsv.gz                          UCSC ncbiRefSeq --curated (annotate exon/pseudogene track)
+#   Dfam-curated_only-mm.hmm (+ hmmpress)                     curated Dfam, Mus musculus lineage
+# then reads the header of one BAM per project in <mouse_bams.tsv> (columns sample, COLL_NAME,
+# DATA_NAME, DATA_PATH; vault replicas under /nfs/irods-cgp-sb*|sr*) and FAILS unless every GRCm38
+# project's BAM has @SQ 1 = 195471971 bp and an @RG DS containing WGS -- the exact test of the
+# per-BAM header gate (PT_HEADER_GATE=GRCm38) and of the discovery allowlist (1..19,X,Y).
+# Project 7312 (GRCm39 remaps) is reported and skipped.
+# -----------------------------------------------------------------------------
+cmd_setup_mouse() {
+    local inv="${1:-$RES/mouse_bams.tsv}" TPRT_RES="${TPRT_RES:-$RES/tprt_ab/resources}"
+    echo "== mouse GRCm38 (mm10) resources under $RES"
+    # 1. 2bit + identity chain
+    [ -s "$RES/mm10.2bit" ] || fetch "$UCSC/mm10/bigZips/mm10.2bit" "$RES/mm10.2bit"
+    ok "genome_2bit $RES/mm10.2bit"
+    [ -s "$RES/mm10.identity.chain.gz" ] || make_identity_chain mm10 "$RES/mm10.identity.chain.gz"
+    ok "identity chain $RES/mm10.identity.chain.gz ($(zcat "$RES/mm10.identity.chain.gz" | grep -c '^chain') contigs)"
+    # 2. bowtie2 index: submitted, not waited for
+    if first_index "$RES/mm10/mm10" >/dev/null; then ok "bowtie2 index $RES/mm10/mm10"
+    elif command -v bjobs >/dev/null && bjobs -J bt2build_mm10 -noheader 2>/dev/null | grep -q .; then
+        warn "bowtie2 index $RES/mm10/mm10 is building (LSF job bt2build_mm10)"
+    else
+        echo "        submitting the mm10 bowtie2-build (bsub, ~2-3 h)"; cmd_build_index mm10
+        warn "bowtie2 index $RES/mm10/mm10 building -- combine of a mouse run needs it finished"
+    fi
+    # 3. rmsk (remap space = mm10)
+    [ -s "$RES/mm10.fa.out.gz" ] || fetch "$UCSC/mm10/bigZips/mm10.fa.out.gz" "$RES/mm10.fa.out.gz"
+    ok "rmsk $RES/mm10.fa.out.gz"
+    # 4. discovery exon track (Ensembl GRCm38.102, numeric contigs = the BAMs')
+    cmd_build_exons mm10 >/dev/null
+    ok "exon_annotation $RES/grcm38.exons.bed.gz ($(zcat "$RES/grcm38.exons.bed.gz" | wc -l) rows)"
+    # 5. annotate gene model (mm10 = remap space, UCSC chr names)
+    local py="$VENV/bin/python"; [ -x "$py" ] || py=python3
+    if [ ! -s "$TPRT_RES/mm10.gene_model.tsv.gz" ]; then
+        local gtf="$RES/mm10.ncbiRefSeq.gtf.gz"
+        [ -s "$gtf" ] || fetch "$UCSC/mm10/bigZips/genes/mm10.ncbiRefSeq.gtf.gz" "$gtf"
+        mkdir -p "$TPRT_RES"
+        "$py" "$PT_ROOT/tools/build_gene_model.py" --curated "$gtf" "$TPRT_RES/mm10.gene_model.tsv.gz.part.gz" \
+            && mv -f "$TPRT_RES/mm10.gene_model.tsv.gz.part.gz" "$TPRT_RES/mm10.gene_model.tsv.gz"
+    fi
+    [ -s "$TPRT_RES/mm10.gene_model.tsv.gz" ] && ok "gene model $TPRT_RES/mm10.gene_model.tsv.gz ($(zcat "$TPRT_RES/mm10.gene_model.tsv.gz" | wc -l) rows)" \
+        || bad "gene model $TPRT_RES/mm10.gene_model.tsv.gz"
+    # 6. Dfam, Mus musculus lineage (taxid 10090), hmmpress'd with the pipeline's HMMER
+    local hmm="$RES/Dfam-curated_only-mm.hmm" hb=""
+    [ -s "$TPRT_RES/hmmer_bin" ] && hb="$(tr -d '[:space:]' < "$TPRT_RES/hmmer_bin")"
+    [ -s "$hmm" ] || bash "$PT_ROOT/tools/rte_library/fetch_dfam_hmm.sh" 10090 "$hmm"
+    if [ ! -s "$hmm.h3i" ]; then
+        local hp="${hb:+$hb/}hmmpress"
+        command -v "$hp" >/dev/null || [ -x "$hp" ] || die "no hmmpress (${hb:-PATH}); set $TPRT_RES/hmmer_bin"
+        "$hp" -f "$hmm" >/dev/null
+    fi
+    [ -s "$hmm.h3i" ] && ok "Dfam $hmm ($(grep -c '^//' "$hmm") HMMs, hmmpress'd)" || bad "Dfam $hmm not hmmpress'd"
+    [ -s "$PT_ROOT/resources/rte_library_mm10/consensus.fa" ] && ok "rte library $PT_ROOT/resources/rte_library_mm10" \
+        || bad "rte library $PT_ROOT/resources/rte_library_mm10 (git checkout?)"
+
+    # 7. headers: one BAM per project of the inventory
+    echo "== mouse BAM headers ($inv)"
+    [ -s "$inv" ] || die "no BAM inventory $inv"
+    command -v samtools >/dev/null || module load "$SAMTOOLS_MODULE" >/dev/null 2>&1 || true
+    local proj path hdr sq1 nsq as ds rl fails=0
+    while IFS=$'\t' read -r proj path; do
+        if [ "$proj" = 7312 ]; then warn "project 7312: GRCm39 remaps -- never listed in PREFER_PROJECTS"; continue; fi
+        hdr="$(samtools view -H "$path" 2>/dev/null)" || { bad "project $proj: cannot read $path"; fails=$((fails+1)); continue; }
+        sq1="$(awk -F'\t' '$1=="@SQ" {n=""; l=""; for (i=2;i<=NF;i++) { if ($i ~ /^SN:/) n=substr($i,4); if ($i ~ /^LN:/) l=substr($i,4) } print n "=" l; exit}' <<<"$hdr")"
+        nsq="$(grep -c '^@SQ' <<<"$hdr")"
+        as="$(grep -m1 '^@SQ' <<<"$hdr" | tr '\t' '\n' | sed -n 's/^AS://p')"
+        ds="$(grep '^@RG' <<<"$hdr" | tr '\t' '\n' | sed -n 's/^DS://p' | sort -u | paste -sd, -)"
+        rl="$( { samtools view "$path" 2>/dev/null || true; } | head -n 2000 | awk '{ if (length($10) > m) m = length($10) } END { print m + 0 }')"
+        if [ "$sq1" = "1=195471971" ] && grep -q WGS <<<"$ds" && [ "$rl" -ge 100 ]; then
+            ok "project $proj: @SQ $sq1 ($nsq contigs, AS:${as:-?}) DS ${ds} reads ${rl} bp"
+        else
+            bad "project $proj: @SQ ${sq1:-none} ($nsq contigs, AS:${as:-?}) DS ${ds:-none} reads ${rl} bp -- the GRCm38 header gate wants 1=195471971, DS~WGS, >=100 bp ($path)"
+            fails=$((fails+1))
+        fi
+    done < <(awk -F'\t' '{ p = ""; f = ""
+                for (i = 1; i <= NF; i++) { if ($i ~ /^\/cgp\/intproj\/[0-9]+\//) { split($i, a, "/"); p = a[4] }
+                                            if ($i ~ /^\/irods-cgp-s[br][^\/]*\// && $i ~ /\.bam$/) f = "/nfs" $i }
+                if (p != "" && f != "" && !(p in seen)) { seen[p] = 1; print p "\t" f } }' "$inv" | sort -n)
+    echo
+    if [ "$MISSING" -eq 0 ]; then
+        grn "mouse setup complete -- $(awk -F'\t' '{for (i=1;i<=NF;i++) if ($i ~ /^\/cgp\/intproj\/[0-9]+\//) {split($i,a,"/"); if (a[4]!="7312") print a[4]}}' "$inv" | sort -nu | paste -sd' ' -) are the GRCm38 projects (PREFER_PROJECTS)"
+    else
+        red "$MISSING problem(s) above"; exit 1
+    fi
+}
+
+# -----------------------------------------------------------------------------
 main() {
     local action="${1:-check}"; shift || true
     case "$action" in
@@ -457,10 +562,11 @@ main() {
         check-config)    cmd_check_config "$@"; exit 0 ;;
         build-index)     cmd_build_index "$@"; exit 0 ;;
         build-exons)     cmd_build_exons "$@"; exit 0 ;;
+        setup-mouse)     cmd_setup_mouse "$@"; exit 0 ;;
         install)         FIX=1 ;;
         check)           FIX=0 ;;
         -h|--help|help)  sed -n '2,20p' "$0"; exit 0 ;;
-        *) die "unknown action: $action (check|install|detect-assembly|build-index|build-exons)" ;;
+        *) die "unknown action: $action (check|install|detect-assembly|build-index|build-exons|setup-mouse)" ;;
     esac
 
     local asm="" bam="" annotate=0

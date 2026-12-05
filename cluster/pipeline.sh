@@ -91,7 +91,7 @@ GENO2_CFG="${GENO2_CFG:-$PT_ROOT/cluster/config.genotype2.grch38}"
 # BAM assembly: GRCh38 (default) or GRCh37 (hs37d5). Exported into every job: the generated
 # src/config.py (cluster/tprt/arm_config.py) reads it to pick genome_2bit + the hs1 chain.
 PT_ASSEMBLY="${PT_ASSEMBLY:-GRCh38}"
-case "$PT_ASSEMBLY" in GRCh38) _asm_2bit=hg38 ;; GRCh37) _asm_2bit=hg19 ;; *) echo "PT_ASSEMBLY must be GRCh38 or GRCh37, got '$PT_ASSEMBLY'" >&2; exit 1 ;; esac
+case "$PT_ASSEMBLY" in GRCh38) _asm_2bit=hg38 ;; GRCh37) _asm_2bit=hg19 ;; GRCm38) _asm_2bit=mm10 ;; *) echo "PT_ASSEMBLY must be GRCh38, GRCh37 or GRCm38, got '$PT_ASSEMBLY'" >&2; exit 1 ;; esac
 # reference of the BAMs' assembly for the haplotype flanks (same file as config.py's genome_2bit;
 # hg19.2bit serves hs37d5 loci: genotype2 toggles the chr prefix)
 GENOME_2BIT="${GENOME_2BIT:-/lustre/scratch126/casm/teams/team273/users/jd43/$_asm_2bit.2bit}"
@@ -571,7 +571,8 @@ cmd_stage_discover() {
         case "$PT_HEADER_GATE" in
             GRCh38) want_name=chr1; want_len=248956422 ;;
             GRCh37) want_name=1;    want_len=249250621 ;;     # hs37d5 (numeric contigs)
-            *) log "PT_HEADER_GATE must be GRCh38 or GRCh37, got '$PT_HEADER_GATE'"; exit 1 ;;
+            GRCm38) want_name=1;    want_len=195471971 ;;     # mouse GRCm38 (Ensembl numeric contigs)
+            *) log "PT_HEADER_GATE must be GRCh38, GRCh37 or GRCm38, got '$PT_HEADER_GATE'"; exit 1 ;;
         esac
         hdr="$(samtools view -H "$BAM")" || { log "$SAMPLE: cannot read the BAM header"; exit 1; }
         chr1="$(awk -F'\t' -v want="$want_name" '$1=="@SQ" { n=""; l=""; for (i=2;i<=NF;i++) { if ($i ~ /^SN:/) n=substr($i,4); if ($i ~ /^LN:/) l=substr($i,4) } if (n==want) { print l; exit } }' <<<"$hdr")"

@@ -16,6 +16,11 @@
 # HSC_ASSEMBLY=GRCh38|GRCh37. GRCh37 runs NATIVELY (no remap): discovery allowlist 1..Y,
 # PT_ASSEMBLY=GRCh37 makes src/config.py use hg19.2bit + the hs1->hg19 chain (combine, annotate),
 # genotype2 reads hg19.2bit (chr prefix toggled), and the per-BAM header gate checks hs37d5.
+# GRCm38 (mouse, Ensembl numeric contigs 1..19,X,Y): config.discovery.grcm38.tprt2frag, mm10.2bit,
+# an mm10 IDENTITY chain (clips are remapped to mm10 itself: no T2T mouse), and the mouse annotate
+# resources (cluster/tprt/arm_config.py MOUSE); resources from `cluster/install.sh setup-mouse`.
+# Mouse colonies.tsv is always populated from iRODS: HSC_ASSEMBLY=GRCm38 + PREFER_PROJECTS (the
+# GRCm38 projects; 7312 holds GRCm39 remaps and must not be listed).
 #
 # Usage (head node, from anywhere):
 #   bash <checkout>/cluster/hsc_run.sh setup              # build binaries, venv link, src/config.py
@@ -68,15 +73,18 @@ patient_dir() {
     echo "$d"
 }
 
-# GRCh38 | GRCh37 for patient dir $1: HSC_ASSEMBLY, else the colonies.tsv assembly of its WGS rows
+# GRCh38 | GRCh37 | GRCm38 for patient dir $1: HSC_ASSEMBLY, else the colonies.tsv assembly of its WGS rows
 patient_assembly() {
     if [ -n "${HSC_ASSEMBLY:-}" ]; then echo "$HSC_ASSEMBLY"; return; fi
     local a
     a="$(awk -F'\t' 'NR>2 && $3 ~ /WGS/ && $7!="" {
-            if ($6=="GRCh38") g38++; else if ($6=="hs37d5_GRCh37" || $6=="GRCh37(hs37d5/hg19)") g37++; else oth++ }
-        END { if (g38 && !g37) print "GRCh38"; else if (g37 && !g38) print "GRCh37";
-              else printf "mixed/unknown (GRCh38=%d GRCh37=%d other=%d)\n", g38, g37, oth }' "$1/colonies.tsv")"
-    case "$a" in GRCh38|GRCh37) echo "$a" ;; *) die "$1/colonies.tsv: assembly $a -- set HSC_ASSEMBLY=GRCh38 or GRCh37" ;; esac
+            if ($6=="GRCh38") g38++; else if ($6=="hs37d5_GRCh37" || $6=="GRCh37(hs37d5/hg19)") g37++;
+            else if ($6=="GRCm38") gm38++; else oth++ }
+        END { if (g38 && !g37 && !gm38) print "GRCh38"; else if (g37 && !g38 && !gm38) print "GRCh37";
+              else if (gm38 && !g38 && !g37) print "GRCm38";
+              else if (!gm38) printf "mixed/unknown (GRCh38=%d GRCh37=%d other=%d)\n", g38, g37, oth;
+              else printf "mixed/unknown (GRCh38=%d GRCh37=%d GRCm38=%d other=%d)\n", g38, g37, gm38, oth }' "$1/colonies.tsv")"
+    case "$a" in GRCh38|GRCh37|GRCm38) echo "$a" ;; *) die "$1/colonies.tsv: assembly $a -- set HSC_ASSEMBLY=GRCh38 or GRCh37" ;; esac
 }
 
 cmd_setup() {
@@ -119,7 +127,7 @@ cmd_populate() {
         printf 'donor\tproj\tds\treadlen\tmapped\tassembly\tsample\n# PENDING -- REPOPULATE=1\n' > "$d/colonies.tsv"
         note "REPOPULATE=1: old colonies.tsv kept as $(ls -t "$d"/colonies.tsv.bak.* | head -1)"
     fi
-    if [ -d "$nst" ]; then
+    if [ -d "$nst" ] && [ "${HSC_ASSEMBLY:-}" != GRCm38 ]; then   # populate_colonies_tsv.sh knows no mouse
         # header reads on nst_links, run HERE (compute nodes may not mount it: PD51635 node-13-14)
         cd "$PT_ROOT"
         ONLY="$org" PAR="${PAR:-4}" PREFER_ASSEMBLY="${PREFER_ASSEMBLY:-}" bash cluster/populate_colonies_tsv.sh
@@ -140,7 +148,7 @@ cmd_populate() {
 # 2450/3819/3838, its hs37d5 + targeted ones 2515/2566/2902/3191.
 populate_irods() {
     local P="$1" d="$2" label tips hits
-    case "$3" in GRCh38) label=GRCh38 ;; GRCh37) label=hs37d5_GRCh37 ;; *) die "HSC_ASSEMBLY must be GRCh38 or GRCh37, got '$3'" ;; esac
+    case "$3" in GRCh38) label=GRCh38 ;; GRCh37) label=hs37d5_GRCh37 ;; GRCm38) label=GRCm38 ;; *) die "HSC_ASSEMBLY must be GRCh38, GRCh37 or GRCm38, got '$3'" ;; esac
     module load IRODS >/dev/null 2>&1 || true
     command -v iquest >/dev/null || die "iquest not on PATH (module load IRODS)"
     tips="$(mktemp)"; hits="$(mktemp)"
@@ -148,7 +156,8 @@ populate_irods() {
     # one iquest per PD prefix of the tree tips, not of the patient id: a patient dir can hold one
     # individual sampled under two PD ids (SDS5_PD42190_PD45888: PD42190* + PD45888* tips)
     local pfx pfxs
-    pfxs="$(grep -oE '^PD[0-9]+' "$tips" | sort -u)"
+    # (mouse: MD<n> HSPC colonies + MX<n> colon crypts of the same animal)
+    pfxs="$(grep -oE '^(PD|MD|MX)[0-9]+' "$tips" | sort -u)"
     [ -n "$pfxs" ] || pfxs="$P"
     for pfx in $pfxs; do
         iquest --no-page "%s/%s" "SELECT COLL_NAME, DATA_NAME WHERE DATA_NAME like '${pfx}%.sample.dupmarked.bam'"
@@ -197,7 +206,8 @@ cmd_submit() {
     case "$asm" in
         GRCh38) disc="$PT_ROOT/cluster/config.discovery.grch38.tprt2frag"; twobit="$JD/hg38.2bit"; chain="$JD/hs1.hg38.all.chain.gz" ;;
         GRCh37) disc="$PT_ROOT/cluster/config.discovery.grch37.tprt2frag"; twobit="$JD/hg19.2bit"; chain="$JD/hs1.hg19.all.chain.gz" ;;
-        *) die "HSC_ASSEMBLY must be GRCh38 or GRCh37, got '$asm'" ;;
+        GRCm38) disc="$PT_ROOT/cluster/config.discovery.grcm38.tprt2frag"; twobit="$JD/mm10.2bit"; chain="$JD/mm10.identity.chain.gz" ;;
+        *) die "HSC_ASSEMBLY must be GRCh38, GRCh37 or GRCm38, got '$asm'" ;;
     esac
     # the assembly-specific files, checked now rather than hours in (discovery exits on a missing
     # exon track; a missing 2bit/chain would only surface at combine / genotype)
@@ -205,6 +215,16 @@ cmd_submit() {
     for f in "$disc" "$twobit" "$chain" ${exons:+"$exons"}; do
         [ -s "$f" ] || die "$asm run needs $f (missing or empty)"
     done
+    if [ "$asm" = GRCm38 ]; then
+        # the mouse-only annotate inputs (cluster/install.sh setup-mouse); the mm10 bowtie2 index is
+        # a bsub build, so it only has to exist by the time combine runs -- warned, not refused
+        for f in "$JD/mm10.fa.out.gz" "$JD/Dfam-curated_only-mm.hmm.h3i" "$TPRT_RES/mm10.gene_model.tsv.gz" \
+                 "$PT_ROOT/resources/rte_library_mm10/consensus.fa"; do
+            [ -s "$f" ] || die "GRCm38 run needs $f (run: bash $PT_ROOT/cluster/install.sh setup-mouse)"
+        done
+        [ -s "$JD/mm10/mm10.1.bt2" ] || [ -s "$JD/mm10/mm10.1.bt2l" ] \
+            || note "WARNING: mm10 bowtie2 index $JD/mm10/mm10 not built yet -- combine fails without it (install.sh setup-mouse submitted bt2build_mm10)"
+    fi
 
     local W="$HSC_ROOT/$P"
     mkdir -p "$W" "$HSC_ROOT/tmp/$P"

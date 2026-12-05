@@ -101,7 +101,7 @@ import sys
 import zipfile
 from xml.sax.saxutils import escape
 
-RTE_CLASSES = {"LINE1", "ALU", "SVA", "RTE_other"}
+RTE_CLASSES = {"LINE1", "ALU", "SVA", "RTE_other", "B1", "B2", "ERVK"}   # B1/B2/ERVK: mouse (annotate_v2 MOUSE)
 TPRT_CALLS = {"TPRT", "LIKELY_TPRT"}
 TIERS = {
     "A": "known insertion",
@@ -1061,7 +1061,7 @@ def main():
                          "overshoots (4.2%%) and starts releasing PD45886's 0.18-0.27 artefact band")
     ap.add_argument("--copy-number", help="patients/<organ>/<P>/copy_number.tsv: clade losses / LOH that mask germline insertions")
     ap.add_argument("--tree", help="the patient SNV tree (Newick); resolves the copy_number.tsv clades")
-    ap.add_argument("--assembly", default=os.environ.get("PT_ASSEMBLY", "GRCh38"), choices=("GRCh38", "GRCh37"),
+    ap.add_argument("--assembly", default=os.environ.get("PT_ASSEMBLY", "GRCh38"), choices=("GRCh38", "GRCh37", "GRCm38"),
                     help="coordinates of the loci, for arm-level copy-number events (default $PT_ASSEMBLY or GRCh38)")
     ap.add_argument("--normal", action="append", default=[],
                     help="genotype2 per-sample file (<sample>.txt.gz) of a matched NON-tree sample (buccal, ...): "

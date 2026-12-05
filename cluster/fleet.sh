@@ -58,7 +58,8 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 grch38_wgs_samples() {
     awk -F'\t' -v asm="${2:-GRCh38}" '
         NR>2 && $3 ~ /WGS/ && $7!="" && $2!="" &&
-        ((asm=="GRCh38" && $6=="GRCh38") || (asm=="GRCh37" && ($6=="hs37d5_GRCh37" || $6=="GRCh37(hs37d5/hg19)"))) {print $7"\t"$2}' "$1" | sort -u
+        ((asm=="GRCh38" && $6=="GRCh38") || (asm=="GRCh37" && ($6=="hs37d5_GRCh37" || $6=="GRCh37(hs37d5/hg19)")) ||
+         (asm=="GRCm38" && $6=="GRCm38")) {print $7"\t"$2}' "$1" | sort -u
 }
 
 patient_colonies_tsv() {   # patient_colonies_tsv <PAT> -> path(s) of patients/<organ>/<PAT>/colonies.tsv

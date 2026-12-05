@@ -1,0 +1,2 @@
+donor	proj	ds	readlen	mapped	assembly	sample
+# PENDING -- filled on the farm from iRODS: HSC_ASSEMBLY=GRCm38 PREFER_PROJECTS="2953 2990 3022 3046 3050 3185 3349 3358 3370 3388 3663 3945 3946 3954 3955" cluster/hsc_run.sh populate MD7182 (7312 = GRCm39 remaps, never listed)

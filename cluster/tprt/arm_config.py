@@ -44,6 +44,14 @@ paths of cluster/config.py.grch37 -- combine genome_2bit + the hs1 chain, and th
 genome_2bit (TSD / EN motif / slippage context). Everything else works in hs1 space or on
 sequence. install.sh check-config proves the swap against a staged BAM before combine runs.
 
+GRCm38 (mouse, Ensembl numeric contigs 1..19,X,Y): there is no T2T mouse genome, so the remap
+genome IS mm10 itself -- bowtie2_index/index2 = mm10, the chain is an mm10 identity chain
+(install.sh setup-mouse synthesises it; combine always opens one), and every annotate resource
+that lives in remap space swaps with it (rmsk, remap_2bit, the gene model / exon track, the
+remap_rmsk novel-source track is OFF), plus the curated Dfam HMM of the Mus musculus lineage and
+the mouse RTE library (resources/rte_library_mm10, tools/rte_library/build_mm10.py) for combine's
+element tests and tools/rte. GRCh37 / GRCh38 configs are untouched by this branch (MOUSE is None).
+
 Resource directory: env TPRT_RES (default /lustre/.../jd43/tprt_ab/resources), tmp root: env
 TPRT_ROOT. Missing files are NOT silently dropped here (except the optional remap_index): the
 preflight (cluster/tprt/preflight.sh) checks every path this module produces.
@@ -66,6 +74,22 @@ ASSEMBLIES = {
     'GRCh38': (os.path.join(_JD, 'hg38.2bit'), os.path.join(_JD, 'hs1.hg38.all.chain.gz')),
     'GRCh37': (os.path.join(_JD, 'hg19.2bit'), os.path.join(_JD, 'hs1.hg19.all.chain.gz')),
 }
+
+
+# GRCm38: everything that is hs1 / human for the human assemblies (see the module docstring)
+MOUSE = {
+    'GRCm38': {
+        'bowtie2_index': os.path.join(_JD, 'mm10', 'mm10'),
+        'rmsk': os.path.join(_JD, 'mm10.fa.out.gz'),
+        'hmm': os.path.join(_JD, 'Dfam-curated_only-mm.hmm'),
+        'rte_library': os.path.join(_ROOT, 'resources', 'rte_library_mm10'),
+        'young_consensus_regex': r'^(L1MdTf|L1MdGf|L1MdA_(I|II|III)_|B1_M|B2_Mm|IAP|ETn|MMETn|RLTRETN|MMERVK10C)',
+        'exon_annotation': os.path.join(TPRT_RES, 'mm10.gene_model.tsv.gz'),
+        'remap_2bit': os.path.join(_JD, 'mm10.2bit'),
+        'remap_index': os.path.join(TPRT_RES, 'mm10.sr.mmi'),    # optional, like hs1.sr.mmi
+    },
+}
+ASSEMBLIES['GRCm38'] = (os.path.join(_JD, 'mm10.2bit'), os.path.join(_JD, 'mm10.identity.chain.gz'))
 
 
 def assembly():
@@ -121,10 +145,23 @@ def build(arm):
     # arm B's checkout (same stub, TPRT_AB_ARM='B') and must not share B's dfam/sam scratch files
     tdir = os.environ.get('TPRT_ANNOT_TMP') or tmp_dir(arm)
     ann['tmp'] = lambda extension: lambda sample: os.path.join(tdir, f'{sample}.{extension}')
-    ann['exon_annotation'] = RESOURCES['exon_annotation']
-    ann['remap_2bit'] = RESOURCES['remap_2bit']
-    if os.path.exists(RESOURCES['remap_index']):
-        ann['remap_index'] = RESOURCES['remap_index']
+    res = dict(RESOURCES)
+    mouse = MOUSE.get(assembly())
+    if mouse is not None:
+        ci = cfg['combine_insertions']
+        ci['bowtie2_index'] = ci['bowtie2_index2'] = mouse['bowtie2_index']
+        ci['rte_library'] = mouse['rte_library']
+        ann['rmsk'] = mouse['rmsk']
+        ann['hmm'] = mouse['hmm']
+        ann['rte_library'] = mouse['rte_library']
+        ann['young_consensus_regex'] = mouse['young_consensus_regex']
+        ann['remap_rmsk'] = None             # novel-source rule = young full-length human L1s
+        ann['rte_remap_assembly'] = 'mm10'
+        res.update({k: mouse[k] for k in ('exon_annotation', 'remap_2bit', 'remap_index')})
+    ann['exon_annotation'] = res['exon_annotation']
+    ann['remap_2bit'] = res['remap_2bit']
+    if os.path.exists(res['remap_index']):
+        ann['remap_index'] = res['remap_index']
     # HMMER bin dir resolved by `setup.sh hmmer` (the bases' $JD/hmmer-3.3.2/bin is gone)
     cg = cfg['combine_genotypes']
     cg['min_wild-types'] = 1
@@ -155,6 +192,9 @@ def describe(arm):
            f"  annotate genome_2bit={ann.get('genome_2bit')} tmp={tmp_dir(arm)}",
            f"  annotate rte_library={ann.get('rte_library')} exon_annotation={ann.get('exon_annotation')}",
            f"  annotate remap_2bit={ann.get('remap_2bit')} remap_index={ann.get('remap_index', '(absent: novel-source locator off)')}"]
+    if assembly() in MOUSE:
+        out += [f"  combine bowtie2_index={ci['bowtie2_index']} rte_library={ci['rte_library']}",
+                f"  annotate rmsk={ann['rmsk']} hmm={ann['hmm']}"]
     return '\n'.join(out)
 
 

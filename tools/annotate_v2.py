@@ -28,6 +28,32 @@ import re
 import subprocess
 import sys
 from src.config import CONFIG
+
+# Mouse (PT_ASSEMBLY=GRCm38, cluster/pipeline.sh exports it into every job): the active mouse
+# families get their own element classes -- B1 / B2 SINEs and the ERVK LTR retrotransposons (IAP,
+# ETn/MMETn, MusD = MMERVK10C) -- next to LINE1 (L1Md*, already caught by the 'L1' token). mm10
+# RepeatMasker files B1 under SINE/Alu, so without this a B1 call would read as ALU. Human runs
+# (MOUSE False) are untouched: every rule below is behind this flag.
+MOUSE = os.environ.get('PT_ASSEMBLY') == 'GRCm38'
+# names as Dfam / mm10 rmsk spell them (upper-cased): B1_Mm/Mus*/Mur*, B1F*, PB1D*, ID_B1; B2_Mm*
+# and the B2-like B3/B3A; IAP*, ETnERV*, MMETn, RLTRETN_Mm, ERVB7_* (ETn LTRs), MMERVK10C (MusD) and
+# the rmsk ERVK family token; Lx* = old murine L1 subfamilies without an 'L1' in the name
+_MOUSE_CLASSES = (
+    ('B1', re.compile(r'(?<![A-Z0-9])(B1_M|B1F|PB1D|ID_B1)')),
+    ('B2', re.compile(r'(?<![A-Z0-9])(B2_M|B3A?(?![A-Z0-9]))')),
+    ('ERVK', re.compile(r'(?<![A-Z0-9])(IAP|ETNERV|MMETN|RLTRETN|ERVB7|MMERVK|MUSD|ERVK(?![A-Z0-9]))')),
+    ('LINE1', re.compile(r'(?<![A-Z0-9])LX\d*[A-Z]?\d*_')),
+)
+_MOUSE_ACTIVE = re.compile(r'^(L1Md|B1_M|B1F|PB1D|ID_B1|B2_M|B3|IAP|ETnERV|MMETn|RLTRETN|ERVB7|MMERVK10C)')
+ELEMENT_CLASSES = ('ALU', 'LINE1', 'SVA', 'RTE_other') + (('B1', 'B2', 'ERVK') if MOUSE else ())
+
+
+def mouse_class(text):
+    """B1 / B2 / ERVK / LINE1 (Lx) for a mouse conclusion or Dfam model name (upper-cased), else None."""
+    for cls, rx in _MOUSE_CLASSES:
+        if rx.search(text):
+            return cls
+    return None
 try:
     from tools import genotype2_io as GIO
 except ImportError:          # run with tools/ but not the repo root importable
@@ -61,6 +87,8 @@ class Dfam_Annotation:
     def __init__(self, line):
         self.model = line[0]
         self.is_active = re.match(r"^L1(HS|PA)", self.model) or re.match(r"^Alu", self.model) or re.match(r"^SVA",self.model)
+        if MOUSE:
+            self.is_active = _MOUSE_ACTIVE.match(self.model)
         self.accession = line[1]
         self.bits = float(line[3])
         self.evalue = float(line[4])
@@ -1573,6 +1601,10 @@ class Insertion:
 
     @staticmethod
     def _dfam_family(model):
+        if MOUSE:
+            c = mouse_class(model.upper())
+            if c is not None:
+                return c
         if model.startswith('SVA'):
             return 'SVA'
         if model.startswith('Alu'):
@@ -1686,7 +1718,7 @@ class Insertion:
             return sv
         base = self._element_conclusion()
         cls = VariantAnnotationContainer.element_class(base)
-        if cls in ('ALU', 'LINE1', 'SVA', 'RTE_other'):
+        if cls in ELEMENT_CLASSES:
             # An element call gets an additive SV note only for a *trustworthy* partner: a clip
             # that maps uniquely to NON-RTE sequence (the genuine MEI-caused-SV signal — e.g. an
             # Alu-mediated deletion whose far breakpoint is a unique locus). A clip matching only
@@ -2829,6 +2861,10 @@ class VariantAnnotationContainer:
             return 'processed_pseudogene'
         if head == 'artefact':
             return 'artefact'
+        if MOUSE:
+            c = mouse_class(u)
+            if c is not None:
+                return c
         if 'SVA' in u:
             return 'SVA'
         if 'ALU' in u:
