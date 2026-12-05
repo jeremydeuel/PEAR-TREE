@@ -218,7 +218,8 @@ check_tools() {
 # per-contig identity chain is the correct, exact answer (every base maps to itself).
 # -----------------------------------------------------------------------------
 make_identity_chain() {
-    local asm="$1" dest="$2" sizes="$RES/$asm.chrom.sizes"
+    local asm="$1" dest="$2"
+    local sizes="$RES/$asm.chrom.sizes"     # own line: `local a=1 b=$a` expands $a before a is set
     [ -s "$sizes" ] || fetch "$UCSC/$asm/bigZips/$asm.chrom.sizes" "$sizes"
     awk 'BEGIN{OFS=" "} {print "chain", 1000, $1, $2, "+", 0, $2, $1, $2, "+", 0, $2, NR; print $2; print ""}' \
         "$sizes" | gzip -c > "$dest.part"
