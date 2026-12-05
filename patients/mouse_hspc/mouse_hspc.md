@@ -4,7 +4,9 @@ GRCm38 (mm10) colony WGS, Ensembl numeric contigs; run with `cluster/hsc_run.sh`
 resources from `cluster/install.sh setup-mouse`). Trees: `cluster/trees/mouse_supertrees.R` on the
 JAK2/HNRNPA1 mouse paper's ALL_TREES.RDS (largest combined HSC+MPP[+LSK] tree per mouse; MD7180-7182
 colon crypts MX718x*_lo00NN grafted at their 2-9 SNV join point; `zeros` outgroup dropped).
-colonies.tsv is filled on the farm from iRODS (project 7312 = GRCm39 remaps, never used).
+colonies.tsv is filled on the farm from iRODS with PREFER_PROJECTS="2953 2990 3022 3046 3185 3349 3358 3388"
+(the GRCm38 WGS projects; 3050 3663 3945 3946 3954 3955 7312 hold GRCm39 remaps, 3370 targeted). 2026-12-05:
+all 1,953 tips found a BAM there.
 
 | mouse | age (decode table) | tips | crypts | tips without a BAM in the old run | source tree |
 |---|---|---|---|---|---|

@@ -19,8 +19,10 @@
 # GRCm38 (mouse, Ensembl numeric contigs 1..19,X,Y): config.discovery.grcm38.tprt2frag, mm10.2bit,
 # an mm10 IDENTITY chain (clips are remapped to mm10 itself: no T2T mouse), and the mouse annotate
 # resources (cluster/tprt/arm_config.py MOUSE); resources from `cluster/install.sh setup-mouse`.
-# Mouse colonies.tsv is always populated from iRODS: HSC_ASSEMBLY=GRCm38 + PREFER_PROJECTS (the
-# GRCm38 projects; 7312 holds GRCm39 remaps and must not be listed).
+# Mouse colonies.tsv is always populated from iRODS: HSC_ASSEMBLY=GRCm38 + PREFER_PROJECTS = the GRCm38
+# WGS projects 2953 2990 3022 3046 3185 3349 3358 3388 (install.sh setup-mouse header check, 2026-12-05:
+# 3050 3663 3945 3946 3954 3955 7312 are GRCm39, 3370 is TARGETED; every one of the 1,953 tips has a
+# BAM in the eight).
 #
 # Usage (head node, from anywhere):
 #   bash <checkout>/cluster/hsc_run.sh setup              # build binaries, venv link, src/config.py
