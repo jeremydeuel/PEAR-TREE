@@ -127,6 +127,9 @@ pub struct ClipMol {
     /// supplementary clip: (ref id, POS) of its primary record (`Breakpoint::own`); else (-1, -1)
     pub oref: i32,
     pub opos: i64,
+    /// the mate record is aligned (an unmapped mate carries the clip read's own POS as PNEXT,
+    /// which says nothing about where the molecule's other end is)
+    pub mate_mapped: bool,
 }
 
 /// Payload of a PENDING single-molecule junction (`disc_agree_second_fragment`).
@@ -153,10 +156,19 @@ impl AgreePending {
     /// duplicate's primary but not its supplementary, and the kept copy's own clip can fail
     /// the MAPQ floor, leaving its mate-side read as the "independent" discordant anchor
     /// (PD45886b_lo0002 13:46537573-46537585 RIGHT, 2026-10-10).
+    /// ONE shared molecule end is enough (tol > 0), wherever the other read went: `d` has the clip
+    /// read's 5' outer end (0 bp), or `d` sits where the clip read's aligned mate sits (within
+    /// `tol`) -- then `d` is a copy of that mate, and its own mate is a copy of the junction read
+    /// that aligned elsewhere, typically because the copy switched template in PCR and carries
+    /// another Alu copy in the middle (Pair41 PD45812b_lo0068 5:24911588 LEFT, 3:50906997 LEFT,
+    /// 11:62586670 LEFT; PD45813b_lo0187 15:32426642 RIGHT, X:49116616 RIGHT). Counting it as
+    /// "a discordant pair that agrees with the clip" counts the clip molecule twice.
     pub fn same_molecule(&self, d: &DiscLite, tol: i64) -> bool {
         let outer5 = if d.is_reverse() { d.end } else { d.start };
         self.clips.iter().any(|c| {
             c.frag == d.frag
+                || (tol > 0 && c.outer5 == outer5)
+                || (tol > 0 && c.mate_mapped && d.ref_id == c.mref && (d.start - c.mpos).abs() <= tol)
                 || (tol > 0
                     && (c.outer5 - outer5).abs() <= tol
                     && if c.mref >= 0 && d.mref >= 0 {
@@ -390,17 +402,25 @@ pub struct FragKey {
     pub end: i64,
     pub mref: i32,
     pub mpos: i64,
+    /// read strand: two reads on one strand with the same clip-side end are the same read placement
+    pub fwd: bool,
 }
 
 fn frag_key(bp: &Breakpoint) -> FragKey {
     let clen = bp.clipped.len() as i64;
     let end = if bp.side == CLIP_LEFT { bp.breakpoint - clen } else { bp.breakpoint + clen };
-    FragKey { frag: bp_frag(bp), end, mref: bp.mref, mpos: bp.mpos }
+    FragKey { frag: bp_frag(bp), end, mref: bp.mref, mpos: bp.mpos, fwd: bp.is_forward != Some(false) }
 }
 
 /// Independent fragments among `keys`: distinct qnames, then (tol > 0) templates whose
 /// clip-side end and mate start both agree within `tol` bp are merged (single linkage) as
 /// one molecule -- PCR/optical duplicates markdup missed (shifted ends, R1/R2 swapped).
+/// Two reads on one strand with the SAME clip-side end (0 bp) are one molecule wherever their
+/// mates are: a PCR copy keeps the ends of its molecule, but its other read may have failed,
+/// or the copy was joined to another molecule in a late cycle (chimera), so the mate proves
+/// nothing against it, while two independent molecules that cover one junction start at the
+/// same base about once in a few hundred pairs (Pair41 PD45812b_lo0130 14:89861549 LEFT:
+/// byte-identical junction reads, different mates, counted as two fragments).
 /// tol <= 0 = distinct qnames only (legacy).
 pub fn count_frag_keys(keys: &[FragKey], tol: i64) -> usize {
     let mut v: Vec<FragKey> = Vec::with_capacity(keys.len());
@@ -422,6 +442,9 @@ pub fn count_frag_keys(keys: &[FragKey], tol: i64) -> usize {
         i
     }
     let dup = |a: &FragKey, b: &FragKey| {
+        if a.fwd == b.fwd && a.end == b.end {
+            return true;
+        }
         (a.end - b.end).abs() <= tol
             && if a.mref >= 0 && b.mref >= 0 {
                 a.mref == b.mref && (a.mpos - b.mpos).abs() <= tol
@@ -540,7 +563,7 @@ pub fn join(mut breakpoints: Vec<Breakpoint>, cfg: &DiscoveryConfig, evidence_fl
                     (false, true) => bp.breakpoint - ulen,
                     (false, false) => bp.breakpoint + clen,
                 };
-                (bp.clipped.seq.clone(), ClipMol { frag: bp_frag(bp), outer5, mref: bp.mref, mpos: bp.mpos, oref: bp.own.0, opos: bp.own.1 })
+                (bp.clipped.seq.clone(), ClipMol { frag: bp_frag(bp), outer5, mref: bp.mref, mpos: bp.mpos, oref: bp.own.0, opos: bp.own.1, mate_mapped: bp.mref >= 0 && bp.flag & 0x8 == 0 })
             })
             .collect()
     } else {
@@ -876,20 +899,28 @@ mod tests {
         // same junction, different outer ends (clip 12 vs 40) and mates 200 bp apart
         let g = vec![left_read("A", true, 1000, 12, 1140), left_read("B", true, 1000, 40, 1340)];
         assert_eq!(join(g.clone(), &cfg_dedup(2, 5), 2, &mut st).unwrap().n_frags, 2);
-        // identical clip end but mates far apart: two molecules
-        let g = vec![left_read("A", true, 1000, 30, 1140), left_read("B", true, 1000, 30, 1300)];
+        // clip ends 3 bp apart, mates far apart: two molecules
+        let g = vec![left_read("A", true, 1000, 30, 1140), left_read("B", true, 1000, 33, 1300)];
         assert_eq!(join(g, &cfg_dedup(2, 5), 2, &mut st).unwrap().n_frags, 2);
+        // the SAME clip end on one strand is one molecule wherever the mates are (failed or chimeric
+        // mate of a PCR copy: Pair41 PD45812b_lo0130 14:89861549 LEFT)
+        let g = vec![left_read("A", true, 1000, 30, 1140), left_read("B", true, 1000, 30, 1300)];
+        assert!(join(g.clone(), &cfg_dedup(2, 5), 2, &mut st).is_none());
+        assert!(join(g, &cfg_dedup(2, 0), 2, &mut st).is_some(), "legacy tol 0: qname count");
     }
 
     #[test]
     fn count_frag_keys_rules() {
-        let k = |frag, end, mref, mpos| FragKey { frag, end, mref, mpos };
+        let k = |frag, end, mref, mpos| FragKey { frag, end, mref, mpos, fwd: true };
         // same qname (both mates of one template) counts once even when far apart
         assert_eq!(count_frag_keys(&[k(1, 0, 0, 100), k(1, 500, 0, 9)], 5), 1);
         // chain A~B~C within tol each -> one molecule (single linkage)
         assert_eq!(count_frag_keys(&[k(1, 0, 0, 100), k(2, 4, 0, 104), k(3, 8, 0, 108)], 5), 1);
         // mates on different contigs: never merged
-        assert_eq!(count_frag_keys(&[k(1, 0, 0, 100), k(2, 0, 3, 100)], 5), 2);
+        assert_eq!(count_frag_keys(&[k(1, 0, 0, 100), k(2, 2, 3, 100)], 5), 2);
+        // ... unless the clip-side end is the very same base on the same strand
+        assert_eq!(count_frag_keys(&[k(1, 0, 0, 100), k(2, 0, 3, 100)], 5), 1);
+        assert_eq!(count_frag_keys(&[k(1, 0, 0, 100), FragKey { fwd: false, ..k(2, 0, 3, 100) }], 5), 2);
         // both mates unplaced: the clip end decides; one placed, one not: kept apart
         assert_eq!(count_frag_keys(&[k(1, 0, -1, -1), k(2, 2, -1, -1)], 5), 1);
         assert_eq!(count_frag_keys(&[k(1, 0, -1, -1), k(2, 2, 0, 100)], 5), 2);
@@ -1087,7 +1118,7 @@ mod tests {
     #[test]
     fn anchor_duplicate_rule() {
         let a = AgreePending {
-            clips: vec![ClipMol { frag: 1, outer5: 1110, mref: 0, mpos: 50_000, oref: -1, opos: -1 }],
+            clips: vec![ClipMol { frag: 1, outer5: 1110, mref: 0, mpos: 50_000, oref: -1, opos: -1, mate_mapped: true }],
             ..Default::default()
         };
         let d = |frag, flag: u16, start, end, mref, mpos| DiscLite { frag, flag, ref_id: 0, start, end, mref, mpos };
@@ -1105,21 +1136,26 @@ mod tests {
     fn anchor_mate_twin_of_supplementary_clip() {
         let (c13, c5) = (12, 4);
         let a = AgreePending {
-            clips: vec![ClipMol { frag: 1, outer5: 46_537_695, mref: c13, mpos: 46_537_302, oref: c5, opos: 168_032_174 }],
+            clips: vec![ClipMol { frag: 1, outer5: 46_537_695, mref: c13, mpos: 46_537_302, oref: c5, opos: 168_032_174, mate_mapped: true }],
             ..Default::default()
         };
         let d = |start, mref, mpos| DiscLite { frag: 2, flag: 0x1 | 0x80, ref_id: c13, start, end: start + 151, mref, mpos };
         assert!(a.same_molecule(&d(46_537_302, c5, 168_032_174), 5), "exact twin");
         assert!(a.same_molecule(&d(46_537_305, c5, 168_032_171), 5), "shifted twin within tol");
         assert!(!a.same_molecule(&d(46_537_302, c5, 168_032_174), 0), "legacy tol 0: qname only");
-        assert!(!a.same_molecule(&d(46_537_302, c5, 168_040_000), 5), "mate elsewhere on chr5");
-        assert!(!a.same_molecule(&d(46_537_302, 8, 168_032_174), 5), "mate on another contig");
+        // the anchor sits on the clip's mate: a copy of that mate, wherever its own mate aligned
+        // (chimeric copy of the junction read: Pair41 PD45812b_lo0068 5:24911588 LEFT)
+        assert!(a.same_molecule(&d(46_537_302, c5, 168_040_000), 5), "mate elsewhere on chr5");
+        assert!(a.same_molecule(&d(46_537_302, 8, 168_032_174), 5), "mate on another contig");
+        let unmapped = AgreePending { clips: vec![ClipMol { mate_mapped: false, oref: -1, opos: -1, ..a.clips[0] }], ..Default::default() };
+        assert!(!unmapped.same_molecule(&d(46_537_302, 8, 168_032_174), 5), "unmapped mate: PNEXT is the clip read's own POS");
         assert!(!a.same_molecule(&d(46_537_320, c5, 168_032_174), 5), "anchor 18 bp from the clip's mate");
         let unknown = AgreePending {
-            clips: vec![ClipMol { frag: 1, outer5: 46_537_695, mref: c13, mpos: 46_537_302, oref: -1, opos: -1 }],
+            clips: vec![ClipMol { frag: 1, outer5: 46_537_695, mref: c13, mpos: 46_537_302, oref: -1, opos: -1, mate_mapped: true }],
             ..Default::default()
         };
-        assert!(!unknown.same_molecule(&d(46_537_302, c5, 168_032_174), 5), "no SA primary: rule off");
+        assert!(unknown.same_molecule(&d(46_537_302, c5, 168_032_174), 5), "no SA primary: the anchor on the clip's mate decides");
+        assert!(!unknown.same_molecule(&d(46_537_320, c5, 168_032_174), 5), "no SA primary, anchor 18 bp away");
     }
 }
 

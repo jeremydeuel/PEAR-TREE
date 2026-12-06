@@ -40,9 +40,30 @@ class JunctionFragments(unittest.TestCase):
         self.assertEqual(junction_support(r, CONS, LOC)["c1"][0], 1)
 
     def test_disc_of_a_second_molecule_counts(self):
-        other = ANCHOR[40:] + "ACGTTGCA" * 5                     # another fragment end: not the same molecule
-        r = reads(("CLIP", "f1", JUNCTION, ANCHOR), ("DISC", "f2", other, JUNCTION_COPY))
+        other = ANCHOR[40:] + "ACGTTGCA" * 5                     # another fragment end ...
+        inside = JUNCTION_COPY[9:96] + "TGCAACGT" * 8            # ... and a mate that starts elsewhere in the insert
+        r = reads(("CLIP", "f1", JUNCTION, ANCHOR), ("DISC", "f2", other, inside))
         self.assertEqual(junction_support(r, CONS, LOC)["c1"][0], 2)
+
+    def test_one_shared_molecule_end_is_one_molecule(self):
+        # Pair41 PD45812b_lo0130 14:89861549 LEFT: byte-identical junction reads with different mates (the
+        # copy was joined to another molecule in PCR); and the DISC whose mate starts where the junction
+        # read starts, with another fragment end behind it
+        other = ANCHOR[40:] + "ACGTTGCA" * 5
+        r = reads(("CLIP", "f1", JUNCTION, ANCHOR), ("CLIP", "f2", JUNCTION, other))
+        self.assertEqual(junction_support(r, CONS, LOC)["c1"][0], 1)
+        r = reads(("CLIP", "f1", JUNCTION, ANCHOR), ("DISC", "f2", other, JUNCTION_COPY))
+        self.assertEqual(junction_support(r, CONS, LOC)["c1"][0], 1)
+
+    def test_chimeric_copy_shares_both_ends_not_the_middle(self):
+        # Pair41 PD45812b_lo0068 5:24911588 LEFT: the DISC mate starts like the junction read (33 bp) and
+        # the DISC read ends like the junction read's mate (2 bp shifted); between the ends the copy carries
+        # another Alu (template switch)
+        middle = "CATGGCTCACTACAGCCTCGACCTCCTGGGTTCAAGCAATCCTCCCACTTCAGCCTCCCAAGTAGCAGAGACAGGCGCATGCCACCATGCACAGCTAA"
+        chimera = (JUNCTION[3:36] + middle + JUNCTION[-30:])[:151]
+        anchor_copy = "TTGACCA" * 9 + ANCHOR[66:-2]
+        r = reads(("CLIP", "f1", JUNCTION, ANCHOR), ("DISC", "f2", anchor_copy, chimera))
+        self.assertEqual(junction_support(r, CONS, LOC)["c1"][0], 1)
 
     def test_polya_clips_with_blank_mates_stay_two(self):
         g = "G" * 151
@@ -81,8 +102,8 @@ class JunctionFragments(unittest.TestCase):
         copy = junction[:11] + "G" + junction[12:]
         r = reads(("CLIP", "f1", junction, m1), ("CLIP", "f2", copy, m2))
         self.assertEqual(junction_support(r, cons, loc)["c1"][0], 1)
-        shifted = ("ACGTTGCA" + m1)[:151]                            # a second molecule ending 8 bp away
-        r = reads(("CLIP", "f1", junction, m1), ("CLIP", "f2", copy, shifted))
+        shifted = ("ACGTTGCA" + m1)[:151]                            # a second molecule: both ends 8 bp away
+        r = reads(("CLIP", "f1", junction, m1), ("CLIP", "f2", "TGCAACGT" + copy[:143], shifted))
         self.assertEqual(junction_support(r, cons, loc)["c1"][0], 2)
 
     def test_reason_and_cap(self):

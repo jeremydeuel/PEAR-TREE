@@ -245,6 +245,45 @@ def stutter_copy(a, b):
     return False
 
 
+END_BP = 40                    # bases at a read's end that stand for one end of the sequenced molecule
+END_SHIFT = 0                  # bp: "the same base" for ONE shared end (two shared ends: DUP_SHIFT)
+END_MIN_ID = 0.9               # identity over END_BP (sequencing errors of a copy)
+
+
+def shared_end(a, b, tol=END_SHIFT):
+    """reads a and b start, or end, at the same base (+- tol) with the same sequence there: they show
+    the same END of a sequenced molecule. Only the END_BP at that end are compared, so what lies behind
+    them may differ -- a PCR copy that switched template (chimera: same ends, another Alu copy inside),
+    a read that failed half-way, a homopolymer that slipped. An end without real sequence (poly-A,
+    poly-G, a microsatellite) matches any other such end and proves nothing."""
+    if len(a) < END_BP or len(b) < END_BP:
+        return False
+    for x, y in ((a[:END_BP], b[:END_BP]), (a[-END_BP:], b[-END_BP:])):
+        if informative(x) and informative(y) and shift_match(x, y, tol, END_MIN_ID):
+            return True
+    return False
+
+
+def same_ends(ri, rj):
+    """rows (kind, frag, read_seq, mate_seq) of one colony at one end share their molecule ends:
+      * ONE end at the same base (+- END_SHIFT), whichever read of each fragment shows it. PCR copies keep
+        the ends of the molecule they were copied from; two independent molecules that cover one junction
+        start at the same base about once in a few hundred pairs. This is what is left of a copy whose
+        other read failed, is missing, or was joined to another molecule in a late PCR cycle
+        (Pair41 PD45812b_lo0130 14:89861549 LEFT: byte-identical junction reads, different mates);
+      * or BOTH ends within DUP_SHIFT, read to read or crosswise, whatever lies between them
+        (Pair41 PD45812b_lo0068 5:24911588 LEFT: the CLIP read and a DISC mate share their first 33 bp,
+        their mates the last 70 bp, and the middle of the DISC mate is another Alu copy)."""
+    (ai, mi), (aj, mj) = ri[2:4], rj[2:4]
+    ends_i, ends_j = [x for x in (ai, mi) if x], [x for x in (aj, mj) if x]
+    if any(shared_end(x, y) for x in ends_i for y in ends_j):
+        return True
+    if mi and mj:
+        return ((shared_end(ai, aj, DUP_SHIFT) and shared_end(mi, mj, DUP_SHIFT))
+                or (shared_end(ai, mj, DUP_SHIFT) and shared_end(mi, aj, DUP_SHIFT)))
+    return False
+
+
 def same_molecule(ri, rj):
     """rows (kind, frag, read_seq, mate_seq) of one colony at one end are PCR copies of one molecule:
       * read ~ read and mate ~ mate (a mate missing on either side is unknown, not evidence of a second
@@ -253,6 +292,8 @@ def same_molecule(ri, rj):
         (read = junction read) and once as a DISC fragment (read = the anchor, mate = the junction read),
         e.g. when a sequencing error in one copy's poly-A changed how it aligned. Counting that DISC as
         "a second fragment whose inside mate agrees with the clip" counts the clip twice."""
+    if same_ends(ri, rj):
+        return True
     (ai, mi), (aj, mj) = ri[2:4], rj[2:4]
     # a mate without real sequence (poly-G of a failed read 2, a poly-A run) matches every other such
     # mate: it is unknown, like a missing one
@@ -261,7 +302,7 @@ def same_molecule(ri, rj):
         if (shift_match(mi, mj) or stutter_copy(mi, mj)) and same_read(ai, aj):
             return True
         return (shift_match(ai, mj) and same_read(mi, aj)) or (shift_match(mi, aj) and same_read(ai, mj))
-    return shift_match(ai, aj)
+    return same_read(ai, aj)
 
 
 def _molecules(rows):
