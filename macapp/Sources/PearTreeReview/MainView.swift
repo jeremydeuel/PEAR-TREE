@@ -18,6 +18,10 @@ struct MainView: View {
                     .help("previous locus (k / ←)").disabled(model.navPrev == nil)
                 Button { model.go(1) } label: { Image(systemName: "chevron.right") }
                     .help("next locus (j / →)").disabled(model.navNext == nil)
+                Button { model.showTree() } label: { Label("Patient tree", systemImage: "tree") }
+                    .labelStyle(.titleAndIcon)
+                    .help("show the patient tree with all insertions, without selecting one")
+                    .disabled(model.selectedID == nil && model.detail == nil)
             }
             ToolbarItem(placement: .principal) {
                 Picker("Mode", selection: $model.mode) {

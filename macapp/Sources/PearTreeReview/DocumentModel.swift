@@ -194,6 +194,15 @@ final class DocumentModel {
 
     func select(_ id: String?) { if id == selectedID { load() } else { selectedID = id } }
 
+    /// The whole patient tree with every insertion, no locus selected (the document's overview page).
+    func showTree() {
+        _ = gen.next()                          // drop an in-flight locus load
+        selectedID = nil
+        apply(detail: nil, row: nil, recon: nil, wantRecon: false, error: nil)
+        status = "patient tree"
+        onLoaded?("patient tree")               // window subtitle
+    }
+
     func reload() { load() }
 
     private func load() {

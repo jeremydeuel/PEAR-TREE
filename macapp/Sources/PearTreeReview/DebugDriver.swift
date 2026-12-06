@@ -13,6 +13,7 @@
 //   --walk                      step through every locus of the list, log RSS before / after
 //   --close-after-walk          then close the document and log RSS + whether the store was deallocated
 //   --quit-after <s>            terminate s seconds after the document opened (or after the walk)
+//   --show-tree-after <s>       press "Patient tree" (DocumentModel.showTree) s seconds after the document opened
 import AppKit
 import PTModels
 
@@ -26,7 +27,7 @@ final class DebugDriver {
     func configure(_ args: [String]) {
         var i = 1
         let valued: Set<String> = ["--attach-tree", "--tree-verdicts", "--locus", "--mode", "--scroll-to", "--window-size", "--appearance", "--snapshot",
-                                   "--snapshot-delay", "--quit-after"]
+                                   "--snapshot-delay", "--quit-after", "--show-tree-after"]
         while i < args.count {
             let a = args[i]
             if valued.contains(a), i + 1 < args.count { opts[a] = args[i + 1]; i += 2; continue }
@@ -64,6 +65,9 @@ final class DebugDriver {
             else if m.selectedID == nil, m.mode != .tree, let first = m.summaries.first { m.select(first.id) }
             if let t = self.opts["--scroll-to"] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { m.scrollTarget = t }
+            }
+            if let s = self.opts["--show-tree-after"].flatMap(Double.init) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + s) { m.showTree() }
             }
             if let snap = self.opts["--snapshot"] {
                 let delay = Double(self.opts["--snapshot-delay"] ?? "") ?? 3
