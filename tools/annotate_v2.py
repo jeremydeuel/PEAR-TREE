@@ -2894,13 +2894,18 @@ class VariantAnnotationContainer:
         if not rte:
             return cls, concl
         try:
-            from tools.rte.locus_class import locus_class
+            from tools.rte.locus_class import locus_class, CONFIDENT, SVA_CONFIDENT
         except ImportError:                       # run as `python tools/annotate_v2.py`
-            from rte.locus_class import locus_class
+            from rte.locus_class import locus_class, CONFIDENT, SVA_CONFIDENT
         m = self._TEMPLATED_SOURCE.search(concl)
         tsrc = (m.group(1), int(m.group(2))) if m else None
+        # class SVA from an RTE verdict needs tprt_call TPRT; rte_sva_promote_likely restores
+        # the LIKELY_TPRT promotion (see SVA_CONFIDENT in tools/rte/locus_class.py)
+        sva_calls = (CONFIDENT if CONFIG['annotate'].get('rte_sva_promote_likely', False)
+                     else SVA_CONFIDENT)
         new, note = locus_class(cls, rte.get(key), getattr(self, 'rte_lib', None), tsrc,
-                                CONFIG['annotate'].get('rte_remap_assembly', 'hs1'))
+                                CONFIG['annotate'].get('rte_remap_assembly', 'hs1'),
+                                sva_confident=sva_calls)
         if new != cls and note:
             concl = f"{concl}; RTE: {note}"
         return new, concl
