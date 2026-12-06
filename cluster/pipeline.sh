@@ -1060,6 +1060,24 @@ cmd_report() {
     publish "$PATIENT_ID.somatic.xlsx"
     publish_retry
     log "report -> $RESULTS_DIR/$PATIENT_ID/$PATIENT_ID.somatic.xlsx"
+    review_bundle
+}
+
+# One-file download for the native review app: <RESULTS_DIR>/<P>/<P>.review.zip (cluster/review_bundle.sh: the
+# somatic loci's slice of the published results + the SNV tree, a few MB). Runs after the xlsx is published, as
+# the report's last step; nothing waits on it and it never fails the report (a failure is logged; rebuild with
+# `bash cluster/review_bundle.sh $RESULTS_DIR/$PATIENT_ID`). PT_REVIEW_BUNDLE=0 skips it.
+review_bundle() {
+    [ "${PT_REVIEW_BUNDLE:-1}" = 1 ] || return 0
+    local tree; tree="$(patient_tree)"
+    if FORCE=1 PY="$VENV/bin/python" TREE="$tree" RUN_ENV="$PT_RUNDIR/run.env" SAMTOOLS_MODULE="$SAMTOOLS_MODULE" \
+         timeout 3600 bash "$PT_ROOT/cluster/review_bundle.sh" "$RESULTS_DIR/$PATIENT_ID" \
+         > "$RUNDIR/logs/review_bundle.log" 2>&1; then
+        log "review bundle -> $RESULTS_DIR/$PATIENT_ID/$PATIENT_ID.review.zip"
+    else
+        log "review bundle FAILED (logs/review_bundle.log; the report itself is fine)"
+    fi
+    return 0
 }
 
 # =============================================================================
