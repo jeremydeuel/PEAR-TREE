@@ -264,7 +264,10 @@ class DedupParams:
                judged by mate SEQUENCE (E2E: 206 missed duplicates were exactly this)
     A read whose 5' end lies in the junction soft clip (LEFT clip on '+', RIGHT clip on '-') has
     an `outer` that moves with the clip length (poly-A jitter); for those the junction position
-    replaces the outer-coordinate test."""
+    replaces the outer-coordinate test.
+    Two further rules need no mate placement (fixed thresholds, see _start_copy): a failed mate
+    is ignored (_is_junk_mate_dup) and a mate that is a copy by sequence counts as the same mate
+    wherever it was aligned (_is_template_twin)."""
     __slots__ = ("tol", "max_edit", "max_edit_frac", "polya_min", "mate_min_mapq")
 
     def __init__(self, tol=5, max_edit=3, max_edit_frac=0.02, polya_min=8, mate_min_mapq=20):
@@ -407,20 +410,27 @@ def _is_dup(a: Fragment, b: Fragment, p: DedupParams):
     read outer within tol + lenient clip AND mate sequence). Also tried with b seen from its
     other read (b.swapped()): copies of one molecule may carry the evidence on different reads,
     and 'coord' when either is a supplementary clip whose template's other read is the other's
-    evidence read (_is_mate_twin)."""
+    evidence read (_is_mate_twin). Last, the two sequence-only rules for copies whose mate
+    PLACEMENTS cannot be compared: a failed mate (_is_junk_mate_dup) and a mate that is a copy by
+    sequence but aligned differently (_is_template_twin), both 'seq'."""
     k = _is_dup_oriented(a, b, p)
     if k:
         return k
     if _is_mate_twin(a, b, p) or _is_mate_twin(b, a, p):
         return "coord"
-    if a.strand == b.strand:
-        return ""
-    for x, y in ((a, b.swapped()), (a.swapped(), b)):
-        if x is None or y is None or not x.primary.mapped or not y.primary.mapped:
-            continue
-        k = _is_dup_oriented(x, y, p)
-        if k:
-            return k
+    if a.strand != b.strand:
+        for x, y in ((a, b.swapped()), (a.swapped(), b)):
+            if x is None or y is None or not x.primary.mapped or not y.primary.mapped:
+                continue
+            k = _is_dup_oriented(x, y, p)
+            if k:
+                return k
+    if _is_junk_mate_dup(a, b, p):
+        return "seq"
+    asw, bsw = a.swapped(), b.swapped()
+    for x, y in ((a, b), (a, bsw), (asw, b), (asw, bsw)):
+        if x is not None and y is not None and _is_template_twin(x, y, p):
+            return "seq"
     return ""
 
 
@@ -462,6 +472,149 @@ def _read_close(x: str, y: str, p: DedupParams) -> bool:
         if _semi_close(hp(x[k:]), hy, p.budget) or (k and _semi_close(hx, hp(y[k:]), p.budget)):
             return True
     return False
+
+
+# ---- copies of one read, judged by sequence alone (PD41048 2026-12-06: chr8:144027970-144027956,
+# chr1:12648128-12648160, chr13:40684237-40684243 -- one molecule counted as two fragments)
+_COPY_MAX_MISMATCH_PCT = 15   # an error-laden copy: up to 15% substitutions, start to start
+_COPY_MAX_GAP = 12            # plus ONE indel of up to this many bases (STR stutter of a PCR copy)
+_COPY_MIN_FLANK = 12          # compared bases required on each side of that indel
+_COPY_SHIFT_GUARD = 6         # a read matching ITSELF shifted by 1..6 (repeat, poly-G) proves nothing
+_LC_WINDOW, _LC_MAX_TRIMERS = 12, 4   # low complexity as in discovery / somatic_table
+_JUNK_INFORMATIVE_DIV = 3     # a mate with < 1/3 of its bases outside low complexity is a failed read
+
+
+def _mismatches(x: str, y: str, n: int) -> int:
+    return sum(1 for i in range(n) if x[i] != y[i])
+
+
+def _start_copy(x: str, y: str) -> bool:
+    """x and y are copies of one read and START AT THE SAME BASE (same orientation): mismatches
+    <= _COPY_MAX_MISMATCH_PCT over their common length with no shift, or one indel of
+    <= _COPY_MAX_GAP bases with >= _COPY_MIN_FLANK compared bases on each side, each side within
+    _COPY_MAX_MISMATCH_PCT on its own and the first _COPY_MIN_FLANK bases with <= 1 mismatch.
+    A second molecule starts elsewhere, so it does not match at shift 0 (unless periodic: see
+    _periodic); this is the sequence stand-in for "same outer coordinate" when the aligner
+    placed the two copies differently."""
+    n = min(len(x), len(y))
+    if n < _TWIN_MIN_READ:
+        return False
+    if _mismatches(x, y, n) * 100 <= _COPY_MAX_MISMATCH_PCT * n:
+        return True
+    f = _COPY_MIN_FLANK
+    for g in range(1, _COPY_MAX_GAP + 1):
+        for s, l in ((x, y), (y, x)):          # s carries g extra bases after its first i
+            m = min(len(s) - g, len(l))
+            if m < _TWIN_MIN_READ:
+                continue
+            pre = _mismatches(s, l, f)                                   # s[:i] vs l[:i]
+            if pre > 1:      # the shared end itself must agree: inside a repeat a read shifted by
+                continue     # whole periods looks like a stutter copy everywhere but at its end
+            suf = sum(1 for k in range(f, m) if s[k + g] != l[k])        # s[i + g:] vs l[i:]
+            i = f
+            while True:      # each side must be a copy on its own: a shifted read fails the first
+                if pre * 100 <= _COPY_MAX_MISMATCH_PCT * i and suf * 100 <= _COPY_MAX_MISMATCH_PCT * (m - i):
+                    return True
+                if i >= m - f:
+                    break
+                pre += int(s[i] != l[i])
+                suf -= int(s[i + g] != l[i])
+                i += 1
+    return False
+
+
+def _periodic(x: str) -> bool:
+    """x matches itself shifted by 1.._COPY_SHIFT_GUARD bases: a repeat or a homopolymer read,
+    where matching at shift 0 says nothing about where the read starts."""
+    for k in range(1, _COPY_SHIFT_GUARD + 1):
+        n = len(x) - k
+        if n <= 0 or _mismatches(x[k:], x, n) * 100 <= _COPY_MAX_MISMATCH_PCT * n:
+            return True
+    return False
+
+
+def _copy_of(x: str, y: str) -> bool:
+    """x and y (either orientation: a mate placed on a paralog is stored relative to that copy)
+    are copies of one read sharing an end -- see _start_copy; tried from both ends because
+    which end is the 5' one is not known for a re-placed read."""
+    if len(x) < _TWIN_MIN_READ or len(y) < _TWIN_MIN_READ or _periodic(x) or _periodic(y):
+        return False
+    for yy in (y, revcomp(y)):
+        if _start_copy(x, yy) or _start_copy(x[::-1], yy[::-1]):
+            return True
+    return False
+
+
+def _informative_bases(s: str) -> int:
+    """Bases outside low-complexity sequence (a base in any _LC_WINDOW-bp window with
+    <= _LC_MAX_TRIMERS distinct 3-mers is low complexity)."""
+    w = min(_LC_WINDOW, len(s))
+    if w < 3:
+        return 0
+    mask = [False] * len(s)
+    for st in range(len(s) - w + 1):
+        win = s[st:st + w]
+        if len({win[i:i + 3] for i in range(w - 2)}) <= _LC_MAX_TRIMERS:
+            mask[st:st + w] = [True] * w
+    return mask.count(False)
+
+
+def _junk_mate(f: Fragment) -> bool:
+    """The mate record is a failed read (poly-G read 2, homopolymer): it has no placement and
+    no sequence worth comparing, so it must not make two copies look like two molecules."""
+    m = f.mate
+    if m is None or not m.seq or m.seq == "*":
+        return False
+    s = m.seq.upper()
+    return _informative_bases(s) * _JUNK_INFORMATIVE_DIV < len(s)
+
+
+def _same_placed_read(a: Fragment, b: Fragment, p: DedupParams, exact: bool) -> bool:
+    """The primaries are one read by placement: both mapped, same contig and strand, same
+    junction (CLIP) and outer end (exactly when `exact`, else within the usual tolerance)."""
+    pa, pb = a.primary, b.primary
+    if not (pa.mapped and pb.mapped) or pa.ref != pb.ref or pa.strand != pb.strand:
+        return False
+    if pa.outer < 0 or pb.outer < 0:
+        return False
+    ja, jb = _junction_pos(a), _junction_pos(b)
+    if ja is not None and jb is not None and abs(ja - jb) > p.tol:
+        return False
+    if exact:
+        return pa.outer == pb.outer
+    otol = 2 * p.tol if (_outer_in_clip(a) and _outer_in_clip(b)) else p.tol
+    return abs(pa.outer - pb.outer) <= otol
+
+
+def _placed_reads_close(a: Fragment, b: Fragment, p: DedupParams) -> bool:
+    x, y = a.primary.seq.upper(), b.primary.seq.upper()
+    return _read_close(x, y, p) or _start_copy(x, y) or _start_copy(x[::-1], y[::-1])
+
+
+def _is_junk_mate_dup(a: Fragment, b: Fragment, p: DedupParams) -> bool:
+    """One (or both) of the mates is a failed read: the junction reads alone decide, strictly --
+    same strand, same junction, EXACTLY the same outer end and the whole read a copy. (A failed
+    read 2 is unmapped or lands anywhere at MAPQ 0, so the placement / mate-sequence tests of
+    _is_dup_oriented called byte-identical junction reads two fragments.)"""
+    if not (_junk_mate(a) or _junk_mate(b)):
+        return False
+    return _same_placed_read(a, b, p, exact=True) and _placed_reads_close(a, b, p)
+
+
+def _is_template_twin(a: Fragment, b: Fragment, p: DedupParams) -> bool:
+    """Two copies of one template whose OTHER reads were aligned differently: the primaries are
+    one read by placement, and the mates are copies of one read by sequence (_copy_of), whatever
+    their placement. Covers an error-laden copy whose junction read was placed on the insert's
+    source instead of being clipped at the site (one copy a CLIP fragment, the other a DISC
+    fragment), a mate that is unmapped in one copy only, and a mate whose 5' end was soft-clipped
+    at a stutter indel (outer off by the indel length). Called for every pairing of the two
+    templates' reads."""
+    ma, mb = a.mate, b.mate
+    if ma is None or mb is None:
+        return False
+    if not _same_placed_read(a, b, p, exact=False) or not _placed_reads_close(a, b, p):
+        return False
+    return _copy_of(ma.seq.upper(), mb.seq.upper())
 
 
 def _is_dup_oriented(a: Fragment, b: Fragment, p: DedupParams):

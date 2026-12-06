@@ -212,6 +212,134 @@ def test_supplementary_twin_needs_position_and_read_sequence():
     assert n_ind(_supp_twin(supp_flag=81)) == 2                           # primary clip: rule off
 
 
+# ---- PD41048 (2026-12-06): one molecule counted as two fragments because the two copies' OTHER
+# reads could not be compared by placement. Sequences are the real reads (insertions.reads.fa.gz).
+
+# chr8:144027970-144027956 LEFT, PD41048b_lo0090: byte-identical junction reads; read 2 of the
+# second copy is a failed (poly-G, stored poly-C) read.
+_J8 = ("GGATTAAATAATCTTTTTTTTTTTGACAGAGCGAGACTCTATCAAAAAAAAAAAGATTATTTTATCAATTGAAACTCGACCCCTTAAACC"
+       "TTACACAAAAATTAACTCAAGATGGATTAAATACTTAAATGTAAAACCCCAAACAATAAAA")
+_M8 = ("TATTTTATCAATTGAAACTCGACCCCTTAAACCTTACACAAAAATTAACTCAAGATGGATTAAATAATCTTTTTTTTTTTGACAGAGAG"
+       "AAACTCTATCAAAAAAAAAACGATTATTTTATCAATGTAAACTCGACTGTTTAAACCTTACA")
+_M8_JUNK = ("TATTTTCTCACCCGACACCCCCCCCCCCCCACCCTCCCCCACCCCCAACTCCACACCCATCCAATCCCCCCCCCCCCCTCCCCCCCCCC"
+            "CCCCCCCCCCCCACACCCACCCCCCCCCCCCCCCCCCCCCACCCCCCCCCCCCCCCCCCCCC")
+
+
+def _junk_mate_pair(junk_mapped=False, d_outer=0, mate2=_M8_JUNK):
+    loc = "chr8:144027970-144027956"
+    kw = dict(locus=loc, side="LEFT", ref="chr8", pos=144027970, strand="+", cigar="23S128M", clip_at=23, seq=_J8)
+    copy1 = [row(frag="1c5fd879e21f38bf", flag=99, outer=144027947, mref="chr8", mpos=144028004, mstrand="-", **kw),
+             row(locus=loc, side="LEFT", frag="1c5fd879e21f38bf", r12=2, role="MATE", flag=147, ref="chr8",
+                 pos=144028004, strand="-", outer=144028155, mref="chr8", mpos=144027970, mstrand="+",
+                 mapq=54, cigar="66M85S", clip_at=-1, seq=_M8)]
+    if junk_mapped:     # a failed read lands anywhere at MAPQ 0
+        m = dict(flag=145, ref="chr7", pos=86500107, strand="-", outer=86500258, mapq=0, cigar="107S44M")
+        pm = dict(flag=65, mref="chr7", mpos=86500107, mstrand="-")
+    else:
+        m = dict(flag=133, ref="*", pos=-1, strand="*", outer=-1, mapq=0, cigar="*")
+        pm = dict(flag=73, mref="*", mpos=-1, mstrand="*")
+    copy2 = [row(frag="b09b905d84c5fd81", outer=144027947 + d_outer, **pm, **kw),
+             row(locus=loc, side="LEFT", frag="b09b905d84c5fd81", r12=2, role="MATE", mref="chr8",
+                 mpos=144027970, mstrand="+", clip_at=-1, seq=mate2, **m)]
+    return copy1 + copy2
+
+
+def test_failed_mate_does_not_split_identical_junction_reads():
+    for junk_mapped in (False, True):
+        clusters, n_dup, _ = independent_clusters(collapse_fragments(_junk_mate_pair(junk_mapped)))
+        assert len(clusters) == 1 and n_dup == 1, junk_mapped
+
+
+def test_failed_mate_rule_is_strict():
+    assert n_ind(_junk_mate_pair(d_outer=2)) == 2                 # another read start: not provably a copy
+    assert n_ind(_junk_mate_pair(mate2="ACGTTGCAGGTCCATGAT" * 8)) == 2   # a real, different mate
+
+
+# chr1:12648128-12648160 LEFT, PD41048b_lo0169: read 2 of the two copies differs by an 8-bp stutter
+# in a (TTCC)n repeat next to its 5' end, so its outer end is 8 bp off (soft-clipped, not gapped).
+_J1A = ("GGATCACAAGGTCAGGAGATCAAGACCATCCTGGCTAATTTTTTGTATTTTTAGTAGAGATGGGGTTTCACCATGTTAGCCAGGATGGT"
+        "CTTGATCTCCTGACCTTGTGATCCGCCTGCCTCGGCCTCCCAAAGTGCTGGGATTGCAGGCA")
+_J1B = _J1A[:11] + "G" + _J1A[12:]
+_M1A = ("GGACTGCTTTTCTTTTAAAGGGCAAATGATGCAATATTTGTCAAGGAGTTTCAACAGCTATTTAAAATTCTGGACCTCAGATCCTTCCT"
+        "TCCTTCCTTCCTTCCTTCCTTCCTTCCTTCCTTCCTTTCTTTCCTTCTTTCCTTTTTTTTGA")
+_M1B = ("CCGCAGCCGGACTGCTTTTCTTTTAAAGGGCAAATGATGCAATATTTGTCAAGGAGTTTCAACAGCTATTTAAAATTCTGGACCTCAGA"
+        "TCCTTCCTTCCTTCCTTCCTTCCTTCCTTCCTTCCTTCCTTCCTTTCTTTCCTTTTTTTTGA")
+
+
+def _stutter_mate_pair(mate2=_M1B, d_mate=-8):
+    loc = "chr1:12648128-12648160"
+    out = []
+    for frag, j, m, mo in (("b3116bbf98441769", _J1A, _M1A, 12648419), ("d601e27ce7414add", _J1B, mate2, 12648419 + d_mate)):
+        out += [row(locus=loc, side="LEFT", frag=frag, flag=99, ref="chr1", pos=12648128, strand="+",
+                    outer=12648099, mref="chr1", mpos=mo - 151, mstrand="-", cigar="29S122M", clip_at=29, seq=j),
+                row(locus=loc, side="LEFT", frag=frag, r12=2, role="MATE", flag=147, ref="chr1", pos=mo - 151,
+                    strand="-", outer=mo, mref="chr1", mpos=12648128, mstrand="+", cigar="151M", clip_at=-1, seq=m)]
+    return out
+
+
+def test_mate_with_stutter_indel_is_the_same_mate():
+    clusters, n_dup, _ = independent_clusters(collapse_fragments(_stutter_mate_pair()))
+    assert len(clusters) == 1 and n_dup == 1
+
+
+def test_mate_8bp_off_without_matching_sequence_is_independent():
+    # a second molecule ending 8 bp away: same genome, so its read is the first one SHIFTED by 8
+    assert n_ind(_stutter_mate_pair(mate2=("ACGTTGCA" + _M1A)[:151])) == 2
+    assert n_ind(_stutter_mate_pair(mate2="ACGTTGCAGGTCCATGAT" * 8)) == 2
+
+
+# chr1:12648128-12648160 RIGHT: the second copy carries 5-6 sequencing errors per read; its junction
+# read (read 1) was placed on the insert's source (chr8) instead of being clipped at the site, so the
+# molecule is stored once as a CLIP fragment and once as a DISC fragment.
+_C1 = ("AGGTTCAAGCGATTCTCCTGCCTCAGCCTCCCGAGTAGCTGGGACTACAGGTGCGTGCCACCACGCCTGGCTAATTTTTGTATTTTTTG"
+       "TAGAGATAAAGTCTTGCTATGTTGCAAGGTTGGTCTTGAACTCCTGGGCTCAAGTGATCTTC")
+_C1_COPY = ("AGGTTCAAGCGATTCTCCTGCCTCAGCATCACGAGTAGCTGGGACTACAGGTGCGTGCCACCACGCCTGGATGATTGTTGTATTTTTTG"
+            "TAGAGATAAAGTCTTGCTATGTTGCAAGGTTGGTCTTGAGCTCCTGGGCTCAAGTGATCTTC")
+_A1 = ("GCCATGTTGCCTAGGCTGGTCTTGAACTCCTGGGCTCAAGAGATCCGCCTGCCTTGGCCTCCCAAACTGTTAGGATTACAGACATGAGC"
+       "CACTGTGCCCAGCCACTATCGCTTTTCTGTTTTTGTTTTTGAGATGGAGTCTTGCTCTGTCA")
+_A1_COPY = ("GCCATGTTGCCTAGGCTGGTCTTGAACTCCTGGGCTCAAGAGATCCGCCTGCCTTGGCCGCCCAAACTGGTAGGATTACAGGCATGAGC"
+            "CACTGTGCCTAGCCACTATCGCTTTTCTTTTTTTGTTTTTGAGATGGAGTCTTGCTCTGTCA")
+
+
+def _clip_disc_twin(disc_pos=12647856, disc_mate=_C1_COPY):
+    loc = "chr1:12648128-12648160"
+    clip = [row(locus=loc, frag="3c0da01ac4fcfeb5", flag=83, ref="chr1", pos=12648064, strand="-",
+                outer=12648215, mref="chr1", mpos=12647856, mstrand="+", cigar="96M55S", clip_at=96, seq=_C1),
+            row(locus=loc, frag="3c0da01ac4fcfeb5", r12=2, role="MATE", flag=163, ref="chr1", pos=12647856,
+                strand="+", outer=12647856, mref="chr1", mpos=12648064, mstrand="-", cigar="151M", clip_at=-1, seq=_A1)]
+    disc = [row(locus=loc, frag="cadfa6696b2afe09", r12=2, role="DISC", flag=129, ref="chr1", pos=disc_pos,
+                strand="+", outer=disc_pos, mref="chr8", mpos=52792390, mstrand="+", mapq=40, cigar="151M",
+                clip_at=-1, seq=_A1_COPY),
+            row(locus=loc, frag="cadfa6696b2afe09", r12=1, role="MATE", flag=65, ref="chr8", pos=52792390,
+                strand="+", outer=52792390, mref="chr1", mpos=disc_pos, mstrand="+", mapq=41, cigar="77S74M",
+                clip_at=-1, seq=disc_mate)]
+    return clip + disc
+
+
+def test_error_laden_copy_stored_as_disc_collapses_with_its_clip():
+    clusters, n_dup, _ = independent_clusters(collapse_fragments(_clip_disc_twin()))
+    assert len(clusters) == 1 and n_dup == 1
+    # the re-placed junction read may be stored on the other strand of the paralog
+    assert n_ind(_clip_disc_twin(disc_mate=revcomp(_C1_COPY))) == 1
+
+
+def test_disc_twin_needs_placement_and_the_junction_read():
+    assert n_ind(_clip_disc_twin(disc_pos=12647876)) == 2                       # anchor 20 bp off
+    assert n_ind(_clip_disc_twin(disc_mate="ACGTTGCAGGTCCATGAT" * 8)) == 2      # mate is another read
+    assert n_ind(_clip_disc_twin(disc_mate=_C1_COPY[9:] + "ACGTTGCAG")) == 2    # same sequence, other start
+
+
+def test_copy_by_sequence_helpers():
+    x = _A1
+    assert ev._copy_of(x, _A1_COPY) and ev._copy_of(x, revcomp(_A1_COPY))
+    assert not ev._copy_of(x, x[3:] + "ACG")                  # shifted: another molecule
+    assert not ev._copy_of("ACGT" * 40, "ACGT" * 40)          # periodic: start not demonstrated
+    assert not ev._copy_of("G" * 151, "G" * 151)
+    assert ev._copy_of(_M1A, _M1B)                            # one 8-bp indel near the shared end
+    assert not ev._start_copy(_M1A, _M1B)                     # ... which is the right-hand end
+    assert ev._informative_bases(_M8_JUNK) * 3 < len(_M8_JUNK) <= ev._informative_bases(_M8) * 3
+
+
 def test_allele_forward_orientation_of_mates():
     """reads.fa promises allele-forward sequence: a MATE stored on the same strand as its
     partner (placed on a paralog in the opposite orientation) is reverse-complemented."""

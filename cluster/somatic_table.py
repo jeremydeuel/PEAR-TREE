@@ -202,6 +202,49 @@ def informative(s):
     return low_complexity_mask(s).count(False) >= AGREE_MIN_BP
 
 
+MATE_MIN_INFORMATIVE = 3       # a mate needs >= 1/3 of its bases outside low complexity to be compared
+STUTTER_MAX_GAP = 12           # bp: one indel between two copies of a read (STR stutter of a PCR copy)
+STUTTER_FLANK = 12             # compared bases on each side of it; the first STUTTER_FLANK allow 1 mismatch
+STUTTER_MAX_MISMATCH = 0.15    # ... and each side must match this well on its own
+
+
+def real_mate(m):
+    """m is a mate worth comparing: not missing, not a failed read. `informative` alone lets a poly-G
+    read 2 through when its first bases still carry sequence (PD41048b_lo0090 chr8:144027970: 30 of
+    151 bp), and one failed mate then made byte-identical junction reads two molecules."""
+    return bool(m) and informative(m) and low_complexity_mask(m).count(False) * MATE_MIN_INFORMATIVE >= len(m)
+
+
+def stutter_copy(a, b):
+    """a and b are copies of one read that share an END and differ by one indel of <= STUTTER_MAX_GAP bp
+    (= combine `_start_copy`, from either end): a PCR copy that slipped in a repeat next to the read's
+    5' end is soft-clipped there instead of gapped, so the two copies neither share an outer coordinate
+    nor shift-match (PD41048b_lo0169 chr1:12648128, an 8-bp (TTCC)n stutter). The shared end itself must
+    agree (<= 1 mismatch in STUTTER_FLANK bp): inside a repeat, a second molecule shifted by whole
+    periods looks like a stutter copy everywhere else."""
+    f = STUTTER_FLANK
+    for x, y in ((a, b), (a[::-1], b[::-1])):
+        for g in range(1, STUTTER_MAX_GAP + 1):
+            for s, l in ((x, y), (y, x)):              # s carries g extra bases after its first i
+                m = min(len(s) - g, len(l))
+                if m < 50:
+                    continue
+                pre = sum(1 for k in range(f) if s[k] != l[k])
+                if pre > 1:
+                    continue
+                suf = sum(1 for k in range(f, m) if s[k + g] != l[k])
+                i = f
+                while True:
+                    if pre <= STUTTER_MAX_MISMATCH * i and suf <= STUTTER_MAX_MISMATCH * (m - i):
+                        return True
+                    if i >= m - f:
+                        break
+                    pre += s[i] != l[i]
+                    suf -= s[i + g] != l[i]
+                    i += 1
+    return False
+
+
 def same_molecule(ri, rj):
     """rows (kind, frag, read_seq, mate_seq) of one colony at one end are PCR copies of one molecule:
       * read ~ read and mate ~ mate (a mate missing on either side is unknown, not evidence of a second
@@ -213,9 +256,9 @@ def same_molecule(ri, rj):
     (ai, mi), (aj, mj) = ri[2:4], rj[2:4]
     # a mate without real sequence (poly-G of a failed read 2, a poly-A run) matches every other such
     # mate: it is unknown, like a missing one
-    mi, mj = (m if m and informative(m) else "" for m in (mi, mj))
+    mi, mj = (m if real_mate(m) else "" for m in (mi, mj))
     if mi and mj:
-        if shift_match(mi, mj) and same_read(ai, aj):
+        if (shift_match(mi, mj) or stutter_copy(mi, mj)) and same_read(ai, aj):
             return True
         return (shift_match(ai, mj) and same_read(mi, aj)) or (shift_match(mi, aj) and same_read(ai, mj))
     return shift_match(ai, aj)

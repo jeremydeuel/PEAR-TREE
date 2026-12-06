@@ -50,6 +50,41 @@ class JunctionFragments(unittest.TestCase):
         loc = "chr6:98497538-98497543"
         self.assertEqual(junction_support(r, {(loc, "L"): "a" * 45 + TAIL}, loc)["c1"][0], 2)
 
+    def test_failed_mate_is_unknown_not_a_second_molecule(self):
+        # PD41048b_lo0090 chr8:144027970-144027956 LEFT: byte-identical junction reads; read 2 of one copy
+        # is poly-G but still has 30 bp of real sequence at its start
+        junction = ("GGATTAAATAATCTTTTTTTTTTTGACAGAGCGAGACTCTATCAAAAAAAAAAAGATTATTTTATCAATTGAAACTCGACCCCTTAAACCTTACAC"
+                    "AAAAATTAACTCAAGATGGATTAAATACTTAAATGTAAAACCCCAAACAATAAAA")
+        mate = ("TATTTTATCAATTGAAACTCGACCCCTTAAACCTTACACAAAAATTAACTCAAGATGGATTAAATAATCTTTTTTTTTTTGACAGAGAGAAACTCT"
+                "ATCAAAAAAAAAACGATTATTTTATCAATGTAAACTCGACTGTTTAAACCTTACA")
+        junk = ("TATTTTCTCACCCGACACCCCCCCCCCCCCACCCTCCCCCACCCCCAACTCCACACCCATCCAATCCCCCCCCCCCCCTCCCCCCCCCCCCCCCCC"
+                "CCCCCACACCCACCCCCCCCCCCCCCCCCCCCCACCCCCCCCCCCCCCCCCCCCC")
+        loc = "chr8:144027970-144027956"
+        cons = {(loc, "L"): junction[:23].lower() + junction[23:]}
+        r = reads(("CLIP", "f1", junction, mate), ("CLIP", "f2", junction, junk))
+        self.assertEqual(junction_support(r, cons, loc)["c1"][0], 1)
+        other = junction[:23] + junction[30:] + "ACGTTGC"            # a junction read starting 7 bp further in
+        r = reads(("CLIP", "f1", junction, mate), ("CLIP", "f2", other, junk))
+        self.assertEqual(junction_support(r, cons, loc)["c1"][0], 2)
+
+    def test_mate_with_stutter_indel_is_the_same_mate(self):
+        # PD41048b_lo0169 chr1:12648128-12648160 LEFT: read 2 of the two copies differs by an 8-bp (TTCC)n
+        # stutter next to its 5' end (right-hand end here); the junction reads differ by one base
+        junction = ("GGATCACAAGGTCAGGAGATCAAGACCATCCTGGCTAATTTTTTGTATTTTTAGTAGAGATGGGGTTTCACCATGTTAGCCAGGATGGTCTTGATC"
+                    "TCCTGACCTTGTGATCCGCCTGCCTCGGCCTCCCAAAGTGCTGGGATTGCAGGCA")
+        m1 = ("GGACTGCTTTTCTTTTAAAGGGCAAATGATGCAATATTTGTCAAGGAGTTTCAACAGCTATTTAAAATTCTGGACCTCAGATCCTTCCTTCCTTCCTT"
+              "CCTTCCTTCCTTCCTTCCTTCCTTTCTTTCCTTCTTTCCTTTTTTTTGA")
+        m2 = ("CCGCAGCCGGACTGCTTTTCTTTTAAAGGGCAAATGATGCAATATTTGTCAAGGAGTTTCAACAGCTATTTAAAATTCTGGACCTCAGATCCTTCCTT"
+              "CCTTCCTTCCTTCCTTCCTTCCTTCCTTCCTTCCTTTCTTTCCTTTTTTTTGA")
+        loc = "chr1:12648128-12648160"
+        cons = {(loc, "L"): junction[:29].lower() + junction[29:]}
+        copy = junction[:11] + "G" + junction[12:]
+        r = reads(("CLIP", "f1", junction, m1), ("CLIP", "f2", copy, m2))
+        self.assertEqual(junction_support(r, cons, loc)["c1"][0], 1)
+        shifted = ("ACGTTGCA" + m1)[:151]                            # a second molecule ending 8 bp away
+        r = reads(("CLIP", "f1", junction, m1), ("CLIP", "f2", copy, shifted))
+        self.assertEqual(junction_support(r, cons, loc)["c1"][0], 2)
+
     def test_reason_and_cap(self):
         r = reads(("CLIP", "f1", JUNCTION, ANCHOR), ("DISC", "f2", ANCHOR, JUNCTION_COPY))
         r += [("RIGHT", "CLIP", "c1", f"r{i}", "1", "ACGT" * 10 + "TTAGCA"[i:] + "GATTACA" * 8) for i in range(2)]

@@ -3,8 +3,10 @@
 //! Mirrors `Fragment`, `collapse_fragments`, `DedupParams`, `_hp_compress_cut`, `_raw_cut`,
 //! `_semi_close`, `_prefix_close`, `_seq_close_from_start`, `_has_long_run`, `_seq_close`,
 //! `_junction_pos`, `_dup_seqs`, `_clip_shift`, `_outer_in_clip`, `_mate_unreliable`, `_is_dup`,
-//! `_is_dup_oriented`, `_identical`, `independent_clusters` of
-//! src/combine_insertions_evidence.py:178-519. SPEC.md §4.2.
+//! `_is_dup_oriented`, `_identical`, `independent_clusters` and the sequence-only copy rules
+//! (`_start_copy`, `_periodic`, `_copy_of`, `_informative_bases`, `_junk_mate`,
+//! `_same_placed_read`, `_placed_reads_close`, `_is_junk_mate_dup`, `_is_template_twin`) of
+//! src/combine_insertions_evidence.py. SPEC.md §4.2.
 //!
 //! NOT a gate: the clusters decide the consensus vote weights (1/|cluster|), the consensus depth
 //! unit (cluster id = `group`) and the reported `n_independent` / `supported` columns, all of which
@@ -310,20 +312,90 @@ impl<'a> Dd<'a> {
         if self.mate_twin(a, b, s) || self.mate_twin(b, a, s) {
             return "coord";
         }
-        if self.strand(a) == self.strand(b) {
-            return "";
-        }
-        for (x, y) in [(Some(a), b.swapped()), (a.swapped(), Some(b))] {
-            let (Some(x), Some(y)) = (x, y) else { continue };
-            if !self.info[x.pr].mapped || !self.info[y.pr].mapped {
-                continue;
+        if self.strand(a) != self.strand(b) {
+            for (x, y) in [(Some(a), b.swapped()), (a.swapped(), Some(b))] {
+                let (Some(x), Some(y)) = (x, y) else { continue };
+                if !self.info[x.pr].mapped || !self.info[y.pr].mapped {
+                    continue;
+                }
+                let k = self.is_dup_oriented(x, y, s);
+                if !k.is_empty() {
+                    return k;
+                }
             }
-            let k = self.is_dup_oriented(x, y, s);
-            if !k.is_empty() {
-                return k;
+        }
+        if self.is_junk_mate_dup(a, b, s) {
+            return "seq";
+        }
+        let (asw, bsw) = (a.swapped(), b.swapped());
+        for (x, y) in [(Some(a), Some(b)), (Some(a), bsw), (asw, Some(b)), (asw, bsw)] {
+            let (Some(x), Some(y)) = (x, y) else { continue };
+            if self.is_template_twin(x, y, s) {
+                return "seq";
             }
         }
         ""
+    }
+
+    /// `_junk_mate(f)`: the mate record is a failed read (poly-G read 2, homopolymer).
+    fn junk_mate(&self, v: V) -> bool {
+        let Some(m) = v.mate else { return false };
+        let raw = &self.rows[m].seq;
+        if raw.is_empty() || &**raw == b"*" {
+            return false;
+        }
+        let s = &self.info[m].seq_up;
+        informative_bases(s) * JUNK_INFORMATIVE_DIV < s.len()
+    }
+
+    /// `_same_placed_read(a, b, p, exact)`: the primaries are one read by placement.
+    fn same_placed_read(&self, a: V, b: V, exact: bool) -> bool {
+        let (pa, pb) = (&self.rows[a.pr], &self.rows[b.pr]);
+        if !(self.info[a.pr].mapped && self.info[b.pr].mapped) || pa.ref_ != pb.ref_ || pa.strand != pb.strand {
+            return false;
+        }
+        if pa.outer < 0 || pb.outer < 0 {
+            return false;
+        }
+        if let (Some(ja), Some(jb)) = (self.junction_pos(a), self.junction_pos(b)) {
+            if (ja - jb).abs() > self.p.tol {
+                return false;
+            }
+        }
+        if exact {
+            return pa.outer == pb.outer;
+        }
+        let otol = if self.outer_in_clip(a) && self.outer_in_clip(b) { 2 * self.p.tol } else { self.p.tol };
+        (pa.outer - pb.outer).abs() <= otol
+    }
+
+    /// `_placed_reads_close(a, b, p)`
+    fn placed_reads_close(&self, a: V, b: V, s: &mut Scratch) -> bool {
+        let (x, y) = (&self.info[a.pr].seq_up, &self.info[b.pr].seq_up);
+        if read_close(x, y, self.p, s) || start_copy(x, y) {
+            return true;
+        }
+        let (rx, ry): (Vec<u8>, Vec<u8>) = (x.iter().rev().copied().collect(), y.iter().rev().copied().collect());
+        start_copy(&rx, &ry)
+    }
+
+    /// `_is_junk_mate_dup(a, b, p)`: a failed mate on either side -- the junction reads alone
+    /// decide, strictly (same strand, junction, EXACTLY the same outer end, whole read a copy).
+    fn is_junk_mate_dup(&self, a: V, b: V, s: &mut Scratch) -> bool {
+        if !(self.junk_mate(a) || self.junk_mate(b)) {
+            return false;
+        }
+        self.same_placed_read(a, b, true) && self.placed_reads_close(a, b, s)
+    }
+
+    /// `_is_template_twin(a, b, p)`: the primaries are one read by placement and the mates are
+    /// copies of one read by sequence, whatever their placement.
+    fn is_template_twin(&self, a: V, b: V, s: &mut Scratch) -> bool {
+        let (Some(ma), Some(mb)) = (a.mate, b.mate) else { return false };
+        if !self.same_placed_read(a, b, false) || !self.placed_reads_close(a, b, s) {
+            return false;
+        }
+        copy_of(&self.info[ma].seq_up, &self.info[mb].seq_up)
     }
 
     /// `_is_mate_twin(a, b, p)`: a's evidence read is a SUPPLEMENTARY clip record and b's
@@ -602,6 +674,127 @@ fn read_close(x: &[u8], y: &[u8], p: &DedupParams, s: &mut Scratch) -> bool {
     ok
 }
 
+// ---- copies of one read, judged by sequence alone (python `_start_copy` .. `_informative_bases`;
+// PD41048 2026-12-06: one molecule counted as two fragments)
+
+/// python `_COPY_MAX_MISMATCH_PCT`: an error-laden copy, up to 15% substitutions start to start
+const COPY_MAX_MISMATCH_PCT: usize = 15;
+/// python `_COPY_MAX_GAP`: plus ONE indel of up to this many bases (STR stutter of a PCR copy)
+const COPY_MAX_GAP: usize = 12;
+/// python `_COPY_MIN_FLANK`: compared bases required on each side of that indel
+const COPY_MIN_FLANK: usize = 12;
+/// python `_COPY_SHIFT_GUARD`: a read matching ITSELF shifted by 1..6 proves nothing
+const COPY_SHIFT_GUARD: usize = 6;
+/// python `_LC_WINDOW`, `_LC_MAX_TRIMERS`
+const LC_WINDOW: usize = 12;
+const LC_MAX_TRIMERS: usize = 4;
+/// python `_JUNK_INFORMATIVE_DIV`
+const JUNK_INFORMATIVE_DIV: usize = 3;
+
+fn mismatches(x: &[u8], y: &[u8], n: usize) -> usize {
+    (0..n).filter(|&i| x[i] != y[i]).count()
+}
+
+/// `_start_copy(x, y)`: copies of one read that START AT THE SAME BASE -- mismatches within
+/// COPY_MAX_MISMATCH_PCT at shift 0, or the same with one indel (each side within the percentage
+/// on its own, the first COPY_MIN_FLANK bases with <= 1 mismatch).
+fn start_copy(x: &[u8], y: &[u8]) -> bool {
+    let n = x.len().min(y.len());
+    if n < TWIN_MIN_READ {
+        return false;
+    }
+    if mismatches(x, y, n) * 100 <= COPY_MAX_MISMATCH_PCT * n {
+        return true;
+    }
+    let f = COPY_MIN_FLANK;
+    for g in 1..=COPY_MAX_GAP {
+        for (s, l) in [(x, y), (y, x)] {
+            // s carries g extra bases after its first i
+            if s.len() < g {
+                continue;
+            }
+            let m = (s.len() - g).min(l.len());
+            if m < TWIN_MIN_READ {
+                continue;
+            }
+            let mut pre = mismatches(s, l, f);
+            if pre > 1 {
+                continue;
+            }
+            let mut suf = (f..m).filter(|&k| s[k + g] != l[k]).count();
+            let mut i = f;
+            loop {
+                if pre * 100 <= COPY_MAX_MISMATCH_PCT * i && suf * 100 <= COPY_MAX_MISMATCH_PCT * (m - i) {
+                    return true;
+                }
+                if i >= m - f {
+                    break;
+                }
+                pre += (s[i] != l[i]) as usize;
+                suf -= (s[i + g] != l[i]) as usize;
+                i += 1;
+            }
+        }
+    }
+    false
+}
+
+/// `_periodic(x)`: x matches itself shifted by 1..COPY_SHIFT_GUARD bases.
+fn periodic(x: &[u8]) -> bool {
+    for k in 1..=COPY_SHIFT_GUARD {
+        if x.len() <= k {
+            return true;
+        }
+        let n = x.len() - k;
+        if mismatches(&x[k..], x, n) * 100 <= COPY_MAX_MISMATCH_PCT * n {
+            return true;
+        }
+    }
+    false
+}
+
+/// `_copy_of(x, y)`: copies of one read sharing an end, in either orientation.
+fn copy_of(x: &[u8], y: &[u8]) -> bool {
+    if x.len() < TWIN_MIN_READ || y.len() < TWIN_MIN_READ || periodic(x) || periodic(y) {
+        return false;
+    }
+    let rx: Vec<u8> = x.iter().rev().copied().collect();
+    for yy in [y.to_vec(), revcomp(y)] {
+        if start_copy(x, &yy) {
+            return true;
+        }
+        let ry: Vec<u8> = yy.iter().rev().copied().collect();
+        if start_copy(&rx, &ry) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `_informative_bases(s)`: bases outside low-complexity sequence (a base in any LC_WINDOW-bp
+/// window with <= LC_MAX_TRIMERS distinct 3-mers is low complexity).
+fn informative_bases(s: &[u8]) -> usize {
+    let w = LC_WINDOW.min(s.len());
+    if w < 3 {
+        return 0;
+    }
+    let mut mask = vec![false; s.len()];
+    let mut seen: Vec<&[u8]> = Vec::with_capacity(w);
+    for st in 0..=s.len() - w {
+        seen.clear();
+        for i in 0..w - 2 {
+            let t = &s[st + i..st + i + 3];
+            if !seen.contains(&t) {
+                seen.push(t);
+            }
+        }
+        if seen.len() <= LC_MAX_TRIMERS {
+            mask[st..st + w].iter_mut().for_each(|m| *m = true);
+        }
+    }
+    mask.iter().filter(|&&m| !m).count()
+}
+
 /// `_prefix_close(a, b, p)`.
 fn prefix_close(a: &[u8], b: &[u8], p: &DedupParams, s: &mut Scratch) -> bool {
     hp_compress_cut(a, p.polya_min, &mut s.ha);
@@ -744,6 +937,54 @@ mod tests {
         assert_eq!(n_ind(2129, &mate, 46537320), 2, "DISC 18 bp off the mate");
         assert_eq!(n_ind(2129, &other, 46537302), 2, "mate is another read");
         assert_eq!(n_ind(81, &mate, 46537302), 2, "primary clip: rule off");
+    }
+
+    /// PD41048 (2026-12-06): failed mate, stutter mate, CLIP + error-laden DISC copy, and their
+    /// negative controls -- python's counts (testdata/copies/regen_cases.py).
+    #[test]
+    fn sequence_only_copies_match_python() {
+        let txt = include_str!("testdata/copies/cases.tsv");
+        let mut lines = txt.lines();
+        let head = lines.next().unwrap().splitn(3, '\t').nth(2).unwrap();
+        let h = crate::evidence::row::SidecarHeader::parse(head).unwrap();
+        let p = DedupParams { tol: 5, max_edit: 3, max_edit_frac: 0.02, polya_min: 8, mate_min_mapq: 20 };
+        let mut cases: Vec<(&str, usize, Vec<&str>)> = Vec::new();
+        for l in lines {
+            let mut it = l.splitn(3, '\t');
+            let (name, n, row) = (it.next().unwrap(), it.next().unwrap().parse().unwrap(), it.next().unwrap());
+            match cases.last_mut() {
+                Some(c) if c.0 == name => c.2.push(row),
+                _ => cases.push((name, n, vec![row])),
+            }
+        }
+        assert_eq!(cases.len(), 12);
+        let (mut one, mut two) = (0, 0);
+        for (name, want, lines) in cases {
+            let contigs = Interner::new();
+            let rows: Vec<EvidenceRow> = lines.iter().map(|l| EvidenceRow::parse(l, &h, 0, &contigs).unwrap().unwrap()).collect();
+            let files = vec![crate::model::InputFile::new("S1.txt.gz")];
+            let frags = collapse_fragments(&rows, &files);
+            assert_eq!(independent_clusters(&frags, &rows, &p, &contigs).clusters.len(), want, "{name}");
+            if want == 1 { one += 1 } else { two += 1 }
+        }
+        assert_eq!((one, two), (5, 7));
+    }
+
+    #[test]
+    fn copy_helpers() {
+        let x = b"GCCATGTTGCCTAGGCTGGTCTTGAACTCCTGGGCTCAAGAGATCCGCCTGCCTTGGCCTCCCAAACTGTTAGGATTACAGACATGAGC";
+        let mut y = x.to_vec();
+        for i in [5, 20, 33, 47, 60, 71, 80] {
+            y[i] = if y[i] == b'A' { b'C' } else { b'A' };
+        }
+        assert!(copy_of(x, &y) && copy_of(x, &revcomp(&y)));
+        let mut shifted = x[3..].to_vec();
+        shifted.extend_from_slice(b"ACG");
+        assert!(!copy_of(x, &shifted), "another start");
+        assert!(!copy_of(&b"ACGT".repeat(40), &b"ACGT".repeat(40)), "periodic");
+        assert!(periodic(&[b'G'; 151]) && !periodic(x));
+        assert_eq!(informative_bases(&[b'C'; 100]), 0);
+        assert_eq!(informative_bases(x), x.len());
     }
 
     #[test]

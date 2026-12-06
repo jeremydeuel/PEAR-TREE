@@ -271,6 +271,26 @@ pool when combine merged them):
 7. SHORT reference test is indel-aware (edlib infix of the overhang in a reference window): a
    slipped homopolymer shows up as a deletion in an unclipped SHORT read and fooled the
    per-position test (157 SHORT-only junctions before, 18 after, in the E2E).
+8. Sequence-only copy rules (PD41048, 2026-12-06: chr8:144027970-144027956, chr1:12648128-12648160,
+   chr13:40684237-40684243 — one molecule counted as two fragments because the copies' OTHER reads
+   could not be compared by placement). Tried after rule 2 and its refinements, both `n_dup_seq`:
+   * failed mate (`_is_junk_mate_dup`): a mate record with < 1/3 of its bases outside low-complexity
+     sequence (poly-G read 2) is neither a placement nor a sequence. The junction reads alone
+     decide, strictly: same strand and junction, EXACTLY the same `outer`, whole read a copy.
+   * template twin (`_is_template_twin`): the primaries are one read by placement (rule 2's strand /
+     junction / `outer` test) and the mates are copies of one read BY SEQUENCE (`_copy_of`),
+     wherever they were aligned. Tried for all four pairings of the two templates' reads. Covers an
+     error-laden copy whose junction read was placed on the insert's source instead of being clipped
+     (one copy a CLIP fragment, the other a DISC fragment), a mate unmapped in one copy only (was
+     "exactly one mate placed → independent"), and a mate soft-clipped at a stutter indel.
+   `_copy_of` = the two reads share an END (either orientation): ≤ 15 % mismatches at shift 0, or
+   one indel ≤ 12 bp with ≥ 12 compared bases on each side, each side ≤ 15 % on its own and the first
+   12 bases with ≤ 1 mismatch (inside a repeat a second molecule shifted by whole periods looks like
+   a stutter copy everywhere but at its end). A read matching itself shifted by 1–6 bp (repeat,
+   homopolymer) never qualifies. Thresholds are constants, not config keys. Not re-scored against
+   the E2E qname truth (work dir gone); on the 43-junction parity fixture it adds one merge (a
+   jittered copy whose mate was unmapped in one copy, byte-identical mate sequence).
+   `cluster/somatic_table.py` `same_molecule` got the same two notions (`real_mate`, `stutter_copy`).
 
 ### Combine-level slippage / far-pair / fuzzy-merge filters (E2E problems #1, #3)
 
