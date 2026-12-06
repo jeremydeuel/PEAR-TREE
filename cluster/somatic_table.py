@@ -809,6 +809,17 @@ def foldback_ends(loc, cons, evid, genome):
     return out
 
 
+def foldback_reason(fb):
+    """foldback_ends() result -> (hard-rule violation, tier_note flag); one of them is ''"""
+    if len(fb) == 2:
+        return (f"fold-back: both clips begin with an inverted copy of the flank "
+                f"(L{fb['L']}/R{fb['R']} bp within +-{FOLDBACK_WINDOW} bp of the junction), nothing inserted", "")
+    if fb:
+        (side, n), = fb.items()
+        return "", f"flag: {side} clip begins with a {n}-bp inverted copy of the flank (possible fold-back, not capped)"
+    return "", ""
+
+
 def local_rearrangement(loc, cons, evid, genome, polya=0.0, min_frag=0):
     """'' unless the whole 'insert' is nearby reference -> the reason. Every non-homopolymer piece
     >= LR_PIECE_MIN bp of both clips places gaplessly within +-LR_WINDOW bp of the site, at most LR_MAX_MM
@@ -1329,15 +1340,11 @@ def main():
                 violations.append(f"both clips <= {SHORT_CLIP_BP} bp (L{ln}/R{rn}) and no mate with sequence "
                                   f"off the local reference (+-{a.local_window} bp)")
         if genome is not None:
-            fb = foldback_ends(loc, cons, evid, genome)
-            if len(fb) == 2:
-                violations.append(f"fold-back: both clips begin with an inverted copy of the flank "
-                                  f"(L{fb['L']}/R{fb['R']} bp within +-{FOLDBACK_WINDOW} bp of the junction), "
-                                  f"nothing inserted")
-            elif fb:
-                (fs, fn), = fb.items()
-                notes.append(f"flag: {fs} clip begins with a {fn}-bp inverted copy of the flank "
-                             f"(possible fold-back, not capped)")
+            fb_violation, fb_flag = foldback_reason(foldback_ends(loc, cons, evid, genome))
+            if fb_violation:
+                violations.append(fb_violation)
+            elif fb_flag:
+                notes.append(fb_flag)
         if genome is not None:
             mf = re.search(r"L(\d+)/R(\d+)", support or "")
             lr = local_rearrangement(loc, cons, evid, genome, fnum(an.get("polya_len"), 0),
