@@ -1,6 +1,6 @@
 // ptreview — command-line front end of the native review app (import / dump / reclassify / export).
 //
-//   ptreview import <runDir> <out.peartree> [--no-genome-map] [--threads N] [--rte-library DIR] [--no-legacy-reviews]
+//   ptreview import <runDir|U.review.zip> <out.peartree> [--no-genome-map] [--threads N] [--rte-library DIR] [--no-legacy-reviews]
 //   ptreview info <doc>
 //   ptreview dump locus|reconstruct|tree|loci|evidence <doc> [id]   (no id: all loci) [--verdicts TP,pending,unsure,FP] [--pretty]
 //   ptreview reclassify <doc> [--force]
@@ -20,7 +20,8 @@ func fail(_ msg: String, code: Int32 = 1) -> Never {
 
 let usage = """
 usage:
-  ptreview import <runDir> <out.peartree> [--no-genome-map] [--threads N] [--rte-library DIR] [--no-legacy-reviews] [--tree FILE]
+  ptreview import <runDir|U.review.zip> <out.peartree> [--no-genome-map] [--threads N] [--rte-library DIR] [--no-legacy-reviews] [--tree FILE]
+      (a .review.zip from cluster/review_bundle.sh is unpacked to a temp folder; its bundled tree is used unless --tree)
   ptreview attach-tree <doc> <tree> | detach-tree <doc>
   ptreview info <doc>
   ptreview dump locus|reconstruct|tree|loci|evidence <doc> [id]   (no id: all loci) [--verdicts TP,pending,unsure,FP] [--pretty]
@@ -93,15 +94,21 @@ case "import":
     let threads = option("--threads").map { Int($0) ?? 0 }
     let treeFile = option("--tree").map { URL(fileURLWithPath: $0) }
     let lib = option("--rte-library").map { URL(fileURLWithPath: $0) } ?? defaultRteLibrary()
-    guard args.count == 2 else { fail("import needs <runDir> <out.peartree>\n\(usage)") }
+    guard args.count == 2 else { fail("import needs <runDir|U.review.zip> <out.peartree>\n\(usage)") }
     var opts = ImportOptions(rteLibrary: lib, genomeMap: !noMap, importLegacyReviews: !noLegacy)
     if let threads, threads > 0 { opts.threads = threads }
-    opts.treeFile = treeFile
-    let pipe = ImportPipeline(runDir: URL(fileURLWithPath: args[0]), output: URL(fileURLWithPath: args[1]), options: opts)
+    let source: RunSource
+    do { source = try RunSource(URL(fileURLWithPath: args[0]), unzip: opts.refs.unzip) } catch { fail("\(error)") }
+    func failImport(_ m: String, code: Int32 = 1) -> Never { source.cleanup(); fail(m, code: code) }
+    opts.treeFile = treeFile ?? source.bundledTree
+    if source.isBundle {
+        FileHandle.standardError.write(Data("bundle: \(source.runDir.lastPathComponent), tree \(opts.treeFile?.lastPathComponent ?? "none")\n".utf8))
+    }
+    let pipe = ImportPipeline(runDir: source.runDir, output: URL(fileURLWithPath: args[1]), options: opts)
     let pre = pipe.preflight()
     if !pre.isEmpty {
         for p in pre { FileHandle.standardError.write(Data("preflight: \(p)\n".utf8)) }
-        fail("preflight failed")
+        failImport("preflight failed")
     }
     // SIGINT -> cancel (partial output removed)
     signal(SIGINT, SIG_IGN)
@@ -113,9 +120,11 @@ case "import":
     let phaseLog = PhaseLog()
     do {
         try pipe.run(progress: { p in phaseLog.log(p) }, isCancelled: { cancelFlag.value })
+        try source.stamp(document: URL(fileURLWithPath: args[1]), usedTree: opts.treeFile)
     } catch is ImportCancelled {
-        fail("cancelled (no output written)", code: 130)
-    } catch { fail("import failed: \(error)") }
+        failImport("cancelled (no output written)", code: 130)
+    } catch { failImport("import failed: \(error)") }
+    source.cleanup()
     var report: [String: JSONValue] = [
         "output": .string(args[1]), "seconds": .number((Date().timeIntervalSince(t0) * 100).rounded() / 100),
         "minimap2_invocations": .number(Double(pipe.minimap2Invocations)),
