@@ -97,7 +97,7 @@ public enum Reconstructor {
 
         // reads (_reads)
         let keep: Set<String> = ["CLIP", "DISC", "MATE", "POLYA", "SPAN"]
-        var rows = raw.reads.filter { keep.contains($0.role) && !$0.seq.isEmpty }
+        var rows = uniquePhysicalReads(raw.reads.filter { keep.contains($0.role) && !$0.seq.isEmpty })
         if rows.count > MAX_READS {
             rows = Array(stableSorted(rows, by: { r in
                 Pair(r.role != "CLIP" && r.role != "MATE" ? 1 : 0, r.sample)
@@ -430,20 +430,48 @@ public enum Reconstructor {
         return (f.map(lowerByte), s)
     }
 
-    /// _pairs without the genome placement of off-model mates (returned as (pair index, query)).
+    /// One record per physical read. reads.fa.gz lists a fragment once per junction it supports, so a short insert
+    /// whose two reads cross the R and the L junction appears twice (L: CLIP r2 + MATE r1, R: CLIP r1 + MATE r2) and
+    /// would be drawn and counted twice. Key = sample + fragment + read 1/2 (only when r12 is 1 or 2); the record with
+    /// the strongest role is kept (CLIP > POLYA > DISC > SPAN > MATE), at its own position.
+    static func uniquePhysicalReads(_ rows: [ReconstructionRead]) -> [ReconstructionRead] {
+        let rank: [String: Int] = ["CLIP": 0, "POLYA": 1, "DISC": 2, "SPAN": 3, "MATE": 4]
+        var best: [String: Int] = [:]
+        var keepIdx = Set<Int>()
+        for (i, r) in rows.enumerated() {
+            let n: Int?
+            switch r.r12 { case .number(let d): n = Int(d); case .string(let t): n = Int(t); default: n = nil }
+            guard let n, n == 1 || n == 2 else { keepIdx.insert(i); continue }
+            let k = r.sample + "\u{1}" + r.frag + "\u{1}" + String(n)
+            if let j = best[k] {
+                if (rank[r.role] ?? 9) < (rank[rows[j].role] ?? 9) { keepIdx.remove(j); keepIdx.insert(i); best[k] = i }
+            } else { best[k] = i; keepIdx.insert(i) }
+        }
+        return keepIdx.count == rows.count ? rows : rows.indices.filter { keepIdx.contains($0) }.map { rows[$0] }
+    }
+
+    /// _pairs without the genome placement of off-model mates (returned as (pair index, query)). One pair per
+    /// fragment (sample + frag): the first junction read (CLIP / POLYA / DISC) is the anchor, the fragment's other read
+    /// (any role, either side) its mate, so a fragment spanning both junctions is one pair.
     static func makePairs(_ reads: [ReconRead], _ ent: ConsEntry?, siteContig: String)
         -> ([ReconPair], [(Int, GenomeQuery)]) {
-        func k3(_ r: ReconRead) -> String { r.side + "\u{1}" + r.sample + "\u{1}" + r.frag }
-        var mates: [String: ReconRead] = [:]
-        for r in reads where r.role == "MATE" { mates[k3(r)] = r }
+        func fk(_ r: ReconRead) -> String { r.sample + "\u{1}" + r.frag }
+        var byFrag: [String: [ReconRead]] = [:]
+        for r in reads { byFrag[fk(r), default: []].append(r) }
+        func partner(_ r: ReconRead) -> ReconRead? {
+            // r12 1/2 known: the other read; unknown (not 1/2): any other record of the fragment, as before
+            let known: Bool = { if case .number(let d) = r.r12 { return d == 1 || d == 2 }; return false }()
+            let others = (byFrag[fk(r)] ?? []).filter { $0.i != r.i && (!known || $0.r12 != r.r12) }
+            return others.first(where: { $0.role == "MATE" }) ?? others.first
+        }
         var out: [ReconPair] = []
         var queries: [(Int, GenomeQuery)] = []
         var seen = Set<String>()
         func good(_ p: ReadPlacement?, _ n: Int) -> Bool { p.map { Double($0.qEnd - $0.qStart) >= 0.7 * Double(n) } ?? false }
         for r in reads {
             guard r.role == "DISC" || r.role == "CLIP" || r.role == "POLYA" else { continue }
-            let key = r.role + "\u{1}" + k3(r)
-            guard let m = mates[k3(r)], !seen.contains(key) else { continue }
+            let key = fk(r)
+            guard !seen.contains(key), let m = partner(r) else { continue }
             seen.insert(key)
             let a = r.place, b = m.place
             var row = ReconPair(anchor: r.i, mate: m.i, kind: r.role == "DISC" ? "discordant" : "clip", side: r.side,

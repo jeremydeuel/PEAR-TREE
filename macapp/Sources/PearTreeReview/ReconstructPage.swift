@@ -122,8 +122,11 @@ final class StructurePainter: Painter {
     let R: Reconstruction
     let m: ReconModel
     let x: XScale
+    /// The element model is drawn 3′ (left) -> 5′ (right) when that untangles the ribbons (see `shouldFlip`).
+    let flip: Bool
     init(_ R: Reconstruction, model m: ReconModel, width W: CGFloat) {
         self.R = R; self.m = m; x = XScale(m, width: W)
+        flip = Self.shouldFlip(R, x)
         super.init()
         size = CGSize(width: W, height: R.element != nil ? 182 : 70)
         let yS: CGFloat = 26, hS: CGFloat = 18, yC: CGFloat = 118, hC: CGFloat = 12
@@ -138,16 +141,17 @@ final class StructurePainter: Painter {
                         copy: sg.seq.map { [("Copy segment sequence", $0)] })
         }
         if let el = R.element {
-            func cx(_ c: Int) -> CGFloat { x.left + CGFloat(c) / CGFloat(max(1, el.len)) * (x.right - x.left) }
-            regions.add(CGRect(x: cx(0), y: yC, width: cx(el.len) - cx(0), height: hC), tip: "\(el.name) consensus 1-\(el.len), sense 5′→3′")
+            let cx = consX(el.len)
+            regions.add(CGRect(x: x.left, y: yC, width: x.right - x.left, height: hC),
+                        tip: "\(el.name) consensus 1-\(el.len), " + (flip ? "drawn reversed: 3′ left → 5′ right (untangles the ribbons)" : "sense 5′→3′"))
             for lm in el.landmarks where !ElementSchematicPainter.isMinor(lm.name) {
-                let x0 = cx(lm.start), x1 = max(cx(lm.end), x0 + 1)
+                let x0 = min(cx(lm.start), cx(lm.end)), x1 = max(max(cx(lm.start), cx(lm.end)), x0 + 1)
                 regions.add(CGRect(x: x0, y: yC, width: x1 - x0, height: hC), tip: "\(lm.name) \(lm.start + 1)-\(lm.end)")
             }
             for e in R.events ?? [] where e.cons != nil && ["deletion", "duplication", "inversion", "rearrangement"].contains(e.type) {
                 let c = e.cons!
                 guard c.count == 2 else { continue }
-                let x0 = cx(c[0]), x1 = max(cx(c[1]), x0 + 2)
+                let x0 = min(cx(c[0]), cx(c[1])), x1 = max(max(cx(c[0]), cx(c[1])), x0 + 2)
                 regions.add(CGRect(x: x0, y: yC + hC + 18, width: x1 - x0, height: 5), tip: e.text)
             }
         }
@@ -179,15 +183,16 @@ final class StructurePainter: Painter {
             if sg.type == "polyA" && x1 - x0 >= 5 { rcChevrons(g, x0, x1, yS + hS / 2, sg.base == "T" ? "-" : "+") }
         }
         guard let el = R.element else { return }
-        func cx(_ c: Int) -> CGFloat { x.left + CGFloat(c) / CGFloat(max(1, el.len)) * (x.right - x.left) }
+        let cx = consX(el.len)
         g.text(el.name, 4, yC + 10, font: lab, color: P.muted)
-        let body = CGRect(x: cx(0), y: yC, width: cx(el.len) - cx(0), height: hC)
+        if flip { g.text("reversed", 4, yC + 23, font: .systemFont(ofSize: 9.5), color: P.muted) }
+        let body = CGRect(x: x.left, y: yC, width: x.right - x.left, height: hC)
         g.fill(body, P.line2); g.stroke(body, P.muted, 0.7)
-        g.text("5′", cx(0) - 2, yC - 3, font: lab, color: P.muted)
-        g.text("3′", cx(el.len) - 10, yC - 3, font: lab, color: P.muted)
+        g.text(flip ? "3′" : "5′", x.left - 2, yC - 3, font: lab, color: P.muted)
+        g.text(flip ? "5′" : "3′", x.right - 10, yC - 3, font: lab, color: P.muted)
         var i = 0
         for lm in el.landmarks where !ElementSchematicPainter.isMinor(lm.name) {
-            let x0 = cx(lm.start), x1 = max(cx(lm.end), x0 + 1)
+            let x0 = min(cx(lm.start), cx(lm.end)), x1 = max(max(cx(lm.start), cx(lm.end)), x0 + 1)
             let r = CGRect(x: x0, y: yC, width: x1 - x0, height: hC)
             g.fill(r, ElementSchematicPainter.lmColors[i % 4]); g.stroke(r, P.muted, 0.5)
             if x1 - x0 > CGFloat(lm.name.count) * 5.5 + 4 { g.text(lm.name, (x0 + x1) / 2, yC + 9, font: .systemFont(ofSize: 9.5), anchor: .center) }
@@ -200,7 +205,7 @@ final class StructurePainter: Painter {
             g.text(F.int(t), cx(t), yC + hC + 14, font: .systemFont(ofSize: 9.5), color: P.muted, anchor: .center)
             t += ticks
         }
-        // ribbons: allele segment -> consensus interval (crossed for antisense)
+        // ribbons: allele segment -> consensus interval (crossed = opposite orientation to the model as drawn)
         let y0 = yS + hS, y1 = yC
         for sg in R.segments ?? [] where sg.type == "element" && sg.secondary != true {
             guard let cs = sg.consStart, let ce = sg.consEnd else { continue }
@@ -216,10 +221,42 @@ final class StructurePainter: Painter {
         for e in R.events ?? [] where e.cons != nil && ["deletion", "duplication", "inversion", "rearrangement"].contains(e.type) {
             let c = e.cons!
             guard c.count == 2 else { continue }
-            let x0 = cx(c[0]), x1 = max(cx(c[1]), x0 + 2)
+            let x0 = min(cx(c[0]), cx(c[1])), x1 = max(max(cx(c[0]), cx(c[1])), x0 + 2)
             let col: NSColor = e.type == "deletion" ? P.bad : e.type == "duplication" ? P.warn : e.type == "inversion" ? P.accent : P.repeatColor("ERV")
             g.fill(CGRect(x: x0, y: yC + hC + 18, width: x1 - x0, height: 5), col.alpha(0.85))
         }
+    }
+}
+
+extension StructurePainter {
+    /// Consensus position -> x on the element row (mirrored when `flip`).
+    func consX(_ len: Int) -> (Int) -> CGFloat {
+        let l = x.left, w = x.right - x.left, n = CGFloat(max(1, len)), f = flip
+        return { c in f ? l + w - CGFloat(c) / n * w : l + CGFloat(c) / n * w }
+    }
+
+    /// Draw the model reversed when that clearly untangles the allele -> consensus ribbons: cost = horizontal travel of
+    /// each ribbon's centre + the width of every twisted (crossed) ribbon; flip when the mirrored cost is < 80 %.
+    /// A plain antisense insertion flips (its one ribbon untwists); so does an allele whose element pieces run
+    /// 3′ part first, 5′ part last (chr22:23292590-23292576 in PD57335).
+    static func shouldFlip(_ R: Reconstruction, _ x: XScale) -> Bool {
+        guard let el = R.element, el.len > 0 else { return false }
+        let l = x.left, w = x.right - x.left, n = CGFloat(el.len)
+        func cost(_ flipped: Bool) -> CGFloat {
+            func cx(_ c: Int) -> CGFloat { flipped ? l + w - CGFloat(c) / n * w : l + CGFloat(c) / n * w }
+            var t: CGFloat = 0
+            for sg in R.segments ?? [] where sg.type == "element" && sg.secondary != true && sg.observed != false && sg.element == el.name {
+                guard let cs = sg.consStart, let ce = sg.consEnd else { continue }
+                let a0 = x(sg.start), a1 = x(sg.end), c0 = cx(cs), c1 = cx(ce)
+                t += abs((a0 + a1) / 2 - (c0 + c1) / 2)
+                // the ribbon is twisted when the allele's left end meets the consensus end drawn on the right
+                let leftEndCons = sg.strand == "-" ? c1 : c0, rightEndCons = sg.strand == "-" ? c0 : c1
+                if leftEndCons > rightEndCons { t += min(a1 - a0, abs(c1 - c0)) }
+            }
+            return t
+        }
+        let plain = cost(false)
+        return plain > 0 && cost(true) < 0.8 * plain
     }
 }
 
@@ -545,7 +582,7 @@ private struct StructureLegend: View {
             Swatch(color: P.repeatColor("L1"), label: "consensus-inferred (not observed)", dashed: true)
             Swatch(color: segCol["polyA"]!, label: "poly-A/T"); Swatch(color: P.bad, label: "unmatched")
             Swatch(color: P.repeatColor("ERV"), label: "genome elsewhere"); Swatch(color: P.repeatColor("LTR"), label: "near the site")
-            Muted("chevrons = element 5′→3′ (poly-A →, poly-T ←) · crossed ribbons = antisense")
+            Muted("chevrons = element 5′→3′ (poly-A →, poly-T ←) · crossed ribbons = opposite orientation to the element model as drawn (the model is drawn reversed, 3′ left, when that untangles them)")
         }
     }
 }

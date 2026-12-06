@@ -166,7 +166,12 @@ extension RunFolder {
                 nReads += 1
             }
         }
-        log("reads: \(nReads) kept")
+        var nDup = 0
+        for (k, v) in reads {
+            let (x, d) = ReadDedup.collapse(v)
+            if d > 0 { reads[k] = x; nDup += d }
+        }
+        log("reads: \(nReads) kept, \(nDup) PCR-duplicate fragments collapsed (ReadDedup)")
 
         // assemble -----------------------------------------------------------------------------------------
         var out: [String: RawLocus] = [:]
