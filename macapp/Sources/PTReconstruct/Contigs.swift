@@ -326,7 +326,53 @@ func joinHomopolymer(_ r: Bytes, _ l: Bytes) -> Bytes? {
 }
 
 /// merge_inserts: R insert suffix overlapping the L insert prefix -> merged insert or nil.
+/// When the reconstruct.py rule finds no merge, two fallbacks (so every insert it merged comes out unchanged):
+/// `mergeAcrossRunNoise` and `mergeSuffixPrefix`.
 func mergeInserts(_ r: Bytes, _ l: Bytes) -> Bytes? {
+    mergeInsertsPy(r, l) ?? mergeAcrossRunNoise(r, l) ?? mergeSuffixPrefix(r, l)
+}
+
+/// A contig extended through a long homopolymer ends in reads' post-run dephasing noise (AX001 chr6:40959079-40959090:
+/// the R contig ends AluYa5 3′ + A13 + "TTGTTGAA", the L contig, read from the flank through T29, carries an extra T and
+/// a C>G in the Alu 3′ end). The overlap then never reaches the R contig's end, which the py rule requires. Accepted
+/// here when R's overhang (<= 30 bp) follows a run of >= 10 that the alignment ends in or right after; the join is at
+/// the END of the overlap, so the overlap comes from R, read before its run.
+func mergeAcrossRunNoise(_ r: Bytes, _ l: Bytes) -> Bytes? {
+    if r.isEmpty || l.isEmpty { return nil }
+    let q = sl(l, nil, 300)
+    let rt0 = max(0, r.count - 600)
+    let rt = Array(r[rt0...])
+    guard let a = best(PreparedQuery(bytes: q), EncodedRef(bytes: rt), PLUS) else { return nil }
+    if a.qEnd - a.qStart < 30 || infIdentity(a, hpMask(rt)) < 0.9 { return nil }
+    if a.qStart > 3 && !hpMask(q)[..<a.qStart].allSatisfy({ $0 }) { return nil }
+    let over = rt.count - a.rEnd
+    guard over > 3 && over <= 30,
+          homopolymerRuns(rt, 10).contains(where: { $0.1 >= a.rEnd - 2 && $0.1 <= a.rEnd + 2 }) else { return nil }
+    if !informative(rt, a.rStart, a.rEnd, 15) { return nil }
+    return Array(r[..<(rt0 + a.rEnd)]) + sl(l, a.qEnd, nil)
+}
+
+/// R's suffix = L's prefix (>= 20 bp, <= 5 % mismatches, informative): the local alignment above can prefer a longer
+/// but weaker hit elsewhere — Alu's left and right monomers are homologous (AX001 chr8:34207766-34207773: an exact
+/// 20 bp overlap at AluYb8 150-169 lost to the monomer alignment).
+func mergeSuffixPrefix(_ r: Bytes, _ l: Bytes, minOverlap: Int = 20) -> Bytes? {
+    let ru = upper(r), lu = upper(l)
+    var k = min(ru.count, lu.count, 300)
+    while k >= minOverlap {
+        let off = ru.count - k
+        var mm = 0
+        for i in 0..<k where ru[off + i] != lu[i] && ru[off + i] != C.N && lu[i] != C.N {
+            mm += 1
+            if mm * 20 > k { break }
+        }
+        if mm * 20 <= k && informative(ru, off, ru.count, 15) { return r + sl(l, k, nil) }
+        k -= 1
+    }
+    return nil
+}
+
+/// reconstruct.py merge_inserts as ported.
+func mergeInsertsPy(_ r: Bytes, _ l: Bytes) -> Bytes? {
     if r.isEmpty || l.isEmpty { return nil }
     let q = sl(l, nil, 300)
     let rt0 = max(0, r.count - 600)

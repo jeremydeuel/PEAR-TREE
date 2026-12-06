@@ -97,7 +97,62 @@ func place(_ seq: Bytes, _ model: EncodedRef) -> ReadPlacement? {
                                      qEnd: off + b.qEnd, identity: pyRound(b.identity, 4), ops: ops(b))
         }
     }
+    maskPostHomopolymer(&d)
     return d
+}
+
+/// Bases read after a long homopolymer are Illumina dephasing noise (AX001 chr9:19365708-19365719: mates that read
+/// Alu -> 36 bp poly-A -> flank match perfectly up to the last A, then carry up to 28 mismatches, T>C / A>C / G>A,
+/// while the clips reading the same flank from the other end match it exactly). reads.fa.gz is allele-forward without
+/// qualities, so which side was sequenced after the run is told from the alignment: a side is masked when it holds
+/// >= 3 errors at >= 6 % over its first 80 columns and at least twice the other side's rate.
+func maskPostHomopolymer(_ d: inout ReadPlacement, minRun: Int = 20) {
+    let q = Array(d.aln.q.utf8), r = Array(d.aln.r.utf8), n = q.count
+    guard n >= minRun + 10 else { return }
+    // allele position of every column (the position the column's ref base occupies, or the next one for insertions)
+    var pos = [Int](repeating: 0, count: n + 1)
+    var j = d.start
+    for k in 0..<n { pos[k] = j; if r[k] != C.dash { j += 1 } }
+    pos[n] = j
+    func err(_ k: Int) -> Bool { q[k] == C.dash || r[k] == C.dash || (upperByte(q[k]) != upperByte(r[k]) && upperByte(q[k]) != C.N && upperByte(r[k]) != C.N) }
+    func rate(_ cols: StrideTo<Int>) -> (Int, Int) { var e = 0, c = 0; for k in cols { c += 1; if err(k) { e += 1 } }; return (e, c) }
+    var best: (lo: Int, hi: Int, e: Int)? = nil
+    var k = 0
+    while k < n {
+        guard q[k] != C.dash, upperByte(q[k]) != C.N else { k += 1; continue }
+        let b = upperByte(q[k]); var e = k, len = 0
+        while e < n && (q[e] == C.dash || upperByte(q[e]) == b) { if q[e] != C.dash { len += 1 }; e += 1 }
+        if len >= minRun {
+            let L = rate(stride(from: k - 1, to: max(-1, k - 81), by: -1)), R = rate(stride(from: e, to: min(n, e + 80), by: 1))
+            func bad(_ a: (Int, Int), _ o: (Int, Int)) -> Bool {
+                a.1 >= 10 && a.0 >= 3 && Double(a.0) >= 0.06 * Double(a.1) && Double(a.0) * Double(max(1, o.1)) >= 2 * Double(o.0) * Double(a.1)
+            }
+            if bad(R, L), R.0 > (best?.e ?? 0) { best = (pos[e], d.end, R.0) }
+            if bad(L, R), L.0 > (best?.e ?? 0) { best = (d.start, pos[k], L.0) }
+        }
+        k = max(e, k + 1)
+    }
+    if best == nil {
+        // the aligner already stopped at the run: grey the unaligned tail read after it ([end, end + tail) / [start - tail, start))
+        let lt = d.strand == "-" ? d.qlen - d.qEnd : d.qStart, rt = d.strand == "-" ? d.qStart : d.qlen - d.qEnd
+        let runs = homopolymerRuns(Bytes(q.filter { $0 != C.dash }), minRun)
+        let nq = q.filter { $0 != C.dash }.count
+        if rt >= 10, let last = runs.last, last.1 >= nq - 3 { d.lowQ = [d.end, d.end + rt]; d.lowQOps = [] }
+        else if lt >= 10, let first = runs.first, first.0 <= 3 { d.lowQ = [d.start - lt, d.start]; d.lowQOps = [] }
+        return
+    }
+    guard let m = best, m.hi > m.lo else { return }
+    d.lowQ = [m.lo, m.hi]
+    let inside: (AlignOp) -> Bool = { $0.pos >= m.lo && $0.pos < m.hi }
+    d.lowQOps = d.ops.filter(inside)
+    d.ops = d.ops.filter { !inside($0) }
+    var mm = 0, gp = 0, match = 0, cols = 0
+    for k in 0..<n where !(pos[k] >= m.lo && pos[k] < m.hi) {
+        cols += 1
+        if q[k] == C.dash || r[k] == C.dash { gp += 1 } else if upperByte(q[k]) != upperByte(r[k]) { mm += 1 } else { match += 1 }
+    }
+    d.mismatches = mm; d.gaps = gp
+    d.identity = pyRound(Double(match) / Double(max(1, cols)), 4)
 }
 
 /// _place_all (the Python maps over a thread pool; results are per read, order kept).
@@ -120,9 +175,10 @@ func columnVotes(_ placed: [ReadPlacement?], minIdentity: Double?, upperCase: Bo
         if let mi = minIdentity, p.identity < mi { continue }
         var j = p.start
         let q = Array(p.aln.q.utf8), r = Array(p.aln.r.utf8)
+        let lq = p.lowQ ?? [0, 0]
         for k in 0..<q.count {
             if r[k] == C.dash { continue }
-            if q[k] != C.dash { votes[j, default: []].append(upperCase ? upperByte(q[k]) : q[k]) }
+            if q[k] != C.dash && !(j >= lq[0] && j < lq[1]) { votes[j, default: []].append(upperCase ? upperByte(q[k]) : q[k]) }
             j += 1
         }
     }

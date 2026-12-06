@@ -260,9 +260,14 @@ public struct ReadPlacement: Codable, Equatable, Sendable {
     public var ops: [AlignOp]
     public var aln: AlignmentText
     public var split: SplitPlacement?
+    /// Allele interval [lo, hi) the read reached only after sequencing through a long homopolymer (>= 20 bp, e.g. the
+    /// poly-A) and that aligns clearly worse than the other side: Illumina dephasing noise, not allele sequence. Its
+    /// mismatches / gaps are not in `ops`, `mismatches`, `gaps`, `identity`, the pileup or polishing (`lowQOps` keeps them).
+    public var lowQ: [Int]?
+    public var lowQOps: [AlignOp]?
     enum CodingKeys: String, CodingKey {
         case start, end, strand, qlen, identity, mismatches, gaps, score, ops, aln, split
-        case qStart = "q_start", qEnd = "q_end"
+        case qStart = "q_start", qEnd = "q_end", lowQ = "low_q", lowQOps = "low_q_ops"
     }
     public init(start: Int, end: Int, strand: String, qStart: Int, qEnd: Int, qlen: Int, identity: Double,
                 mismatches: Int, gaps: Int, score: Int, ops: [AlignOp], aln: AlignmentText, split: SplitPlacement? = nil) {
