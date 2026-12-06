@@ -15,8 +15,10 @@ Analysis only. Nothing in `tools/annotate_v2.py` or `rust/peartree-rte` was chan
   the hexamer / SINE-R / strand logic adds anything beyond "an SVA call needs the poly-A".
 - The truth set is 4 positives and 10 negatives. That is enough to say the current SVA FPs are
   poly-A-less RTE promotions; it is not enough to set thresholds or to claim a recall gain.
-- Recommendation: do not port it as a hard gate. Port two small pieces (below), behind config
-  flags, and decide on the gate only after a farm A/B on the 1kG germline set.
+- **Update after the local 1kG A/B (52 runs, section below):** requiring poly-A is the wrong
+  lever. The better rule is on `tprt_call`: letting the RTE tool promote a locus to class SVA
+  only at `TPRT` keeps 98.6% of 1kG SVAs and removes 68% of the class-SVA loci outside 1kG.
+  The end-signature adds nothing as a rescue path and is not worth porting as a gate.
 
 ## What was built
 
@@ -173,7 +175,82 @@ donor's germline points to a polymorphism reaching one PD49227 colony by contami
 hopping, or to a germline het missed in the other colonies, rather than a new somatic event. Not
 investigated further here.
 
-## Recommendation
+## Local 1kG A/B (added after the first report; `kg_compare.py`, all 52 run folders)
+
+Truth: 1000G 30x GATK-SV/MELT sites for the 18 GRCh38 runs (1,983 SVA sites) and the phase-3
+SV map for the 34 GRCh37 runs (835 SVA sites), matched at +/- 50 bp. Germline recall only.
+
+```bash
+python3 tools/sva_signature/kg_compare.py --runs /Users/jeremy/Documents/hsc_results --truth38 analysis/sva_signature/truth/1kg.mei.grch38.sites.vcf.gz --truth37 analysis/sva_signature/truth/1kg.phase3.mei.hs37d5.sites.vcf.gz
+```
+
+1kG SVA sites found: 2,137, of which 1,835 are class SVA (35.3 per run: 20.9 on GRCh38, 42.9 on
+GRCh37). Class SVA outside 1kG: 15,372 germline loci (296 per run) and 639 non-germline.
+
+How class-SVA loci got their class:
+
+| | composite, TPRT | RTE-promoted, TPRT | RTE-promoted, LIKELY_TPRT | other |
+|---|---|---|---|---|
+| 1kG SVA (1,835) | 1,230 | 506 | 25 | 74 |
+| germline, not in 1kG (15,372) | 381 | 3,751 | 10,383 | 857 |
+| not germline, not in 1kG (639) | 14 | 83 | 488 | 54 |
+
+Candidate rules (class SVA kept / total). "Poly-A" is the pipeline flag, or >= 10 bp in the clip
+consensus, or RTE `polya_len` >= 10.
+
+| rule | 1kG SVA kept | germline, not in 1kG | not germline, not in 1kG |
+|---|---|---|---|
+| current | 1,835 | 15,372 | 639 |
+| poly-A required | 1,738 (94.7%) | 4,271 (27.8%) | 170 (26.6%) |
+| poly-A required, clip and flag only | 1,473 (80.3%) | 1,223 (8.0%) | 60 (9.4%) |
+| `tprt_call == TPRT` | 1,736 (94.6%) | 4,132 (26.9%) | 97 (15.2%) |
+| **A: RTE-promoted needs TPRT; composite unchanged** | **1,810 (98.6%)** | 4,988 (32.4%) | 150 (23.5%) |
+| **B: RTE-promoted needs TPRT and poly-A; composite needs TPRT or poly-A** | **1,770 (96.5%)** | 2,931 (19.1%) | 78 (12.2%) |
+| poly-A or end-signature | 1,743 (95.0%) | 4,271 (27.8%) | 170 (26.6%) |
+
+Rule A holds on both assemblies (GRCh38 371 / 377, GRCh37 1,439 / 1,458).
+
+What this changes from the first report:
+
+- **Poly-A is not a safe requirement.** Measured on what `conclusion()` sees (flag or clip), it
+  loses 19.7% of 1kG SVAs (362 loci, 173 sites; none with AF >= 0.5, 199 with AF 0.1–0.5). Adding
+  the RTE poly-A length recovers most of them but then leaves 28% of the non-1kG loci, no better
+  than `tprt_call` alone. The review set (4 TP, 10 FP) could not show this.
+- **The excess is the RTE `LIKELY_TPRT` promotion**: 68% of class-SVA loci outside 1kG, 1.4% of
+  1kG SVAs.
+- **The end-signature is specific but does not earn a gate.** It fires on 890 of 1,074 evaluable
+  1kG class-SVA loci (83%) and on 2 of 29,571 evaluable 1kG ALU / LINE1 loci not classed SVA, but only 59% of 1kG
+  class-SVA loci are evaluable from the clip consensus, and as a rescue next to poly-A it adds 5
+  loci of 1,835. It does call 60 of 167 evaluable 1kG SVAs that currently sit in another class
+  (302 such loci in all), which is the argument for item 1 below.
+- Loci outside 1kG are not all false (phase 3 is incomplete), so the right-hand columns are an
+  upper bound on what is removed wrongly, not a false-positive count.
+
+The same rules on the reviewed class-SVA loci:
+
+| rule | TP kept (of 4) | FP removed (of 5) | unsure / non-TPRT SV removed | unreviewed kept (of 5) |
+|---|---|---|---|---|
+| A | 4 | 3 (PD44706, PD45889, PD5117) | both | 2 (Pair38 19:2165391, X:73630498) |
+| B | 4 | 4 (also Pair31 4:124605571) | both | 0 |
+
+Neither removes Pair31 7:99986363 (RTE-promoted, TPRT, RTE poly-A 27 bp, reviewed FP). Both
+remove unreviewed Pair41 21:37582952, which has an 88 bp SINE-R tail plus poly-A in its contig
+and is probably a real SVA: the one locus where the signature would have been a useful rescue.
+
+## Recommendation (revised after the 1kG A/B)
+
+1. **Restrict the RTE promotion to class SVA to `tprt_call == TPRT`** (rule A). Cost 1.4% of 1kG
+   SVA recall; removes two thirds of the class-SVA loci outside 1kG and 3 of 5 reviewed FPs.
+   Rule B is the stricter option at 3.5% recall cost.
+2. Add the MAST2 exon-1 cap / SVA_F1 to the RTE consensus library (unchanged from below).
+3. Do not add a poly-A requirement to `_sva_conclusion()`, and do not port the end-signature as
+   a gate. Keeping it as a tag in the Rust RTE tool is optional.
+
+Still farm-only: the 9x10 specificity set, and a re-run to confirm that `tprt_call` itself does
+not move once class SVA changes. The local numbers use existing annotations, so they predict the
+class change exactly but not any knock-on effect on tiers.
+
+## Recommendation (first version, superseded where it conflicts with the above)
 
 Worth porting in part, not as specified.
 
