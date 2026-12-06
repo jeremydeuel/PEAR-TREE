@@ -6,6 +6,9 @@
 #   bash cluster/fetch_hsc_results.sh            # copy every finished unit not yet local
 #   FETCH_DRY=1 bash cluster/fetch_hsc_results.sh   # report only
 #   FETCH_UNITS="PD48402 PD43974" bash cluster/fetch_hsc_results.sh   # just these units
+#   FETCH_ZIP=1 bash cluster/fetch_hsc_results.sh   # ONLY <U>.review.zip (cluster/review_bundle.sh, a few MB
+#                                                   # each) into $ZIP_ROOT; import with the review app or
+#                                                   # `ptreview import <U>.review.zip <U>.peartree`
 #
 # "Finished" = <U>.somatic.xlsx exists in $REMOTE_ROOT/<U> (the report step's last copy).
 # A unit already present locally is re-copied only if the farm's somatic.xlsx is newer.
@@ -26,6 +29,32 @@ TSH="${TSH:-tsh}"
 units=$(awk -F'\t' '!/^#/ && $1!="pd" && $6!="" {print $6}' "$PT_ROOT/patients/run_tracker.tsv" | sort -u)
 # FETCH_UNITS="PD48402 PD43974": only these units (still must be in the roster)
 [ -n "${FETCH_UNITS:-}" ] && units=$(printf '%s\n' $units | grep -xF -f <(printf '%s\n' $FETCH_UNITS))
+
+# --- FETCH_ZIP=1: just the review bundles ---------------------------------------------------------------------
+if [ "${FETCH_ZIP:-0}" = 1 ]; then
+    ZIP_ROOT="${ZIP_ROOT:-$HOME/Documents/hsc_review_zips}"
+    mkdir -p "$ZIP_ROOT"
+    listing=$("$TSH" ssh "$FARM_USER@$FARM_HOST" "for r in $REMOTE_ROOTS; do for u in $(echo $units); do
+        f=\$r/\$u/\$u.review.zip; [ -s \$f ] && printf '%s\t%s\t%s\n' \$r \$u \$(stat -c %Y \$f); done; done; true")
+    printf '%-28s %-10s %s\n' UNIT STATE SOURCE
+    for u in $units; do
+        line=$(printf '%s\n' "$listing" | awk -F'\t' -v u="$u" '$2==u' | sort -t$'\t' -k3,3n | tail -1)
+        lz="$ZIP_ROOT/$u.review.zip"
+        if [ -z "$line" ]; then
+            [ -s "$lz" ] && printf '%-28s %-10s %s\n' "$u" local "(no zip on farm)" \
+                         || printf '%-28s %-10s %s\n' "$u" MISSING "-"
+            continue
+        fi
+        root=$(cut -f1 <<<"$line"); rt=$(cut -f3 <<<"$line")
+        lt=$( [ -s "$lz" ] && stat -f %m "$lz" || echo 0)
+        if [ "$lt" -ge "$rt" ]; then printf '%-28s %-10s %s\n' "$u" local "$root"; continue; fi
+        printf '%-28s %-10s %s\n' "$u" "$([ "$lt" -eq 0 ] && echo NEW || echo UPDATED)" "$root"
+        [ -n "${FETCH_DRY:-}" ] && continue
+        # temp name + rename: an interrupted copy never looks like a finished zip
+        "$TSH" scp "$FARM_USER@$FARM_HOST:$root/$u/$u.review.zip" "$lz.part" && mv -f "$lz.part" "$lz"
+    done
+    exit 0
+fi
 
 # one remote round-trip: "<root>\t<unit>\t<mtime epoch>" for every somatic.xlsx
 listing=$("$TSH" ssh "$FARM_USER@$FARM_HOST" "for r in $REMOTE_ROOTS; do for u in $(echo $units); do
