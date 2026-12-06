@@ -1,7 +1,7 @@
 #!/bin/bash
 # Quick SNP identity check: are these colonies the same individual as the rest of the donor?
 #
-#   bash cluster/snp_identity.sh <outdir> <suspect,suspect,...> <control,control,...>
+#   bash cluster/snp_identity.sh <outdir> <proj:suspect,proj:suspect,...> <proj:control,...>
 #
 # Piles up 22 x 150 kb autosomal windows (3.3 Mb, ~3,000 germline variant sites) across the
 # suspects and >= 4 control colonies of the same donor, straight off the /nfs iRODS mounts
@@ -21,9 +21,11 @@ PY="$(command -v python3 || true)"; [ -n "$PY" ] || { echo "python3 not on PATH"
 mkdir -p "$OUT/bams"
 : > "$OUT/samples.tsv"; : > "$OUT/bams.fofn"
 link() {    # <sample> <role>: symlink BAM + index (they live on DIFFERENT iRODS servers) side by side
-    local s="$1" role="$2" b i
-    b=$(ls "$IRODS_NFS_PREFIX"/irods-cgp-*/intproj/*/sample/"$s"/"$s".v*.sample.dupmarked.bam 2>/dev/null | head -1 || true)
-    [ -n "$b" ] || { echo "no mounted BAM for $s" >&2; exit 1; }
+    # the project is NAMED, never globbed: intproj/* over every mount walks thousands of NFS dirs (hung 20 min)
+    local s="${1#*:}" proj="${1%%:*}" role="$2" b i
+    [ "$proj" != "$1" ] || { echo "sample '$1' needs its project: <project>:<sample>" >&2; exit 1; }
+    b=$(ls "$IRODS_NFS_PREFIX"/irods-cgp-*/intproj/"$proj"/sample/"$s"/"$s".v*.sample.dupmarked.bam 2>/dev/null | head -1 || true)
+    [ -n "$b" ] || { echo "no mounted BAM for $s in project $proj" >&2; exit 1; }
     local rel="${b#*/intproj/}"
     i=$(ls "$IRODS_NFS_PREFIX"/irods-cgp-*/intproj/"$rel".bai "$IRODS_NFS_PREFIX"/irods-cgp-*/intproj/"$rel".csi 2>/dev/null | head -1 || true)
     [ -n "$i" ] || { echo "no mounted index for $s ($b)" >&2; exit 1; }
