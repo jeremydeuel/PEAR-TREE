@@ -206,7 +206,7 @@ PY
         say "$U: FAILED writing the zip"; rm -f "$part"; rm -rf "$tmp"; return 1
     fi
     mv -f "$part" "$out" || { rm -f "$part"; rm -rf "$tmp"; return 1; }
-    say "$U: $(wc -l < "$tmp/somatic_loci.txt") somatic loci, tree $( [ -n "$tree" ] && echo "$tree" || echo none) -> $out ($(du -h "$out" | cut -f1))"
+    say "$U: $(wc -l < "$tmp/somatic_loci.txt") somatic loci, tree $( [ -n "$tree" ] && echo "$tree" || echo none) -> $out ($(ls -lh "$out" | awk '{print $5}'))"
     rm -rf "$tmp"
     return 0
 }
