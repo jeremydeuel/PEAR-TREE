@@ -181,9 +181,49 @@ def shift_match(a, b, tol=DUP_SHIFT, min_id=0.8):
     return False
 
 
+DUP_END_BP = 50                # bp at a read's outer end compared when a homopolymer slipped (see same_read)
+
+
+def same_read(a, b):
+    """a and b are copies of one read: they shift-match over their whole length, or -- when a PCR copy
+    slipped in a homopolymer (A17 vs A15: everything behind the tract is shifted, so the whole-read
+    identity collapses) -- over DUP_END_BP at either end. Only called once the mates already shift-match:
+    read end + mate end within DUP_SHIFT is the coordinate definition of a duplicate."""
+    if shift_match(a, b):
+        return True
+    # an end inside the tract itself (poly-A clip of a 3' junction read) matches any other such read:
+    # only an end with real sequence can stand in for the read
+    return any(informative(x) and informative(y) and shift_match(x, y)
+               for x, y in ((a[:DUP_END_BP], b[:DUP_END_BP]), (a[-DUP_END_BP:], b[-DUP_END_BP:])))
+
+
+def informative(s):
+    """s carries >= AGREE_MIN_BP outside low-complexity sequence (not a homopolymer / poly-G mate)"""
+    return low_complexity_mask(s).count(False) >= AGREE_MIN_BP
+
+
+def same_molecule(ri, rj):
+    """rows (kind, frag, read_seq, mate_seq) of one colony at one end are PCR copies of one molecule:
+      * read ~ read and mate ~ mate (a mate missing on either side is unknown, not evidence of a second
+        molecule: the read alone decides, over its whole length);
+      * or CROSSWISE, read ~ mate and mate ~ read: the same molecule is stored once as a CLIP fragment
+        (read = junction read) and once as a DISC fragment (read = the anchor, mate = the junction read),
+        e.g. when a sequencing error in one copy's poly-A changed how it aligned. Counting that DISC as
+        "a second fragment whose inside mate agrees with the clip" counts the clip twice."""
+    (ai, mi), (aj, mj) = ri[2:4], rj[2:4]
+    # a mate without real sequence (poly-G of a failed read 2, a poly-A run) matches every other such
+    # mate: it is unknown, like a missing one
+    mi, mj = (m if m and informative(m) else "" for m in (mi, mj))
+    if mi and mj:
+        if shift_match(mi, mj) and same_read(ai, aj):
+            return True
+        return (shift_match(ai, mj) and same_read(mi, aj)) or (shift_match(mi, aj) and same_read(ai, mj))
+    return shift_match(ai, aj)
+
+
 def _molecules(rows):
     """single-linkage PCR-duplicate collapse of rows (kind, frag, read_seq, mate_seq): one component per
-    molecule (read and mate both shift-match; a mate missing on either side: the read decides)"""
+    molecule (see same_molecule)"""
     n = len(rows)
     parent = list(range(n))
 
@@ -194,9 +234,7 @@ def _molecules(rows):
         return i
     for i in range(n):
         for j in range(i + 1, n):
-            mi, mj = rows[i][3], rows[j][3]
-            # a missing mate is unknown, not evidence of a second molecule: the read alone decides
-            if shift_match(rows[i][2], rows[j][2]) and (not (mi and mj) or shift_match(mi, mj)):
+            if same_molecule(rows[i], rows[j]):
                 parent[root(j)] = root(i)
     comp = collections.defaultdict(list)
     for i in range(n):
