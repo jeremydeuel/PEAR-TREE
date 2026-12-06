@@ -104,6 +104,7 @@ fn main() -> io::Result<()> {
             min_short: config.foldback_min_short,
             window: config.foldback_window,
             min_entropy: config.foldback_min_entropy,
+            prefix: config.foldback_prefix,
         };
         foldback::scan_discovery_output(&input, &tb, &fp, &mut stdout.lock())?;
         return Ok(());
@@ -352,6 +353,7 @@ fn main() -> io::Result<()> {
     let foldback_cfg = config
         .foldback_filter
         .then(|| (config.foldback_reference.clone(), config.foldback_k, config.foldback_min_short, config.foldback_window));
+    let foldback_prefix = config.foldback_prefix;
     let mut d = Discovery::new(bam, threads, config, exclude, rm_mask);
     d.set_discordant_rte(discordant_rte);
     d.set_exon_model(exon_model);
@@ -390,8 +392,9 @@ fn main() -> io::Result<()> {
             std::process::exit(1);
         }
         eprintln!(
-            "fold-back gate: ON (k {k}, short clips {min_short}..{} bp only with a fold-back partner, window +-{window} bp, {p}, {shared} contigs length-checked)",
-            k.saturating_sub(1)
+            "fold-back gate: ON (k {k}, short clips {min_short}..{} bp only with a fold-back partner, window +-{window} bp{}, {p}, {shared} contigs length-checked)",
+            k.saturating_sub(1),
+            if foldback_prefix { ", junction-proximal prefix counts as possible" } else { "" }
         );
         d.set_foldback(Some(tb));
     }

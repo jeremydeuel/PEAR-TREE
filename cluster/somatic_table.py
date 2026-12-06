@@ -58,6 +58,12 @@ Hard rules (Jeremy, 2026-10-08) EXCLUDE a candidate (moved to the `excluded` she
                       that is non-local (>= 30 bp of non-homopolymer sequence that does not place within
                       --local-window bp): no inserted sequence anywhere (Jeremy, 2026-10-09; PD45886:
                       180/489 private calls, 13/2573 germline MEIs)
+  * fold-back         (--genome) BOTH clips begin, at the junction, with >= FOLDBACK_MIN_BP bp that are an
+                      exact inverted copy of the reference within +-FOLDBACK_WINDOW bp: a hairpin fold-back at an
+                      inverted repeat, nothing inserted. Judged on the junction-proximal bases only, so a clip
+                      consensus that runs on into another read's bases, or a clip too short to map anywhere
+                      ("unmapped" in the review app), is still caught; one such end alone is only flagged
+                      (Jeremy, 2026-12-06; PD41048 chr2:124777237-124777233; local runs: 0/1522 tier A-C)
   * local rearr.      (--genome) every clip piece (split at homopolymers, >= 20 bp) is gapless reference within
                       20 kb at <= 1 % mismatch overall, one piece >= 100 bp from the site, poly-A < 40: a
                       template switch / fold-back onto a nearby, usually inverted, copy -- nothing inserted
@@ -119,6 +125,10 @@ SHORT_CLIP_BP = 20           # short-clip rule: both clip consensuses at most th
 SHORT_MATE_MIN = 30          # ... and no mate with >= this many non-homopolymer bp off the local reference
 TRACT_MIN = 10               # tract rule: reference single-base run of at least this many bp ...
 TRACT_TOL = 2                # ... with a breakpoint within this many bp of its end
+FOLDBACK_MIN_BP = 12         # fold-back rule: junction-proximal clip bases that are an inverted flank copy ...
+FOLDBACK_WINDOW = 50         # ... within +- this of the junction (= discovery / combine foldback_min_short / _window),
+FOLDBACK_MAX_BP = 60         # ... looked for up to this length,
+FOLDBACK_MIN_ENTROPY = 1.0   # ... and never judged when low-complexity (bits; or a homopolymer run >= 8)
 LR_WINDOW = 20000            # local-rearrangement rule: every clip piece is reference within +- this ...
 LR_K = 12                    # ... seeded with this k-mer,
 LR_PIECE_MIN = 20            # pieces = clip split at homopolymer runs >= 6, kept when >= this long,
@@ -759,6 +769,46 @@ def nonlocal_mates(loc, reads_by, genome, window):
     return n
 
 
+def _judged(s):
+    """complex enough to call an inverted copy: ACGT only, no homopolymer >= 8, >= FOLDBACK_MIN_ENTROPY bits"""
+    if not s or set(s) - set("ACGT") or re.search(r"A{8,}|C{8,}|G{8,}|T{8,}", s):
+        return False
+    h = -sum(n / len(s) * math.log2(n / len(s)) for n in collections.Counter(s).values())
+    return h >= FOLDBACK_MIN_ENTROPY
+
+
+def foldback_ends(loc, cons, evid, genome):
+    """{side: bp} for each end whose clip begins, at the junction, with >= FOLDBACK_MIN_BP bp that are an
+    exact inverted copy of the reference within +-FOLDBACK_WINDOW bp of that junction (the longest such
+    run). The clip is taken in reference orientation from combine's consensus (lower case): the LEFT
+    clip's junction-proximal bases are its last, the RIGHT clip's its first; a fold-back reads the
+    opposite strand, so the reverse complement of that run is what the reference holds. Only the
+    junction-proximal run is tested -- what follows it may be another read's bases pooled into the
+    consensus (PD41048 chr2:124777237-124777233: R `tttcaaacattttc` + `tctgtttt`)."""
+    p = parse_locus(loc)
+    if not p or genome is None:
+        return {}
+    c, a, b = p
+    out = {}
+    for side, junction in (("L", a), ("R", b)):
+        cl = ""
+        for src in (cons.get((loc, side), ""), evid.get((loc, side), {}).get("clip_consensus", "")):
+            # the clip run touching the reference part: leading lower case (L), trailing (R)
+            m = re.match(r"[a-z]+", src) if side == "L" else re.search(r"[a-z]+$", src)
+            if m:
+                cl = m.group().upper()
+                break
+        if len(cl) < FOLDBACK_MIN_BP:
+            continue
+        ref = (genome.fetch(c, max(0, junction - 1 - FOLDBACK_WINDOW), junction + FOLDBACK_WINDOW) or "").upper()
+        for n in range(min(len(cl), FOLDBACK_MAX_BP), FOLDBACK_MIN_BP - 1, -1):
+            piece = cl[-n:] if side == "L" else cl[:n]
+            if _judged(piece) and revcomp(piece) in ref:
+                out[side] = n
+                break
+    return out
+
+
 def local_rearrangement(loc, cons, evid, genome, polya=0.0, min_frag=0):
     """'' unless the whole 'insert' is nearby reference -> the reason. Every non-homopolymer piece
     >= LR_PIECE_MIN bp of both clips places gaplessly within +-LR_WINDOW bp of the site, at most LR_MAX_MM
@@ -1278,6 +1328,16 @@ def main():
             if ln <= SHORT_CLIP_BP and rn <= SHORT_CLIP_BP and nonlocal_mates(loc, reads_by, genome, a.local_window) == 0:
                 violations.append(f"both clips <= {SHORT_CLIP_BP} bp (L{ln}/R{rn}) and no mate with sequence "
                                   f"off the local reference (+-{a.local_window} bp)")
+        if genome is not None:
+            fb = foldback_ends(loc, cons, evid, genome)
+            if len(fb) == 2:
+                violations.append(f"fold-back: both clips begin with an inverted copy of the flank "
+                                  f"(L{fb['L']}/R{fb['R']} bp within +-{FOLDBACK_WINDOW} bp of the junction), "
+                                  f"nothing inserted")
+            elif fb:
+                (fs, fn), = fb.items()
+                notes.append(f"flag: {fs} clip begins with a {fn}-bp inverted copy of the flank "
+                             f"(possible fold-back, not capped)")
         if genome is not None:
             mf = re.search(r"L(\d+)/R(\d+)", support or "")
             lr = local_rearrangement(loc, cons, evid, genome, fnum(an.get("polya_len"), 0),

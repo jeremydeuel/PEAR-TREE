@@ -593,7 +593,7 @@ impl Discovery {
     fn foldback_class(&self, rn: &str, b: &Breakpoint) -> Fold {
         let Some(tb) = &self.foldback else { return Fold::No };
         let c = &self.config;
-        let fp = FoldParams { k: c.foldback_k, min_short: c.foldback_min_short, window: c.foldback_window, min_entropy: c.foldback_min_entropy };
+        let fp = FoldParams { k: c.foldback_k, min_short: c.foldback_min_short, window: c.foldback_window, min_entropy: c.foldback_min_entropy, prefix: c.foldback_prefix };
         classify(tb, rn, b.side, &b.clipped.seq, b.breakpoint, &fp)
     }
 

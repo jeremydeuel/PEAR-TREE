@@ -400,6 +400,13 @@ pub struct DiscoveryConfig {
     pub foldback_window: i64,
     /// Probes below this Shannon entropy (bits) are not judged (a homopolymer >= 8 never is).
     pub foldback_min_entropy: f64,
+    /// SPEC-9 extension: a clip whose junction-proximal `foldback_min_short`..`foldback_k`-1
+    /// bases are an inverted flank copy is a possible fold-back whatever follows them (a pooled
+    /// clip consensus can run on into a second read: PD41048b_lo0095 chr2:124777237, 14-bp
+    /// fold-back + 8 foreign bases). Possible only: dropped when its pairing partner is a
+    /// fold-back too. Re-scored on the local hsc runs (2026-12-06): 0/1522 tier A-C calls.
+    /// Off = byte-identical.
+    pub foldback_prefix: bool,
 }
 
 impl Default for DiscoveryConfig {
@@ -497,6 +504,7 @@ impl Default for DiscoveryConfig {
             foldback_min_short: MIN_CLIP_LEN,
             foldback_window: 50,
             foldback_min_entropy: 1.5,
+            foldback_prefix: false,
         }
     }
 }
@@ -676,6 +684,7 @@ impl DiscoveryConfig {
             "foldback_min_short" => self.foldback_min_short = parse_num(val)?,
             "foldback_window" => self.foldback_window = parse_num(val)?,
             "foldback_min_entropy" => self.foldback_min_entropy = parse_num(val)?,
+            "foldback_prefix" => self.foldback_prefix = parse_bool(val)?,
             other => eprintln!("warning: ignoring unknown config key '{other}'"),
         }
         Ok(())

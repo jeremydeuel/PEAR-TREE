@@ -303,6 +303,7 @@ pub fn run(args: &Args) -> Result<(), String> {
             window: cfgc.foldback_window,
             max_mismatch: cfgc.foldback_max_mismatch,
             min_entropy: cfgc.foldback_min_entropy,
+            prefix: cfgc.foldback_prefix,
         };
         let n0 = insertions.len();
         insertions.retain(|i| !crate::foldback::insertion_is_foldback(i, &ctx.contigs, &ctx.genome, &fp));
