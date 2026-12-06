@@ -39,11 +39,15 @@ class JunctionFragments(unittest.TestCase):
         r = reads(("CLIP", "f1", JUNCTION, ANCHOR), ("DISC", "f2", ANCHOR, JUNCTION_COPY))
         self.assertEqual(junction_support(r, CONS, LOC)["c1"][0], 1)
 
-    def test_disc_of_a_second_molecule_counts(self):
+    def test_disc_of_a_second_molecule_never_counts(self):
+        # Jeremy 2026-12-06: no read of a discordant pair crosses the junction, so it is not a fragment,
+        # even when it is another molecule and its inside mate agrees with the clip's insert
         other = ANCHOR[40:] + "ACGTTGCA" * 5                     # another fragment end ...
         inside = JUNCTION_COPY[9:96] + "TGCAACGT" * 8            # ... and a mate that starts elsewhere in the insert
         r = reads(("CLIP", "f1", JUNCTION, ANCHOR), ("DISC", "f2", other, inside))
-        self.assertEqual(junction_support(r, CONS, LOC)["c1"][0], 2)
+        self.assertEqual(junction_support(r, CONS, LOC)["c1"][0], 1)
+        r = reads(("DISC", "f1", ANCHOR, JUNCTION_COPY), ("DISC", "f2", other, inside))
+        self.assertEqual(junction_support(r, CONS, LOC).get("c1", (0, 0))[0], 0)
 
     def test_one_shared_molecule_end_is_one_molecule(self):
         # Pair41 PD45812b_lo0130 14:89861549 LEFT: byte-identical junction reads with different mates (the

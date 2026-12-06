@@ -139,8 +139,8 @@ def patch_xlsx(xlsx, reasons):
     if "README" in by:
         by["README"][1] = [r for r in by["README"][1] if not (r and r[0] == README_KEY)] + [[
             README_KEY, "applied afterwards by cluster/apply_junction_fragments.py: tier D when no colony has >= "
-                        f"{MIN_JUNCTION_FRAGMENTS} independent fragments on both junction ends, a CLIP and a DISC "
-                        "copy of one molecule counted once"]]
+                        f"{MIN_JUNCTION_FRAGMENTS} independent fragments on both junction ends; fragments that share "
+                        "a molecule end are one, and a discordant pair never counts"]]
     if not os.path.exists(xlsx + ".pre-junction-fragments"):
         shutil.copy2(xlsx, xlsx + ".pre-junction-fragments")
     write_xlsx(xlsx + ".tmp", [tuple(s) for s in sheets])

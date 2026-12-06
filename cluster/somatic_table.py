@@ -50,10 +50,11 @@ Artefact checks cap a call at tier D and say why in tier_note:
 Hard rules (Jeremy, 2026-10-08) EXCLUDE a candidate (moved to the `excluded` sheet with the reason):
   * site gap          |TSD / target-site deletion| > 120 bp (MAX_SITE_GAP)
   * junction support  no colony with >= 2 INDEPENDENT fragments on BOTH ends: CLIP / POLYA reads count;
-                      next to >= 1 such clip, a SHORT overhang or a DISC pair whose inside mate AGREES with
-                      that clip's inserted sequence (>= 25 bp at >= 90 %) adds a fragment; a discordant
-                      pair alone, or one that does not agree on the insert, never counts; templates whose
-                      read AND mate agree within 5 bp (allele-forward shift, R1/R2 ignored) are one molecule
+                      next to >= 1 such clip, a SHORT overhang adds a fragment; a DISCORDANT pair NEVER
+                      counts, also not when its inside mate agrees with the clip's insert (Jeremy,
+                      2026-12-06: no read of it crosses the junction, and on the reviewed loci the agreeing
+                      pair passed 216 FPs for 41 TPs); templates that share a molecule end, or whose
+                      read AND mate agree within 5 bp (allele-forward shift, R1/R2 ignored), are one molecule
   * short clips       (--genome) both clip consensuses <= SHORT_CLIP_BP and no MATE read of the locus
                       that is non-local (>= 30 bp of non-homopolymer sequence that does not place within
                       --local-window bp): no inserted sequence anywhere (Jeremy, 2026-10-09; PD45886:
@@ -387,16 +388,12 @@ def agrees(mate, insert, k=12):
 
 def end_support(frags, side, record):
     """frags: {frag: (role, frag, read, mate)} of one colony at one end -> independent fragments:
-    CLIP/POLYA molecules, plus (only next to >= 1 of them) SHORT-only molecules and DISC molecules whose
-    inside mate agrees with a clip's insert"""
+    CLIP/POLYA molecules, plus (only next to >= 1 of them) SHORT-only molecules. A DISC pair never
+    counts (no read of it crosses the junction), whether or not its inside mate agrees with the insert"""
     rows = list(frags.values())
-    clips = [r for r in rows if r[0] in JUNCTION_ROLES]
-    if not clips:
+    if not any(r[0] in JUNCTION_ROLES for r in rows):
         return 0
-    inserts = [insert_part(r[2], side, record) for r in clips]
-    usable = [r for r in rows if r[0] in JUNCTION_ROLES or r[0] == "SHORT"
-              or (r[0] == "DISC" and any(agrees(r[3], ins) for ins in inserts))]
-    return len(_molecules(usable))
+    return len(_molecules([r for r in rows if r[0] in JUNCTION_ROLES or r[0] == "SHORT"]))
 
 
 def junction_support(reads, cons=None, loc=None):
@@ -406,7 +403,7 @@ def junction_support(reads, cons=None, loc=None):
     mates = {(r[0], r[2], r[3]): r[5] for r in reads if r[1] == "MATE"}
     per = collections.defaultdict(lambda: collections.defaultdict(dict))
     for side, role, sample, frag, r12, seq in reads:
-        if role in JUNCTION_ROLES or role in ("SHORT", "DISC"):
+        if role in JUNCTION_ROLES or role == "SHORT":
             s = {"LEFT": "L", "RIGHT": "R"}.get(side, side)
             per[sample][s].setdefault(frag, (role, frag, seq, mates.get((side, sample, frag), "")))
     return {smp: tuple(end_support(d.get(s, {}), s, cons.get((loc, s), "")) for s in ("L", "R"))
@@ -1419,9 +1416,8 @@ def main():
               ["", ""],
               ["rows", len(rows)]] + [[f"tier {t}", f"{tier_n.get(t, 0)}  -  {d}"] for t, d in TIERS.items()] + [
               ["excluded", f"{len(excluded)}  -  hard rules: |TSD/deletion| <= {MAX_SITE_GAP} bp; >= {MIN_JUNCTION_FRAGMENTS} "
-                           "independent fragments (CLIP/POLYA; beside a clip also SHORT, and DISC pairs whose inside mate "
-                           f"agrees with the clip's insert over >= {AGREE_MIN_BP} bp at >= {int(AGREE_MIN_ID * 100)} % (poly-A / simple repeats never count); "
-                           f"read+mate within {DUP_SHIFT} bp = one PCR molecule) on BOTH ends in one colony; "
+                           "independent fragments (CLIP/POLYA; beside a clip also SHORT; a discordant pair never counts; "
+                           f"a shared molecule end, or read+mate within {DUP_SHIFT} bp = one PCR molecule) on BOTH ends in one colony; "
                            f"not both clips <= {SHORT_CLIP_BP} bp without a mate off the local reference; "
                            f"the clips not entirely reference within {LR_WINDOW // 1000} kb (<= {int(LR_MAX_MM * 100)} % mismatch, "
                            f"one piece >= {LR_MIN_DIST} bp away, poly-A < {LR_POLYA_MAX}, <= {LR_MAX_FRAGMENTS} fragments on an end: a local template switch); "

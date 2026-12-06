@@ -70,7 +70,9 @@ dedup_coord_tolerance = 5
 # -- the cluster/somatic_table.py `agrees` rule, now applied at discovery. A discordant pair
 # alone never counts and never makes a junction; a lenient duplicate of the clip molecule
 # (same qname, or outer end + mate start within dedup_coord_tolerance) is not a second one.
-disc_agree_second_fragment = true
+# OFF since 2026-12-06 (Jeremy): a discordant pair is never a second fragment -- no read of it crosses
+# the junction. On the reviewed loci the agreeing pair let 216 FPs through for 41 TPs.
+disc_agree_second_fragment = false
 disc_agree_span = 500
 disc_agree_max_anchors = 16
 max_mates_per_breakpoint = 50
