@@ -65,6 +65,8 @@ pub struct AssemblyCfg {
     pub terminal_min_bp: i64,
     pub terminal_min_identity: f64,
     pub terminal_max_ref_gap: i64,
+    pub max_segment_dust: f64,
+    pub max_tandem_frac: f64,
 }
 
 impl AssemblyCfg {
@@ -90,6 +92,8 @@ impl AssemblyCfg {
             terminal_min_bp: int(m, "terminal_min_bp", 20)?,
             terminal_min_identity: num(m, "terminal_min_identity", 0.9)?,
             terminal_max_ref_gap: int(m, "terminal_max_ref_gap", 12)?,
+            max_segment_dust: num(m, "max_segment_dust", 0.25)?,
+            max_tandem_frac: num(m, "max_tandem_frac", 0.8)?,
         })
     }
 }
@@ -346,6 +350,8 @@ mod tests {
         .unwrap();
         assert_eq!(c.assembly.local_window, 300);
         assert_eq!(c.assembly.min_segment_len, 20);
+        assert_eq!(c.assembly.max_segment_dust, 0.25);
+        assert_eq!(c.assembly.max_tandem_frac, 0.8);
         assert_eq!(c.structure.full_length_tol("L1"), 10);
         assert_eq!(c.structure.full_length_tol("ALU"), 50);
         assert_eq!(c.max_reads, 400);

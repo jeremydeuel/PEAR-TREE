@@ -3015,6 +3015,8 @@ class VariantAnnotationContainer:
                                 sva_confident=sva_calls)
         if new != cls and note:
             concl = f"{concl}; RTE: {note}"
+        elif note:      # artefact keeps its class; the RTE verdict is shown, marked unused
+            concl = f"{concl}; RTE (not used, artefact): {note}"
         return new, concl
 
     def write_table(self, path: str):

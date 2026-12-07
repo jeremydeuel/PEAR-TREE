@@ -1,5 +1,5 @@
 # PEAR-TREE - final locus class (annotate_v2 table `class`): a confident tools/rte verdict
-# overrides the legacy fallback classes (unknown / artefact / templated_insertion); precedence
+# overrides the legacy fallback classes (unknown / templated_insertion; artefact only at TPRT); precedence
 # in tools/rte/locus_class.py.
 #
 # Real PD37590 loci, replayed through RteAnnotator with the REAL resources/rte_library and the
@@ -133,7 +133,7 @@ def test_unconfident_rte_does_not_override():
 def test_sva_promotion_needs_full_tprt():
     """Rule A (1kG A/B 2026-12-06): LIKELY_TPRT promotes to ALU / LINE1 but not to SVA."""
     from tools.rte.locus_class import CONFIDENT
-    for legacy in ("unknown", "artefact", "templated_insertion"):
+    for legacy in ("unknown", "templated_insertion"):  # artefact: only TPRT overrides (below)
         assert locus_class(legacy, _rec("SVA", "TPRT"), None)[0] == "SVA"
         assert locus_class(legacy, _rec("SVA", "LIKELY_TPRT"), None) == (legacy, "")
         assert locus_class(legacy, _rec("ALU", "LIKELY_TPRT"), None)[0] == "ALU"
@@ -143,6 +143,20 @@ def test_sva_promotion_needs_full_tprt():
                            sva_confident=CONFIDENT)[0] == "SVA"
     # a positive legacy SVA call (the composite rule) is untouched
     assert locus_class("SVA", _rec("SVA", "LIKELY_TPRT"), None)[0] == "SVA"
+
+
+def test_only_tprt_overrides_artefact():
+    # PD43294 20:60896842: annotate found nothing (artefact); a LIKELY_TPRT "SVA_E, full-length"
+    # built from poly-G mates must not become class SVA -- the verdict is only reported
+    for element in ("SVA", "ALU", "L1"):
+        cls, note = locus_class("artefact", _rec(element, "LIKELY_TPRT"), None)
+        assert cls == "artefact" and note
+    assert locus_class("artefact", None, None) == ("artefact", "")
+    # a full TPRT verdict (poly-A + TSD + ...) still rescues a Dfam miss: PD43294 13:51735261,
+    # 7:154190600, 5:78426549 are 1000G SVAs annotate called artefact
+    assert locus_class("artefact", _rec("SVA", "TPRT"), None)[0] == "SVA"
+    # the other fallbacks are still promoted
+    assert locus_class("unknown", _rec("ALU", "LIKELY_TPRT"), None)[0] == "ALU"  # SVA needs TPRT
 
 
 def test_orphan_td_needs_credible_source():
