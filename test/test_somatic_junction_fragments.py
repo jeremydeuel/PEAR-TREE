@@ -91,7 +91,11 @@ class JunctionFragments(unittest.TestCase):
         self.assertTrue(clips_agree("GATTACAGCTTGACCGTTAGC", "GATTACAGGTTGACCCTTAGC"))
         self.assertTrue(clips_agree("GATTACAGCTTGACCGTTAGC", "GATACAGCTTGACCGATAGC"))
         self.assertFalse(clips_agree("GATTACAGCTTGACCGTTAGC", "CTGAATGCCAGTTAGGACTTA"))
-        self.assertFalse(clips_agree("GATTACAGCTT", "GATTACAGCTT"))                       # < 12 bases
+        # a clip shorter than 12 bases agrees when all of it matches the longer clip from the junction on
+        self.assertTrue(clips_agree("GATTACAGCTT", "GATTACAGCTTGACCGTTAGC"))
+        self.assertTrue(clips_agree("GATTA", "GATTACAGCTT"))
+        self.assertFalse(clips_agree("GATTTCAGCTT", "GATTACAGCTTGACCGTTAGC"))             # one mismatch
+        self.assertFalse(clips_agree("GATT", "GATTACAGCTTGACCGTTAGC"))                    # < 5 bases
         self.assertTrue(clips_agree("A" * 30, "A" * 30))                                 # poly-A bases count ...
         self.assertFalse(shows_more_than_polya("A" * 30))                                # ... but not as an end
         # the tail may differ in length (stutter) when real sequence follows it

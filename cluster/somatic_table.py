@@ -53,7 +53,8 @@ Hard rules (Jeremy, 2026-10-08) EXCLUDE a candidate (moved to the `excluded` she
                       CLIP / POLYA reads count, next to >= 1 such clip also a SHORT overhang; a
                       DISCORDANT pair never counts. Fragments of an end must AGREE on >= 12 clip bases at
                       the same distance from the junction (<= 2 mismatches / indels; poly-A bases count,
-                      so two fragments reaching only into the poly-A tail agree). Templates that share a
+                      so two fragments reaching only into the poly-A tail agree; a clip shorter than 12
+                      bases agrees when all of it, >= 5 bases, matches exactly). Templates that share a
                       molecule end, or whose read AND mate agree within 5 bp (allele-forward shift,
                       R1/R2 ignored), are one molecule. (A 2 + 1 variant with a poly-A-only end counted
                       once was tried the same day and dropped: MIN_OTHER_END_FRAGMENTS,
@@ -160,6 +161,7 @@ MIN_OTHER_END_FRAGMENTS = 2   # ... and on the other end of the same colony (1 =
 POLYA_ONLY_END_IS_ONE = False # True: an end whose clips show only poly-A counts 1 (belongs to the 2 + 1 rule)
 AGREE12_BP = 12               # fragments of an end must agree on this many consecutive clip bases ...
 FRAG_AGREE_EDITS = 2          # ... with at most this many mismatches / indels ...
+SHORT_AGREE_MIN = 5           # a clip shorter than AGREE12_BP agrees when ALL of it (>= this many bases) matches exactly
 END_INFO_BP = 6               # an end "shows more than poly-A" when a clip has this many bases outside low complexity
 FRAGMENT_RULE = (f"no colony with >= {MIN_JUNCTION_FRAGMENTS} agreeing independent junction fragments on one end "
                  f"and >= {MIN_OTHER_END_FRAGMENTS} on the other" if MIN_OTHER_END_FRAGMENTS != MIN_JUNCTION_FRAGMENTS else
@@ -450,9 +452,15 @@ def clips_agree(a, b):
     """two junction-first clips agree on what was inserted: AGREE12_BP bases at the same distance from the
     junction with <= FRAG_AGREE_EDITS mismatches / indels (Jeremy, 2026-12-07). Poly-A bases count (the
     poly-A-only end is handled by end_support). A poly-A tail between the junction and the sequence behind
-    it may differ in length (PCR stutter): the clips are also compared from the first base behind it"""
-    if not a or not b or min(len(a), len(b)) < AGREE12_BP:
+    it may differ in length (PCR stutter): the clips are also compared from the first base behind it.
+    A clip shorter than AGREE12_BP agrees when all of it (>= SHORT_AGREE_MIN bases) matches the other clip
+    exactly from the junction on (Jeremy, 2026-12-07)"""
+    if not a or not b:
         return False
+    n = min(len(a), len(b))
+    if n < AGREE12_BP:
+        # a clip too short to show 12 bases agrees when the whole of it is the start of the other clip
+        return n >= SHORT_AGREE_MIN and a[:n] == b[:n]
     if _window_agrees(a, b, 0, 0):
         return True
     pa, pb = _lc_prefix(low_complexity_mask(a)), _lc_prefix(low_complexity_mask(b))
