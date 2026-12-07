@@ -11,7 +11,7 @@ private func famOf(_ name: String?) -> String {
 }
 private let segCol: [String: NSColor] = ["flank": P.repeatColor("simple"), "polyA": NSColor.dyn(0x000000, 0xd7dce2),
                                          "unmatched": P.bad, "genomic": P.repeatColor("ERV"), "local": P.repeatColor("LTR"),
-                                         "gap": P.muted]
+                                         "gap": P.muted, "ltr": P.repeatColor("provirus")]
 private func segColor(_ s: ReconSegment) -> NSColor {
     s.type == "element" ? (["L1", "Alu", "SVA"].contains(famOf(s.element)) ? P.repeatColor(famOf(s.element)) : P.repeatColor("other"))
         : segCol[s.type] ?? P.repeatColor("other")
@@ -61,9 +61,13 @@ private func segTip(_ R: Reconstruction, _ sg: ReconSegment) -> String {
             (sg.observed == false ? "\nINFERRED from the consensus — not covered by the junction contigs" : "") +
             (sg.secondary == true ? "\nsecond element (best other consensus for a piece the main element does not explain)" : "") +
             "\nidentity \(sg.identity.map { F.pct($0) } ?? "?") · \(sg.mismatches.map(String.init) ?? "?") mismatches · \(sg.gaps.map(String.init) ?? "?") gap columns\n\(wh)"
+    case "ltr":
+        return "\(sg.label ?? "retroviral LTR")" +
+            "\nidentity \(sg.identity.map { F.pct($0) } ?? "?") · \(sg.mismatches.map(String.init) ?? "?") mismatches · \(sg.gaps.map(String.init) ?? "?") gap columns" +
+            "\nLTR model, not a TPRT element: no poly-A / TSD hallmark is expected\n\(wh)"
     case "local":
         let h = sg.hs1
-        return "matches hs1 \(h?.contig ?? "?"):\(F.int(h?.start))-\(F.int(h?.end)) (\(sg.strand ?? "?")), \((sg.dist ?? 0) >= 0 ? "+" : "")\(F.int(sg.dist)) bp from the site, \(F.pct(sg.identity))\n\(wh)"
+        return "matches hs1\(h?.contig ?? "?"):\(F.int(h?.start))-\(F.int(h?.end)) (\(sg.strand ?? "?")), \((sg.dist ?? 0) >= 0 ? "+" : "")\(F.int(sg.dist)) bp from the site, \(F.pct(sg.identity))\n\(wh)"
     case "genomic":
         let g = sg.genomeMap
         return "maps \(g?.status ?? "?") to \(g?.contig ?? "?"):\(F.int(g?.start))-\(F.int(g?.end)) (\(g?.strand ?? "?")) MAPQ \(g?.mapq.map(String.init) ?? "?")\n\(wh)"
@@ -490,6 +494,7 @@ final class BasesPainter: Painter {
             return ["L1", "Alu", "SVA"].contains(f) ? P.repeatColor(f).alpha(f == "L1" ? 0.16 : 0.18) : nil
         case "polyA": return P.ok.alpha(0.2)
         case "unmatched": return P.bad.alpha(0.22)
+        case "ltr": return P.repeatColor("provirus").alpha(0.22)
         case "genomic": return P.repeatColor("ERV").alpha(0.22)
         case "local": return P.repeatColor("LTR").alpha(0.28)
         default: return nil
@@ -581,6 +586,7 @@ private struct StructureLegend: View {
             Swatch(color: P.repeatColor("SVA"), label: "SVA")
             Swatch(color: P.repeatColor("L1"), label: "consensus-inferred (not observed)", dashed: true)
             Swatch(color: segCol["polyA"]!, label: "poly-A/T"); Swatch(color: P.bad, label: "unmatched")
+            Swatch(color: P.repeatColor("provirus"), label: "retroviral LTR (vector / HERV-K)")
             Swatch(color: P.repeatColor("ERV"), label: "genome elsewhere"); Swatch(color: P.repeatColor("LTR"), label: "near the site")
             Muted("chevrons = element 5′→3′ (poly-A →, poly-T ←) · crossed ribbons = opposite orientation to the element model as drawn (the model is drawn reversed, 3′ left, when that untangles them)")
         }
@@ -589,11 +595,12 @@ private struct StructureLegend: View {
 
 private let evIcon: [String: String] = ["inversion": "⇄", "duplication": "⧉", "rearrangement": "↺", "deletion": "✂", "transduction": "⇢",
                                         "truncation5": "◁", "full5": "◀", "end3": "▷", "polyA": "A", "tsd": "⊓", "deletion_site": "⊔",
-                                        "unresolved": "?", "conflict": "⚠", "filler": "∗", "second_element": "+", "no_element": "∅"]
+                                        "unresolved": "?", "conflict": "⚠", "filler": "∗", "second_element": "+", "no_element": "∅",
+                                        "ltr": "⊂"]
 private func evColor(_ t: String) -> Color? {
     switch t {
     case "inversion", "duplication", "rearrangement", "deletion": return Color(P.accent)
-    case "transduction", "second_element": return Color(P.repeatColor("ERV"))
+    case "transduction", "second_element", "ltr": return Color(P.repeatColor("ERV"))
     case "conflict", "no_element": return Color(P.bad)
     case "unresolved", "filler": return Color(P.warn)
     default: return nil
@@ -609,7 +616,9 @@ private struct SummaryCard: View {
         let nOk = pairs.filter { $0.status == "ok" }.count
         Card(title: "Insert reconstruction", trailing: AnyView(HStack(spacing: 6) {
             if let el { ClassPill(cls: el.name).overlay(EmptyView()) ; Text(el.strand == "-" ? "(− antisense)" : "(+ sense)").font(.system(size: 11)) }
+            else if let l = R.ltr { Pill(text: "\(l.label) · \(l.name)", bg: P.repeatColor("provirus")) }
             else { Pill(text: "no young-element match", bg: P.bad) }
+            if let l = R.ltr, el != nil { Pill(text: "+ \(l.name)", bg: P.repeatColor("provirus")) }
             Muted("\(R.families.joined(separator: " · ")) consensus library")
         })) {
             if let el {
@@ -802,7 +811,7 @@ private struct SegmentsCard: View {
                         }
                         Text(sg.strand.map { $0 == "-" ? "− ←" : "+ →" } ?? "")
                         Text(sg.identity.map { F.pct($0) } ?? "")
-                        Text(sg.type == "element" ? "\(sg.mismatches.map(String.init) ?? "?") / \(sg.gaps.map(String.init) ?? "?")" : "")
+                        Text(sg.type == "element" || sg.type == "ltr" ? "\(sg.mismatches.map(String.init) ?? "?") / \(sg.gaps.map(String.init) ?? "?")" : "")
                     }
                     .font(.system(size: 11.5))
                 }
@@ -812,6 +821,7 @@ private struct SegmentsCard: View {
     private func desc(_ sg: ReconSegment) -> String {
         switch sg.type {
         case "element": return "\(sg.element ?? "?") \((sg.consStart ?? 0) + 1)-\(sg.consEnd ?? 0)\(sg.observed == false ? " (inferred)" : "")\(sg.secondary == true ? " (2nd element)" : "")"
+        case "ltr": return "\(sg.element ?? "?") \((sg.consStart ?? 0) + 1)-\(sg.consEnd ?? 0) (LTR model)"
         case "genomic": let g = sg.genomeMap; return "\(g?.contig ?? "?"):\(F.int(g?.start))-\(F.int(g?.end)) \(g?.status ?? "") MAPQ \(g?.mapq.map(String.init) ?? "?")"
         case "local": return "hs1 \(sg.hs1?.contig ?? "?"):\(F.int(sg.hs1?.start))-\(F.int(sg.hs1?.end)) (\((sg.dist ?? 0) >= 0 ? "+" : "")\(F.int(sg.dist)) bp from site)"
         case "unmatched": return sg.seq ?? ""

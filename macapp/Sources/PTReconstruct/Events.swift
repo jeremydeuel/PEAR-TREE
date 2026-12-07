@@ -4,8 +4,16 @@ import Foundation
 import PTModels
 
 func events(_ segs: [ReconSegment], entName: String?, entLen: Int, strand: String?, kind: String, gap: Int?,
-            contigs: ReconContigs) -> [ReconEvent] {
+            contigs: ReconContigs, ltr: ReconLtr? = nil) -> [ReconEvent] {
     var ev: [ReconEvent] = []
+    // the LTR overlay first: for a provirus it is the identity of the insert, and the `no_element`
+    // event below (no TPRT element) is then only the absence of a retrotransposon
+    if let l = ltr {
+        let orient = l.strand.map { " \($0) strand" } ?? ""
+        ev.append(ReconEvent(type: "ltr",
+                             text: "\(l.label): \(l.name) \(l.aligned) bp of \(l.len) aligned (\(pct0(l.identity)))\(orient)",
+                             len: l.aligned))
+    }
     for s2 in segs where s2.type == "element" && (s2.secondary ?? false) {
         ev.append(ReconEvent(type: "second_element",
                              text: "second element: \(s2.element!) \(s2.consStart! + 1)-\(s2.consEnd!) (\(s2.strand!), \(pct0(s2.identity!))) at model \(s2.start)-\(s2.end)",

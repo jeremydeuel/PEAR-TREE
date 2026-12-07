@@ -147,6 +147,63 @@ final class InsertionRules {
         return best
     }
 
+    // MARK: HERV-K (HML-2) LTR termini
+    // Same anchored-terminus logic as the lentiviral probes above, against the HML-2 LTRs. The probes
+    // are the first / last `ltrAnchorBp + 6` bp of the LTR5_Hs / LTR5A / LTR5B models in
+    // resources/rte_library/ltr_models.fa (tools/rte_library/build_ltr_models.py; PTRules cannot link
+    // PTAlign, so they are inlined — PTRulesTests.testHervkProbesMatchTheLibrary pins them to the file).
+    // An HML-2 LTR is a solo LTR or a provirus terminus: it ends in the retroviral TG…CA, has no
+    // poly-A and no TPRT hallmark, which is what separates it from the SVA whose 3' SINE-R is
+    // HERV-K-LTR-derived — that SINE-R never presents an LTR TERMINUS at the junction.
+    static let hervkTermini: [(String, Bytes, Bytes)] = [
+        ("LTR5_Hs", bytes("TGTGGGGAAAAGCAAGAGAGATCAGA"), bytes("GTGTGTAGGGGCAACCCACCCCTACA")),
+        ("LTR5A", bytes("TGTAGGGAAAAGAAAGAGAGATCAGA"), bytes("GTGTGGAGGGGCAGGCCACCCCTTCA")),
+        ("LTR5B", bytes("TGTAGGGAAAAGAAAGAGAGATCAGA"), bytes("AGGTGTGGAGGGGCTGGCCCCCTTCA")),
+    ]
+
+    /// The HML-2 LTR terminus at one junction, anchored at the insert boundary (as `ltrTerminus`).
+    /// `name` = "5'" (LTR start, TG…) or "3'" (LTR end, …CA) of the matching model.
+    func hervkTerminus(_ side: Character) -> LtrHit? {
+        let ins = Py.upper(insertPart(side))
+        let L = Self.ltrAnchorBp
+        if ins.count < L { return nil }
+        let zone = side == "L" ? Py.slice(ins, -(L + Self.ltrShift), nil) : Py.slice(ins, nil, L + Self.ltrShift)
+        var best: LtrHit? = nil
+        for (model, fivep, threep) in Self.hervkTermini {
+            for (end, term) in [("5'", fivep), ("3'", threep)] {
+                for (strand, probe) in [("+", term), ("-", Py.rc(term))] {
+                    for win in [Py.slice(probe, nil, L), Py.slice(probe, -L, nil)] {
+                        if zone.count - L + 1 <= 0 { continue }
+                        for i in 0..<(zone.count - L + 1) {
+                            let mm = Py.mismatches(zone[i..<(i + L)], win)
+                            if mm <= Self.ltrMaxMM && (best == nil || mm < best!.mm) {
+                                best = ("\(model) \(end)", strand, mm, 0)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return best
+    }
+
+    /// `HERV-K (HML-2) LTR (...)`: an integrated HML-2 LTR terminus at a junction. Reported only when
+    /// the lentiviral probes do NOT hit (a vector is the more specific call) and no poly-A hallmark is
+    /// present (a poly-A at the junction means a TPRT element — SVA's SINE-R, not an LTR integration).
+    func hervkConclusion() -> String? {
+        if hasLeftPolyA() || hasRightPolyA() { return nil }
+        var hits: [(Character, LtrHit)] = []
+        for s in ["L", "R"] as [Character] { if let h = hervkTerminus(s) { hits.append((s, h)) } }
+        if hits.isEmpty { return nil }
+        let strands = Set(hits.map { $0.1.strand })
+        let bits = hits.map { (s, h) -> String in
+            "\(s == "L" ? "left" : "right") \(h.name)\(h.strand)" + (h.mm != 0 ? " (\(h.mm) mm)" : "")
+        }.joined(separator: ", ")
+        let n = hits.count == 2 ? "both junctions" : "one junction"
+        let orient = strands.count == 1 ? ", provirus \(strands.first!)" : ""
+        return "HERV-K (HML-2) LTR (\(n): \(bits)\(orient))"
+    }
+
     enum U3State { case none, intact, deleted, conflict }
 
     /// `_ltr_u3_intact`: both LTRs of one provirus share a structure, so disagreeing junctions
@@ -883,6 +940,9 @@ final class InsertionRules {
         if let ltr = provirusConclusion() { return ret(1683, ltr) }
         if let sv = breakpointSvSubtype() ?? balancedBreakpointSv() { return ret(1686, sv) }
         let base = elementConclusion()
+        // an HML-2 LTR terminus, only where nothing identified the insert (the app's own rule: the
+        // pipeline has no HERV-K call, so this never overrides an element / SV / pseudogene one)
+        if ["artefact", "unknown"].contains(elementClass(base)), let hk = hervkConclusion() { return ret(1684, hk) }
         let cls = elementClass(base)
         if ["ALU", "LINE1", "SVA", "RTE_other"].contains(cls) {
             // additive SV note only for a trustworthy partner: a non-RTE unique locus, or a

@@ -122,7 +122,9 @@ final class PTReconstructTests: XCTestCase {
         var total = 0.0, worst = (0.0, "")
         for c in cases {
             let t0 = Date()
-            let job = Reconstructor.prepare(detail: c.detail, raw: c.raw, library: lib, context: c.ctx)
+            // ltrOverlay off: the LTR models are the app's own addition, reconstruct.py has no counterpart
+            let job = Reconstructor.prepare(detail: c.detail, raw: c.raw, library: lib, context: c.ctx,
+                                            ltrOverlay: false)
             let t1 = Date()
             // the queries must be exactly the Python's map_read calls, in order
             let ok = job.genomeQueries.count == c.maps.count && zip(job.genomeQueries, c.maps).allSatisfy {
@@ -156,7 +158,8 @@ final class PTReconstructTests: XCTestCase {
         let cases = Array(try loadCases().prefix(40))
         let lib = try RteLibrary(libDir: libDir)
         func one(_ c: Case) -> Data {
-            let job = Reconstructor.prepare(detail: c.detail, raw: c.raw, library: lib, context: c.ctx, parallel: false)
+            let job = Reconstructor.prepare(detail: c.detail, raw: c.raw, library: lib, context: c.ctx, parallel: false,
+                                            ltrOverlay: false)
             return try! PTJSON.encode(Reconstructor.finish(job, placements: job.genomeQueries.map { _ in nil }))
         }
         let seq = cases.map(one)

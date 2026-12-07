@@ -72,13 +72,17 @@ public struct ReconstructionJob: Sendable {
     var mainStrand: String?
     var kind: String
     var gap: Int?
+    var ltr: ReconLtr?
 }
 
 public enum Reconstructor {
     /// Phase 1. `parallel`: place reads on the model / extend R and L concurrently (the Python uses a
     /// thread pool there); results do not depend on it.
+    /// `ltrOverlay`: annotate retroviral LTR models (`ltr_models.fa`) over the insert — the app's own
+    /// addition, which reconstruct.py has no counterpart for; pass false for python parity.
     public static func prepare(detail L: LocusDetail, raw: ReconstructionRawInput, library: RteLibrary,
-                               context: ReconstructionContext, parallel: Bool = true) -> ReconstructionJob {
+                               context: ReconstructionContext, parallel: Bool = true,
+                               ltrOverlay: Bool = true) -> ReconstructionJob {
         let cons = consensusEntries(library)
         var out = Reconstruction(id: L.id, patient: L.patient, lift: L.lift, discovery: L.discovery,
                                  annotationClass: L.annotation["class"]?.string, families: cons.map(\.name))
@@ -202,9 +206,34 @@ public enum Reconstructor {
         out.alternatives = scored.prefix(6).map {
             ElementAlternative(name: cons[$0.2].name, family: cons[$0.2].family, score: $0.0, aligned: $0.1)
         }
-        let ent: ConsEntry? = bestS.map { cons[$0.2] }
+        var ent: ConsEntry? = bestS.map { cons[$0.2] }
         var chains: [[ChainSeg]] = bestS?.3 ?? pieces.map { _ in [] }
         for k in 0..<chains.count { for i in 0..<chains[k].count { chains[k][i].element = ent?.name } }
+
+        // ---- 2b. retroviral LTR overlay (lentiviral vector / HERV-K HML-2); see Ltr.swift.
+        // An HML-2 LTR shares its ~490 bp SINE-R with SVA, so the element chooser would call an LTR
+        // insertion "SVA": whichever model explains MORE of the insert decides. A real SVA (>= 1.3 kb)
+        // always beats the LTR's SINE-R share, so element calls do not move.
+        var ltrChains: [[ChainSeg]] = pieces.map { _ in [] }
+        if ltrOverlay {
+            let models = ltrEntries(library)
+            if !models.isEmpty {
+                let elemAligned = chains.reduce(0) { $0 + $1.reduce(0) { $0 + $1.qEnd - $1.qStart } }
+                if let full = ltrOverlayChains(pieces, explained: masks, models: models),
+                   full.info.aligned > elemAligned {
+                    ent = nil
+                    chains = pieces.map { _ in [] }
+                    ltrChains = full.chains
+                    out.ltr = full.info
+                } else {
+                    let explained = zip(masks, chains).map { m, c in m + c.map { ($0.qStart, $0.qEnd) } }
+                    if let hit = ltrOverlayChains(pieces, explained: explained, models: models) {
+                        ltrChains = hit.chains
+                        out.ltr = hit.info
+                    }
+                }
+            }
+        }
         if let ent {
             // pieces the main element does not explain: second element (best other-family consensus)
             for (k, p) in pieces.enumerated() {
@@ -284,6 +313,15 @@ public enum Reconstructor {
                 segs.append((s, nil))
                 ivs.append((sg.qStart, sg.qEnd))
             }
+            for sg in ltrChains[k] {
+                var s = ReconSegment(type: "ltr", start: off + sg.qStart, end: off + sg.qEnd)
+                s.qStart = sg.qStart; s.qEnd = sg.qEnd; s.strand = sg.strand; s.consStart = sg.consStart
+                s.consEnd = sg.consEnd; s.score = sg.score; s.identity = sg.identity; s.mismatches = sg.mismatches
+                s.gaps = sg.gaps; s.aln = sg.aln; s.element = out.ltr?.name; s.observed = true
+                s.label = "\(out.ltr?.label ?? "retroviral LTR") \(out.ltr?.name ?? "") \(sg.consStart + 1)-\(sg.consEnd) (\(sg.strand))"
+                segs.append((s, nil))
+                ivs.append((sg.qStart, sg.qEnd))
+            }
             for (a, b) in uncovered(p.count, ivs, 8) {
                 let sub = Array(p[a..<b])
                 var row = ReconSegment(type: "unmatched", start: off + a, end: off + b)
@@ -349,6 +387,7 @@ public enum Reconstructor {
         job.targets = targets
         job.entName = ent?.name; job.entLen = ent?.len ?? 0
         job.mainStrand = mstrand
+        job.ltr = out.ltr
         return job
     }
 
@@ -371,7 +410,7 @@ public enum Reconstructor {
             }
         }
         out.events = events(out.segments!, entName: job.entName, entLen: job.entLen, strand: job.mainStrand,
-                            kind: job.kind, gap: job.gap, contigs: out.contigs!)
+                            kind: job.kind, gap: job.gap, contigs: out.contigs!, ltr: job.ltr)
         return out
     }
 

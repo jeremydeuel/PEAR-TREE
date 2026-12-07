@@ -48,6 +48,9 @@ enum P {
         "SINE": .dyn(0xf0a97f, 0x9c5a37), "SVA": .dyn(0x2a9d6a, 0x3cc08a), "ERV": .dyn(0x9d4edd, 0xb47bf0),
         "LTR": .dyn(0xc79ae8, 0x7a5a99), "DNA": .dyn(0xb8860b, 0xd4a72c), "simple": .dyn(0x8a939c, 0x6c757d),
         "satellite": .dyn(0x5d6b78, 0x8796a5), "other": .dyn(0xb0b7bf, 0x4b535c),
+        // retroviral LTR models (ltr_models.fa): vector provirus / HERV-K, kept apart from "ERV"
+        // (genome-elsewhere placements) and "LTR" (sequence near the site)
+        "provirus": .dyn(0x0b7285, 0x22b8cf),
     ]
     static func repeatColor(_ key: String) -> NSColor { rc[key] ?? rc["other"]! }
     /// util.js elementKey colour (L1 / Alu / SVA / ERV / other)

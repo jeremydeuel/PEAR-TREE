@@ -144,6 +144,29 @@ public struct ReconElement: Codable, Equatable, Sendable {
     }
 }
 
+/// `ltr`: the retroviral LTR model (`ltr_models.fa`) that explains the insert, when one does.
+/// Orthogonal to `element` (L1/Alu/SVA): a provirus is not a TPRT element, so the element choice is
+/// left untouched and the LTR is drawn as its own `ltr` segments.
+public struct ReconLtr: Codable, Equatable, Sendable {
+    /// model name, e.g. LTR_LENTI_SIN / LTR5_HS
+    public var name: String
+    /// lentivirus | HERVK
+    public var family: String
+    /// the model's length (bp)
+    public var len: Int
+    public var strand: String?
+    /// insert bases the model explains
+    public var aligned: Int
+    public var identity: Double
+    /// human label ("lentiviral vector LTR (self-inactivating)" / "HERV-K (HML-2) LTR")
+    public var label: String
+    public init(name: String, family: String, len: Int, strand: String?, aligned: Int, identity: Double,
+                label: String) {
+        self.name = name; self.family = family; self.len = len; self.strand = strand
+        self.aligned = aligned; self.identity = identity; self.label = label
+    }
+}
+
 public struct ReconTSD: Codable, Equatable, Sendable {
     /// TSD | DELETION | BLUNT | ONE_SIDED ...
     public var kind: String
@@ -374,6 +397,8 @@ public struct Reconstruction: Codable, Equatable, Sendable {
     public var alternatives: [ElementAlternative]?
     public var secondaryElements: [String]?
     public var element: ReconElement?
+    /// retroviral LTR model over the insert (vector provirus / HERV-K); nil = none
+    public var ltr: ReconLtr?
     public var model: ReconModel?
     public var segments: [ReconSegment]?
     public var events: [ReconEvent]?
@@ -388,7 +413,7 @@ public struct Reconstruction: Codable, Equatable, Sendable {
     public var somatic: [String: JSONValue]?
     public var timings: [String: JSONValue]?
     enum CodingKeys: String, CodingKey {
-        case id, patient, lift, discovery, families, error, contigs, alternatives, element, model, segments
+        case id, patient, lift, discovery, families, error, contigs, alternatives, element, ltr, model, segments
         case events, reads, pairs, coverage, disagree, diagnostics, review, somatic, timings
         case annotationClass = "annotation_class", seedTrim = "seed_trim", secondaryElements = "secondary_elements"
         case annotationOverride = "annotation_override"

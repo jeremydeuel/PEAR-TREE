@@ -106,6 +106,23 @@ SW element fits, minimap2 placements, reconstruction) so the UI can show *why* a
 `evidence` blobs (cheap) at import, when `rulesVersion` differs from `re_rules`, and on demand.
 The pipeline's `class`/`conclusion` are never overwritten; the UI shows both and flags `re_class != class`.
 
+### Retroviral LTRs (the app's own addition, no python counterpart)
+
+`resources/rte_library/ltr_models.fa` (see that directory's README) holds the lentiviral-vector LTR and the
+HERV-K (HML-2) LTRs. Two places use them, and neither touches an L1/Alu/SVA call:
+
+- **PTRules**: `provirusConclusion()` (ported from annotate_v2 → `PROVIRUS_LTR`) and `hervkConclusion()`
+  (`HERV-K (HML-2) LTR …` → `HERVK_LTR`). Both anchor an LTR **terminus** probe at the junction. The HERV-K rule
+  is additionally gated on there being no poly-A hallmark and on nothing else having identified the insert
+  (`artefact` / `unknown` only), so an SVA — whose 3' SINE-R is HERV-K-LTR-derived — is never re-labelled. Its
+  probes are the models' own first/last 26 bp, pinned to the FASTA by `PTRulesTests.LtrRuleTests`.
+- **PTReconstruct**: the LTR overlay (`Ltr.swift`). The element choice runs first over L1/Alu/SVA as before; an
+  LTR model replaces it only when it explains **more** insert bases, otherwise it annotates what the element
+  leaves. Hits become `ltr` segments plus a top-level `ltr` ({name, family, len, strand, aligned, identity,
+  label}) and an `ltr` event. `Reconstructor.prepare(… ltrOverlay: false)` restores python parity (the gold
+  replay passes it). `ptreview ltr-scan <doc>` re-runs just this over a document's stored junction contigs, so a
+  document imported before a model change can be checked without re-importing.
+
 ## Coordinates / orientation
 Exactly as `insertion_review/SPEC.md` ("Coordinates in the JSON", LEFT/RIGHT ⇔ `:L`/`:R`, hs1-site-forward display,
 − strand chains). Do not re-derive: port the Python and prove it against the gold JSON.
