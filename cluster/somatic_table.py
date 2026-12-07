@@ -33,6 +33,21 @@ Artefact checks cap a call at tier D and say why in tier_note:
                       Note the measured expectation there was 0.616 vs the 0.648 the germline-het
                       refbias gives; that gap is NOT transferable -- a ~5 kb provirus is not an Alu --
                       so the fix is the dispersion term, not a new b
+                      EXEMPT (flagged, not capped) when both clips are >= 50 bp AND the carriers pool
+                      >= 5 alt reads: on the reviewed calls of 45 runs (2026-12-05) the test alone had
+                      demoted 48 true insertions (22 validated vector insertions) with 224 FPs; the
+                      exemption releases 29 of the 48 and 5 of the 224. A long clip on both ends with
+                      >= 5 reads is not the 2-3-read artefact band the test was built for
+  * short clip cap    (--insertions-dir) the SHORTER of the two clip consensuses decides (reviewed calls of 45
+                      runs, 2026-12-05: 1203 FP, 860 vector TP, 132 other TP; of the 429 FPs then still in
+                      tiers B/C these cap 215, with 2 of the 98 non-vector TPs and no vector insertion):
+                        - < 15 bp, any class                                            (114 FP / 0 TP over all tiers)
+                        - < 50 bp, <= 2 carriers, class unknown / not annotated / templated_insertion /
+                          non_RTE_SV / artefact / microsatellite                        (600 FP / 3 TP)
+                        - < 30 bp, <= 2 carriers, RTE class with no poly-A on either end (85 FP / 4 TP)
+                      Clade calls (> 2 carriers) are only held to the first: the 3 TPs the second would
+                      hit without that limit have 10-13 carriers. Vector insertions annotated before the
+                      PROVIRUS_LTR class existed carry class `unknown` and 9 of them have a 37-46 bp clip
   * hemizygous a.f.   (--copy-number + --tree) every carrier sits inside a clade that LOST the locus' region
                       (copy_number.tsv event `loss`), so a real insertion is in every remaining copy -- whether
                       it arose before the loss (on the kept homolog) or after it -- and the pooled allele fraction
@@ -143,6 +158,13 @@ LR_MIN_BP = 30               # >= this many bp placed,
 LR_MIN_DIST = 100            # one piece from >= this far (not just the flank / TSD at the junction),
 LR_POLYA_MAX = 40            # and no poly-A this long (a real TPRT tail),
 LR_MAX_FRAGMENTS = 3         # and no colony with more independent junction fragments on BOTH ends (a real local SV)
+CLIP_MIN_BP = 15             # short-clip cap: the shorter clip under this, whatever the class;
+CLIP_NONRTE_BP = 50          # under this when the class names no element (CLIP_NONRTE_CLASSES);
+CLIP_RTE_NOPOLYA_BP = 30     # under this for an RTE class without a poly-A on either end;
+CLIP_MAX_CARRIERS = 2        # the two class rules only judge calls with at most this many carriers
+CLIP_NONRTE_CLASSES = {"", "unknown", "templated_insertion", "non_RTE_SV", "artefact", "microsatellite"}
+HET_EXEMPT_CLIP_BP = 50      # low-allele-fraction test: flagged, not capped, when both clips are >= this ...
+HET_EXEMPT_ALT = 5           # ... and the carriers pool >= this many alt reads
 RTE_K = 11                 # tract-rule exemption: seed k-mer for the clip vs the RTE consensus library
 RTE_CLIP_MIN, RTE_CLIP_COV, RTE_CLIP_ID = 25, 0.6, 0.85   # clip is RTE sequence: >= 25 bp, >= 60 % aligned at >= 85 %
 
@@ -947,6 +969,28 @@ def clip_len(cons, evid, loc, side):
     return 0
 
 
+def short_clip_cap(ecls, ln, rn, n_carriers, polya):
+    """'' or why the call is capped at tier D for its SHORTER clip (ln / rn = clip_len of the two ends,
+    ecls = annotate_v2 class, '' when not annotated, polya = a poly-A on either end). See the module
+    docstring for the reviewed counts behind the three thresholds."""
+    short = min(ln, rn)
+    what = f"short clip: L{ln}/R{rn} bp"
+    if short < CLIP_MIN_BP:
+        return f"{what}, shorter end < {CLIP_MIN_BP}"
+    if n_carriers > CLIP_MAX_CARRIERS:
+        return ""
+    if ecls in CLIP_NONRTE_CLASSES and short < CLIP_NONRTE_BP:
+        return f"{what}, shorter end < {CLIP_NONRTE_BP} with no element class ({ecls or 'not annotated'})"
+    if ecls in RTE_CLASSES and not polya and short < CLIP_RTE_NOPOLYA_BP:
+        return f"{what}, shorter end < {CLIP_RTE_NOPOLYA_BP} for {ecls} without a poly-A"
+    return ""
+
+
+def het_exempt(ln, rn, pool_alt):
+    """the low-allele-fraction test only flags a call with a long clip on both ends and enough alt reads"""
+    return min(ln, rn) >= HET_EXEMPT_CLIP_BP and pool_alt >= HET_EXEMPT_ALT
+
+
 def nonlocal_mates(loc, reads_by, genome, window):
     """MATE reads of the locus carrying >= SHORT_MATE_MIN bp of non-homopolymer sequence that does not
     place on the reference within +-window: sequence from inside an insertion (or from a far partner).
@@ -1517,6 +1561,13 @@ def main():
             notes.append(tt_note)
         elif tt == "flag":
             flags.append(tt_note)
+        ln = rn = 0
+        if a.insertions_dir and not k:
+            ln, rn = clip_len(cons, evid, loc, "L"), clip_len(cons, evid, loc, "R")
+            sc = short_clip_cap("" if ecls in (".", "NA", "nan") else ecls, ln, rn, len(carriers),
+                                an.get("left_polyA") == "Y" or an.get("right_polyA") == "Y")
+            if sc:
+                notes.append(sc)
         hemi = cn_hemizygous(loc, carriers, cn_events) if cn_events and jc in ("clade", "private", "trunk") else ""
         if a.het_alpha > 0 and not k and pool_alt + pool_ref > 0 and hemi:
             kind = j.get("locus_kind") or f2.get("locus_kind", "")
@@ -1531,8 +1582,13 @@ def main():
             b = bias.get(kind, bias.get("global", 1.0))
             ph = betabinom_cdf(pool_alt, pool_alt + pool_ref, b / (1 + b), a.het_rho)
             if ph < a.het_alpha:
-                notes.append(f"allele fraction {pool_alt}/{pool_alt + pool_ref} below heterozygous "
-                             f"(expected {b / (1 + b):.2f}, rho = {a.het_rho:g}, p = {ph:.2g})")
+                msg = (f"allele fraction {pool_alt}/{pool_alt + pool_ref} below heterozygous "
+                       f"(expected {b / (1 + b):.2f}, rho = {a.het_rho:g}, p = {ph:.2g})")
+                if het_exempt(ln, rn, pool_alt):
+                    flags.append(f"flag: {msg}, not capped: both clips >= {HET_EXEMPT_CLIP_BP} bp "
+                                 f"and >= {HET_EXEMPT_ALT} alt reads")
+                else:
+                    notes.append(msg)
         if notes and tier in ("B", "C"):
             notes.insert(0, f"tier {tier} -> D")
             tier = "D"
@@ -1639,6 +1695,10 @@ def main():
                             f"b = the joint reference bias; a colony is clonal"
                             + (f"; below hemizygous instead when every carrier is inside a clade with a copy-number "
                                f"LOSS of the locus: {CN_HEMI_AF} at odds x b" if cn_events else "") + "), "
+                            f"(only flagged when both clips are >= {HET_EXEMPT_CLIP_BP} bp and the carriers pool "
+                            f">= {HET_EXEMPT_ALT} alt reads), or a short clip -- the shorter clip consensus is "
+                            f"< {CLIP_MIN_BP} bp, or < {CLIP_NONRTE_BP} bp with no element class, or < {CLIP_RTE_NOPOLYA_BP} bp "
+                            f"for an RTE class without a poly-A (the last two only with <= {CLIP_MAX_CARRIERS} carriers), "
                             f"or a poly-A tract read-through -- the TSD is a reference single-base run >= {TRACT_MIN} bp "
                             f"with both breakpoints on its ends and no clip is RTE sequence (one breakpoint only: "
                             f"'flag:', not capped)"
