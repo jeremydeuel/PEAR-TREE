@@ -122,10 +122,24 @@ class JunctionFragments(unittest.TestCase):
         record = unit[5:] + unit + "caccccccctcc"
         read = unit[20:] + unit + "CCCCCAGTCCCCCACC"
         self.assertEqual(junction_clip(read, "R", record), "CCCCCAGTCCCCCACC")
+        noisy = unit[20:] + unit[:20] + "T" + unit[21:40] + "A" + unit[41:] + "CCCCCAGTCCCCCACC"   # read errors
+        self.assertEqual(junction_clip(noisy, "R", record), "CCCCCAGTCCCCCACC")
         # and mirrored: an L clip sits in front of the FIRST copy
         record = "ggtgggggactgg" + unit + unit[:-5]
         read = "GGTGGGGGACTGGGGG" + unit + unit[:40]
         self.assertEqual(junction_clip(read, "L", record), "GGTGGGGGACTGGGGG"[::-1])
+
+    def test_cap_is_lifted_when_the_locus_passes(self):
+        reason = TAG + " (best c1: L1/R2)"
+        self.assertEqual(retier("D", "tier B -> D; " + reason, "", True), ("B", None, "uncapped"))
+        self.assertEqual(retier("D", "tier C -> D; " + reason + "; flag: x", "", True), ("C", "flag: x", "uncapped"))
+        # another cap keeps the row at D, only this reason goes
+        self.assertEqual(retier("D", "tier B -> D; phylo_violating; " + reason, "", True),
+                         ("D", "tier B -> D; phylo_violating", "unnoted"))
+        self.assertEqual(retier("D", reason, "", True), ("D", None, "unnoted"))
+        # not counted (no reads) or still failing: untouched
+        self.assertEqual(retier("D", "tier B -> D; " + reason, "", False)[2], "")
+        self.assertEqual(retier("D", "tier B -> D; " + reason, reason, False)[2], "")
 
     def test_two_on_each_end(self):
         self.assertTrue(fragments_ok(2, 2) and fragments_ok(2, 3))

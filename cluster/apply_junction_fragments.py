@@ -40,24 +40,52 @@ CAPPED = re.compile(r"^tier ([BC]) -> D(?:; )?")
 FRAG_COL = "junction_fragments (best colony L/R)"
 
 
-def fragment_reasons(loci, cons, reads_by):
-    """{locus: (reason, support text)} for the loci no colony supports on both ends; loci without any
-    read in reads_by are skipped (nothing to count from, e.g. a bundle that carries only part of a run)"""
+def fragment_support(loci, cons, reads_by):
+    """{locus: (passes, support text)} for the loci that have reads in reads_by; the others are skipped
+    (nothing to count from, e.g. a bundle that carries only part of a run)"""
     out = {}
     for loc in loci:
         if loc not in reads_by:
             continue
-        sup = junction_support(reads_by[loc], cons, loc)
-        best = best_support(sup)
-        txt = f"{best[0]}: L{best[1][0]}/R{best[1][1]}" if best else ""
-        if not best or not fragments_ok(*best[1]):
-            out[loc] = (TAG + (f" (best {txt})" if txt else " (no junction reads)"), txt)
+        best = best_support(junction_support(reads_by[loc], cons, loc))
+        out[loc] = (bool(best) and fragments_ok(*best[1]), f"{best[0]}: L{best[1][0]}/R{best[1][1]}" if best else "")
     return out
 
 
-def retier(tier, note, reason):
-    """(tier, note, what: '' / 'capped' / 'noted') for one somatic row"""
+def fragment_reasons(loci, cons, reads_by, passing=None):
+    """{locus: (reason, support text)} for the loci no colony supports on both ends. `passing`, when given,
+    is filled with {locus: support text} of the counted loci that DO pass (to lift an earlier cap)"""
+    out = {}
+    for loc, (ok, txt) in fragment_support(loci, cons, reads_by).items():
+        if not ok:
+            out[loc] = (TAG + (f" (best {txt})" if txt else " (no junction reads)"), txt)
+        elif passing is not None:
+            passing[loc] = txt
+    return out
+
+
+def uncap(tier, note):
+    """a row that carries this script's reason but passes the rule now (the rule changed, or a counting
+    bug was fixed): the reason goes; with no other cap left the original tier comes back.
+    -> (tier, note, 'uncapped' / 'unnoted')"""
+    m = CAPPED.match(note)
+    orig = m.group(1) if m else None
+    body = note[m.end():] if m else note
+    i = body.find("flag: ")
+    caps, flags = (body, "") if i < 0 else (body[:i].rstrip("; "), body[i:])
+    caps = "; ".join(x for x in caps.split("; ") if x and not x.startswith(TAG))
+    if orig and not caps:
+        return orig, flags or None, "uncapped"
+    head = f"tier {orig} -> D" if orig else ""
+    return tier, "; ".join(x for x in (head, caps, flags) if x) or None, "unnoted"
+
+
+def retier(tier, note, reason, passes=False):
+    """(tier, note, what: '' / 'capped' / 'noted' / 'uncapped' / 'unnoted') for one somatic row; `passes` =
+    the locus was counted and passes the rule"""
     note = str(note or "")
+    if passes and not reason and TAG in note:
+        return uncap(tier, note)
     if not reason or tier == "A" or TAG in note:
         return tier, note or None, ""
     m = CAPPED.match(note)
@@ -90,25 +118,27 @@ def source_files(src, tmp):
     return None, None, None
 
 
-def patch_doc(con, reasons):
-    """loci.tier / tier_note / somatic_json <- the cap; returns {what: n}"""
+def patch_doc(con, reasons, passing=None):
+    """loci.tier / tier_note / somatic_json <- the cap (or its removal for `passing` loci); returns {what: n}"""
     n = {}
+    passing = passing or {}
     for id_, tier, note, sj in con.execute("select id, tier, tier_note, somatic_json from loci").fetchall():
-        t, tn, what = retier(tier, note, reasons.get(id_, ("", ""))[0])
+        t, tn, what = retier(tier, note, reasons.get(id_, ("", ""))[0], id_ in passing)
         if not what:
             continue
         n[what] = n.get(what, 0) + 1
+        txt = reasons[id_][1] if id_ in reasons else passing.get(id_, "")
         j = json.loads(sj) if sj else None
         if j is not None and "tier" in j:
             j["tier"], j["tier_note"] = t, tn
-            if FRAG_COL in j and reasons[id_][1]:
-                j[FRAG_COL] = reasons[id_][1]
+            if FRAG_COL in j and txt:
+                j[FRAG_COL] = txt
             sj = json.dumps(j, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         con.execute("update loci set tier=?, tier_note=?, somatic_json=? where id=?", (t, tn, sj, id_))
     return n
 
 
-def patch_xlsx(xlsx, reasons):
+def patch_xlsx(xlsx, reasons, passing=None):
     """the same cap on the somatic sheet (re-sorted as somatic_table.py sorts); returns rows changed"""
     import openpyxl
     wb = openpyxl.load_workbook(xlsx, read_only=False, data_only=True)
@@ -124,12 +154,13 @@ def patch_xlsx(xlsx, reasons):
     n = 0
     for r in som[1:]:
         loc = str(r[H["locus"]])
-        tier, note, what = retier(r[H["tier"]], r[H["tier_note"]], reasons.get(loc, ("", ""))[0])
+        tier, note, what = retier(r[H["tier"]], r[H["tier_note"]], reasons.get(loc, ("", ""))[0], loc in (passing or {}))
         if what:
             n += 1
             r[H["tier"]], r[H["tier_note"]] = tier, note
-            if FRAG_COL in H and reasons[loc][1]:
-                r[H[FRAG_COL]] = reasons[loc][1]
+            txt = reasons[loc][1] if loc in reasons else (passing or {}).get(loc, "")
+            if FRAG_COL in H and txt:
+                r[H[FRAG_COL]] = txt
     if not n:
         return 0
     rank = {"A": 0, "B": 1, "C": 2, "D": 3}
@@ -176,20 +207,21 @@ def main():
                 con.close()
                 continue
             loci = {r[0] for r in con.execute("select id from loci where coalesce(tier, '') != 'A'")}
-            reasons = fragment_reasons(loci, read_consensus(comb, loci), read_reads(reads, loci))
+            passing = {}
+            reasons = fragment_reasons(loci, read_consensus(comb, loci), read_reads(reads, loci), passing)
         if a.dry_run:
             n = {}
             for id_, tier, note in con.execute("select id, tier, tier_note from loci"):
-                what = retier(tier, note, reasons.get(id_, ("", ""))[0])[2]
+                what = retier(tier, note, reasons.get(id_, ("", ""))[0], id_ in passing)[2]
                 if what:
                     n[what] = n.get(what, 0) + 1
         else:
-            if a.backup_dir and reasons:
+            if a.backup_dir and (reasons or passing):
                 os.makedirs(a.backup_dir, exist_ok=True)
                 shutil.copy2(doc, os.path.join(a.backup_dir, name))
             reviews = con.execute("select * from reviews order by locus").fetchall()
-            n = patch_doc(con, reasons)
-            if xlsx and not a.no_xlsx and patch_xlsx(xlsx, reasons):
+            n = patch_doc(con, reasons, passing)
+            if xlsx and not a.no_xlsx and patch_xlsx(xlsx, reasons, passing):
                 row = con.execute("select value from meta where key='source_stamp'").fetchone()
                 st = json.loads(row[0]) if row else {}
                 s = os.stat(xlsx)
@@ -203,7 +235,8 @@ def main():
         for k, v in n.items():
             total[k] = total.get(k, 0) + v
         print(f"{name}: {len(reasons)} of {len(loci)} calls fail the junction-fragment rule; "
-              f"{n.get('capped', 0)} B/C -> D, {n.get('noted', 0)} tier-D notes; "
+              f"{n.get('capped', 0)} B/C -> D, {n.get('noted', 0)} tier-D notes, "
+              f"{n.get('uncapped', 0)} caps lifted, {n.get('unnoted', 0)} notes removed; "
               + ("[dry run]" if a.dry_run else "now " + " ".join(f"{t}={tiers.get(t, 0)}" for t in "ABCD")))
     print(f"total over {len(docs)} documents: " + (", ".join(f"{v} {k}" for k, v in sorted(total.items())) or "nothing to change")
           + ("  [dry run]" if a.dry_run else ""))

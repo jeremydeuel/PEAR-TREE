@@ -161,6 +161,7 @@ MIN_OTHER_END_FRAGMENTS = 2   # ... and on the other end of the same colony (1 =
 POLYA_ONLY_END_IS_ONE = False # True: an end whose clips show only poly-A counts 1 (belongs to the 2 + 1 rule)
 AGREE12_BP = 12               # fragments of an end must agree on this many consecutive clip bases ...
 FRAG_AGREE_EDITS = 2          # ... with at most this many mismatches / indels ...
+CLIP_FLANK_ID = 0.85          # a read's flank part must match the record's flank at this identity to place its clip
 SHORT_AGREE_MIN = 5           # a clip shorter than AGREE12_BP agrees when ALL of it (>= this many bases) matches exactly
 END_INFO_BP = 6               # an end "shows more than poly-A" when a clip has this many bases outside low complexity
 FRAGMENT_RULE = (f"no colony with >= {MIN_JUNCTION_FRAGMENTS} agreeing independent junction fragments on one end "
@@ -399,51 +400,39 @@ def agrees(mate, insert, k=12):
     return False
 
 
-def _occurrences(s, sub):
-    k = s.find(sub)
-    while k >= 0:
-        yield k
-        k = s.find(sub, k + 1)
+def _after_flank(read, flank):
+    """read = ...FLANK + clip: the part of the read behind the flank's end, or None when the flank is not
+    there. Candidate junctions come from the three 8-mers at the flank's end; the one at which the read in
+    front of it matches the flank best, base by base and end-aligned, wins (>= CLIP_FLANK_ID over >= 15
+    bases). So a sequencing error next to the junction does not hide it, and in a flank that is a tandem
+    repeat the junction is the LAST copy, not an earlier one (OO13 chr20:62058926 RIGHT, a 60-bp repeat:
+    locating the flank by its first exact 15-mer made 50 bp of REFERENCE the 'clip' of every read)"""
+    best = None
+    for shift in (0, 8, 16):
+        seed = flank[len(flank) - shift - 8:len(flank) - shift]
+        if len(seed) < 8:
+            break
+        k = read.find(seed)
+        while k >= 0:
+            end = k + 8 + shift
+            if end <= len(read):
+                n = min(end, len(flank))
+                m = sum(x == y for x, y in zip(reversed(read[:end]), reversed(flank)))
+                if n >= 15 and m >= CLIP_FLANK_ID * n and (best is None or (2 * m - n, end) > best):
+                    best = (2 * m - n, end)
+            k = read.find(seed, k + 1)
+    return None if best is None else read[best[1]:]
 
 
 def junction_clip(read, side, record):
     """the clipped (inserted) part of an allele-forward junction read, JUNCTION FIRST (an L clip is
-    reversed), located with the combined record's reference flank; None when the flank is not found in the
-    read -- unlike insert_part there is no fallback to the consensus, which every read would 'agree' with.
-    The 15-mer of the flank next to the junction can occur more than once in the read (flank inside a
-    tandem repeat: OO13 chr20:62058926 RIGHT, a 60-bp repeat -- the first copy made 50 bp of REFERENCE the
-    'clip' of every read): the occurrence whose surroundings continue the flank furthest is the junction"""
+    reversed), located with the combined record's reference flank (`:L` = clip + FLANK, `:R` = FLANK +
+    clip; see _after_flank); None when the flank is not found in the read -- unlike insert_part there is
+    no fallback to the consensus, which every read would 'agree' with"""
     flank = "".join(c for c in record if c.isupper())
     if len(flank) < 15:
         return None
-    if side == "L":
-        def extent(k, off):          # read[k:] against flank[off:]
-            n = 0
-            while k + n < len(read) and off + n < len(flank) and read[k + n] == flank[off + n]:
-                n += 1
-            return n
-        for off in (0, 15):
-            if len(flank) < off + 15:
-                break
-            hits = [k for k in _occurrences(read, flank[off:off + 15]) if k >= off]
-            if hits:
-                k = max(hits, key=lambda k: (extent(k, off), -k))
-                return read[:k - off][::-1]
-    else:
-        def extent(k, off):          # read[:k] against flank[:len(flank) - off - 15], backwards
-            n, j = 0, len(flank) - off - 15
-            while k - 1 - n >= 0 and j - 1 - n >= 0 and read[k - 1 - n] == flank[j - 1 - n]:
-                n += 1
-            return n
-        for off in (0, 15):
-            if len(flank) < off + 15:
-                break
-            anchor = flank[len(flank) - off - 15:len(flank) - off]
-            hits = [k for k in _occurrences(read, anchor) if k + 15 + off <= len(read)]
-            if hits:
-                k = max(hits, key=lambda k: (extent(k, off), k))
-                return read[k + 15 + off:]
-    return None
+    return _after_flank(read[::-1], flank[::-1]) if side == "L" else _after_flank(read, flank)
 
 
 def _window_agrees(a, b, start_a, start_b):
