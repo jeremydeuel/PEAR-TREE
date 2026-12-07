@@ -316,10 +316,36 @@ struct Scratch {
 }
 
 /// `_vote`
+/// align_ops() through a per-vote memo: within one vote() the consensus is fixed, so reads with
+/// the same bases (PCR copies, identical clips) get the same alignment -- computed once.
+fn align_ops_memo<'r>(
+    memo: &mut rustc_hash::FxHashMap<(&'r [u8], bool), Option<Vec<Op>>>,
+    read: &'r [u8],
+    cons: &[u8],
+    anchored: bool,
+    target: &mut Vec<u8>,
+    out: &mut Vec<Op>,
+) -> bool {
+    if let Some(hit) = memo.get(&(read, anchored)) {
+        out.clear();
+        return match hit {
+            Some(ops) => {
+                out.extend_from_slice(ops);
+                true
+            }
+            None => false,
+        };
+    }
+    let ok = align_ops(read, cons, anchored, target, out);
+    memo.insert((read, anchored), if ok { Some(out.clone()) } else { None });
+    ok
+}
+
 fn vote(cons: &[u8], reads: &[Enc], min_overlap: u64, s: &mut Scratch) -> Vec<Col> {
     let n_real = cons.len();
     let mut cols: Vec<Col> = Vec::new();
     let nwords = s.nwords;
+    let mut memo: rustc_hash::FxHashMap<(&[u8], bool), Option<Vec<Op>>> = rustc_hash::FxHashMap::default();
     for e in reads {
         let r = e.r;
         if e.fwd.b.is_empty() {
@@ -327,7 +353,7 @@ fn vote(cons: &[u8], reads: &[Enc], min_overlap: u64, s: &mut Scratch) -> Vec<Co
         }
         let rle: &Rle;
         if r.anchored {
-            if !align_ops(&e.fwd.b, cons, true, &mut s.target, &mut s.ops) {
+            if !align_ops_memo(&mut memo, &e.fwd.b, cons, true, &mut s.target, &mut s.ops) {
                 continue;
             }
             rle = &e.fwd;
@@ -335,7 +361,7 @@ fn vote(cons: &[u8], reads: &[Enc], min_overlap: u64, s: &mut Scratch) -> Vec<Co
             let mut best: Option<(u64, &Rle)> = None;
             for orient in 0..2 {
                 let cand = if orient == 0 { &e.fwd } else { e.rev.as_ref().unwrap() };
-                if !align_ops(&cand.b, cons, false, &mut s.target, &mut s.tmp) {
+                if !align_ops_memo(&mut memo, &cand.b, cons, false, &mut s.target, &mut s.tmp) {
                     continue;
                 }
                 let (ok, bp) = mate_overlap_ok(&s.tmp, &cand.b, &cand.l, cons, n_real, min_overlap);
@@ -677,16 +703,23 @@ pub fn indel_aware_consensus(reads: &[ClipRead], min_depth: usize, polya_min_len
     };
     let seeds: Vec<&Rle> = enc.iter().filter(|e| e.r.anchored).map(|e| &e.fwd).collect();
     let mut cons = pick_seed(&seeds);
+    // vote() is a pure function of (cons, reads): when the refinement converges (new == cons)
+    // the final pass reuses that last vote instead of re-aligning every read to the same cons
+    let mut converged: Option<Vec<Col>> = None;
     for _ in 0..ITERATIONS {
         let cols = vote(&cons, &enc, MATE_MIN_OVERLAP, &mut s);
         let (dec, _r) = decide(&cols, false, min_depth);
         let new = expand_bases(&dec);
         if new == cons {
+            converged = Some(cols);
             break;
         }
         cons = new;
     }
-    let cols = vote(&cons, &enc, MATE_MIN_OVERLAP, &mut s);
+    let cols = match converged {
+        Some(c) => c,
+        None => vote(&cons, &enc, MATE_MIN_OVERLAP, &mut s),
+    };
     let (dec, reason) = decide(&cols, true, min_depth);
     drop(cols);
     let merged = expand(dec);
