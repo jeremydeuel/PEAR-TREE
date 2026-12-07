@@ -141,7 +141,7 @@ def patch_xlsx(xlsx, reasons):
         by["README"][1] = [r for r in by["README"][1] if not (r and r[0] == README_KEY)] + [[
             README_KEY, "applied afterwards by cluster/apply_junction_fragments.py: tier D when " + FRAGMENT_RULE
                         + "; fragments that share a molecule end are one, fragments of an end must agree on 12 "
-                        "clip bases outside low complexity (a poly-A-only end is one), a discordant pair never counts"]]
+                        "clip bases, an end that shows only poly-A is one fragment, a discordant pair never counts"]]
     if not os.path.exists(xlsx + ".pre-junction-fragments"):
         shutil.copy2(xlsx, xlsx + ".pre-junction-fragments")
     write_xlsx(xlsx + ".tmp", [tuple(s) for s in sheets])

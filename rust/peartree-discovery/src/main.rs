@@ -299,7 +299,7 @@ fn main() -> io::Result<()> {
         }
         if config.partner_active() {
             eprintln!(
-                "evidence floor: one end needs the floor, its partner end >= {} fragment(s) (partner_min_fragments; the passing end must show >= 12 bases outside low complexity)",
+                "evidence floor: one end needs the floor, its partner end >= {} fragment(s) (partner_min_fragments; the passing end must show >= 6 bases outside low complexity)",
                 config.partner_min_fragments
             );
         } else if config.partner_min_fragments > 0 {

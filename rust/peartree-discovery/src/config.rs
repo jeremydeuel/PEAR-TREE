@@ -361,7 +361,7 @@ pub struct DiscoveryConfig {
     /// PARTNER end of a junction that passes it, when it has >= this many independent fragments
     /// (Jeremy 2026-12-07: one end needs >= 2 fragments, the other end may have 1). Such a
     /// partner junction is never emitted with another partner junction, with a poly-A-mate end,
-    /// or one-sided, and the passing end must show >= 12 bases outside low-complexity sequence
+    /// or one-sided, and the passing end must show >= 6 bases outside low-complexity sequence
     /// (a poly-A-only end counts as one fragment however many reads it has). 0 = off (legacy:
     /// both ends need the floor; byte-identical).
     pub partner_min_fragments: usize,

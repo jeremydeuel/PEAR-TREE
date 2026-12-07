@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cluster"))
-from somatic_table import clips_agree, fragments_ok, junction_support  # noqa: E402
+from somatic_table import clips_agree, fragments_ok, junction_support, shows_more_than_polya  # noqa: E402
 from apply_junction_fragments import TAG, fragment_reasons, retier  # noqa: E402
 
 # PD40315gf 17:8252866-8252839, LEFT end: the junction read of one molecule, stored as a CLIP fragment and
@@ -86,12 +86,24 @@ class JunctionFragments(unittest.TestCase):
         self.assertTrue(clips_agree("GATTACAGCTTGACCGTTAGC", "GATACAGCTTGACCGATAGC"))
         self.assertFalse(clips_agree("GATTACAGCTTGACCGTTAGC", "CTGAATGCCAGTTAGGACTTA"))
         self.assertFalse(clips_agree("GATTACAGCTT", "GATTACAGCTT"))                       # < 12 bases
-        self.assertFalse(clips_agree("A" * 30, "A" * 30))                                # poly-A is no agreement
+        self.assertTrue(clips_agree("A" * 30, "A" * 30))                                 # poly-A bases count ...
+        self.assertFalse(shows_more_than_polya("A" * 30))                                # ... but not as an end
         # the tail may differ in length (stutter) when real sequence follows it
         self.assertTrue(clips_agree("A" * 20 + "GATTACAGCTTGACCGTTAGC", "A" * 26 + "GATTACAGCTTGACCGTTAGC"))
         other = JUNCTION[:87].replace("G", "T")[::-1] + JUNCTION[87:]   # same flank, another clip
         r = reads(("CLIP", "f1", JUNCTION, ANCHOR), ("CLIP", "f2", other[9:] + "TCTCCTGCC", second))
         self.assertEqual(junction_support(r, CONS, LOC)["c1"][0], 1)
+
+    def test_polya_counts_once_the_end_shows_more(self):
+        # Jeremy 2026-12-07: a second fragment that reaches only into the poly-A tail still counts when
+        # another clip of the end shows real sequence behind the tail
+        tail = "TTAGGCATCGATTGCA"
+        loc = "chr6:98497538-98497543"
+        cons = {(loc, "L"): "a" * 45 + TAIL}
+        g = "G" * 151
+        long_clip = (tail + "A" * 45 + TAIL)[:151]
+        r = reads(("CLIP", "a", long_clip, g), ("CLIP", "b", ("A" * 30 + TAIL + "CCGGTTAACC")[:151], g))
+        self.assertEqual(junction_support(r, cons, loc)["c1"][0], 2)
 
     def test_two_plus_one(self):
         self.assertTrue(fragments_ok(2, 1) and fragments_ok(1, 3))
@@ -110,10 +122,10 @@ class JunctionFragments(unittest.TestCase):
         cons = {(loc, "L"): junction[:23].lower() + junction[23:]}
         r = reads(("CLIP", "f1", junction, mate), ("CLIP", "f2", junction, junk))
         self.assertEqual(junction_support(r, cons, loc)["c1"][0], 1)
-        # a second molecule starting 7 bp further in is a second molecule, but its 16-bp clip is poly-T
-        # plus 6 bases: no 12 informative bases to agree on, so the end still counts one fragment
+        # a junction read starting 7 bp further in is a second molecule; its 16-bp clip is poly-T plus 6
+        # bases and agrees with the other clip on 12 bases (poly-T counts, the end shows more than poly-T)
         r = reads(("CLIP", "f1", junction, mate), ("CLIP", "f2", junction[7:] + "ACGTTGC", junk))
-        self.assertEqual(junction_support(r, cons, loc)["c1"][0], 1)
+        self.assertEqual(junction_support(r, cons, loc)["c1"][0], 2)
 
     def test_mate_with_stutter_indel_is_the_same_mate(self):
         # PD41048b_lo0169 chr1:12648128-12648160 LEFT: read 2 of the two copies differs by an 8-bp (TTCC)n
