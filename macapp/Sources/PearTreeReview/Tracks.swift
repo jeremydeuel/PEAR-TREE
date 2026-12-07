@@ -380,7 +380,8 @@ final class Site400Painter: Painter {
         for x in v.highlights where x.type == "BREAKPOINT" && !bps.contains(where: { $0.pos == x.start }) {
             bps.append((x.start, nil, nil, x.label))
         }
-        let rmsk = v.rmsk.filter { $0.end > v.start && $0.start < v.end }
+        // RepeatMasker + the reference poly-A/T tracts it leaves out (Alu / L1 A-tails at the site)
+        let rmsk = (v.rmsk + ReferenceTracts.polyA(v.seq, offset: v.start)).filter { $0.end > v.start && $0.start < v.end }
         var y: CGFloat = 0
         var r0 = 0
         while r0 < n {
@@ -427,7 +428,7 @@ final class Site400Painter: Painter {
             }
             return nil
         }
-        let inR = v.rmsk.filter { $0.start <= pos && $0.end > pos }.map { "\($0.name) (\(F.strand($0.strand)))" }
+        let inR = rows.flatMap { $0.rmsk.map(\.r) }.filter { $0.start <= pos && $0.end > pos }.map { "\($0.name) (\(F.strand($0.strand)))" }
         let inH = v.highlights.filter { $0.start <= pos && $0.end > pos }.map { $0.label.isEmpty ? $0.type : $0.label }
         return "\(v.contig):\(F.int(pos)) (0-based)  \(seq[row.r0 + k])" + (inH.isEmpty ? "" : "\n" + inH.joined(separator: ", ")) +
             (inR.isEmpty ? "" : "\nrepeat: " + inR.joined(separator: ", "))

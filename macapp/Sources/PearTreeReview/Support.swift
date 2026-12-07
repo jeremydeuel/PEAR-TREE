@@ -48,6 +48,7 @@ enum P {
         "SINE": .dyn(0xf0a97f, 0x9c5a37), "SVA": .dyn(0x2a9d6a, 0x3cc08a), "ERV": .dyn(0x9d4edd, 0xb47bf0),
         "LTR": .dyn(0xc79ae8, 0x7a5a99), "DNA": .dyn(0xb8860b, 0xd4a72c), "simple": .dyn(0x8a939c, 0x6c757d),
         "satellite": .dyn(0x5d6b78, 0x8796a5), "other": .dyn(0xb0b7bf, 0x4b535c),
+        "polyA": .dyn(0x000000, 0xd7dce2),
     ]
     static func repeatColor(_ key: String) -> NSColor { rc[key] ?? rc["other"]! }
     /// util.js elementKey colour (L1 / Alu / SVA / ERV / other)
@@ -72,6 +73,7 @@ enum Keys {
             cls = p[0]; fam = p.count > 1 ? p[1] : ""
         }
         let C = cls.lowercased(), F = fam.lowercased(), name = r.name
+        if C == "polya" { return "polyA" }
         if name.lowercased().hasPrefix("sva") || F == "sva" || C == "retroposon" { return "SVA" }
         if C == "sine" && F.hasPrefix("alu") { return "Alu" }
         if name.lowercased().hasPrefix("alu") { return "Alu" }
@@ -88,7 +90,7 @@ enum Keys {
     static let repeatLegend: [(String, String)] = [
         ("L1", "LINE/L1"), ("LINE", "other LINE"), ("Alu", "SINE/Alu"), ("SINE", "other SINE (MIR…)"),
         ("SVA", "SVA"), ("ERV", "LTR/ERV"), ("LTR", "other LTR (MaLR…)"), ("DNA", "DNA"),
-        ("simple", "simple / low cpx"), ("satellite", "satellite"), ("other", "other")]
+        ("simple", "simple / low cpx"), ("satellite", "satellite"), ("polyA", "reference poly-A/T"), ("other", "other")]
 }
 
 // MARK: - formatting (util.js)

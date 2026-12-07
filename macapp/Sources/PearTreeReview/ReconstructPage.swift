@@ -124,12 +124,29 @@ final class StructurePainter: Painter {
     let x: XScale
     /// The element model is drawn 3′ (left) -> 5′ (right) when that untangles the ribbons (see `shouldFlip`).
     let flip: Bool
-    init(_ R: Reconstruction, model m: ReconModel, width W: CGFloat) {
+    /// Reference repeats (RepeatMasker + poly-A/T tracts) on the two flanks, in allele coordinates, packed in rows.
+    let flankRep: [FlankRepeat]
+    let repRows: Int
+    static let repY: CGFloat = 48, repH: CGFloat = 11
+    /// Height of the flank-repeat strip under the allele (0 when there is nothing to draw).
+    var repBand: CGFloat { repRows == 0 ? 0 : CGFloat(repRows) * (Self.repH + 2) + 4 }
+    init(_ R: Reconstruction, model m: ReconModel, width W: CGFloat, rmsk: [RmskHit] = []) {
         self.R = R; self.m = m; x = XScale(m, width: W)
         flip = Self.shouldFlip(R, x)
+        var fr = Self.flankRepeats(R, m, rmsk)
+        let pk = pack(fr, start: { Double($0.a) }, end: { Double($0.b) }, gap: 1, maxRows: 3)
+        for i in fr.indices { fr[i].row = pk.rows[i] }
+        flankRep = fr
+        repRows = fr.isEmpty ? 0 : pk.n
         super.init()
-        size = CGSize(width: W, height: R.element != nil ? 182 : 70)
-        let yS: CGFloat = 26, hS: CGFloat = 18, yC: CGFloat = 118, hC: CGFloat = 12
+        let yS: CGFloat = 26, hS: CGFloat = 18, hC: CGFloat = 12
+        let yC: CGFloat = 118 + repBand
+        size = CGSize(width: W, height: (R.element != nil ? 182 : 70) + repBand)
+        for f in flankRep {
+            let x0 = x(f.a), x1 = max(x(f.b), x0 + 1.5)
+            regions.add(CGRect(x: x0, y: Self.repY + CGFloat(f.row) * (Self.repH + 2), width: x1 - x0, height: Self.repH),
+                        tip: f.tip)
+        }
         if let tsd = Optional(m.tsd), tsd.kind == "TSD", let up = tsd.up, let dn = tsd.down {
             for s in [up, dn] where s.count == 2 {
                 regions.add(CGRect(x: x(s[0]), y: yS - 4, width: max(2, x(s[1]) - x(s[0])), height: hS + 8), tip: "TSD \(tsd.len) bp")
@@ -158,7 +175,8 @@ final class StructurePainter: Painter {
     }
 
     override func draw(_ g: Gfx, dirty: CGRect) {
-        let yS: CGFloat = 26, hS: CGFloat = 18, yC: CGFloat = 118, hC: CGFloat = 12
+        let yS: CGFloat = 26, hS: CGFloat = 18, hC: CGFloat = 12
+        let yC: CGFloat = 118 + repBand
         let lab = NSFont.systemFont(ofSize: 10.5)
         modelRuler(g, m, x, 12, height: size.height)
         g.text("allele", 4, yS + 13, font: lab, color: P.muted)
@@ -182,6 +200,7 @@ final class StructurePainter: Painter {
             if sg.type == "element" && x1 - x0 > 14 { rcChevrons(g, x0, x1, yS + hS / 2, sg.strand) }
             if sg.type == "polyA" && x1 - x0 >= 5 { rcChevrons(g, x0, x1, yS + hS / 2, sg.base == "T" ? "-" : "+") }
         }
+        drawFlankRepeats(g)
         guard let el = R.element else { return }
         let cx = consX(el.len)
         g.text(el.name, 4, yC + 10, font: lab, color: P.muted)
@@ -226,6 +245,62 @@ final class StructurePainter: Painter {
             g.fill(CGRect(x: x0, y: yC + hC + 18, width: x1 - x0, height: 5), col.alpha(0.85))
         }
     }
+}
+
+/// A reference repeat (RepeatMasker record or poly-A/T tract) clipped to a flank, in allele coordinates.
+struct FlankRepeat {
+    var a: Int, b: Int, hit: RmskHit, row = 0
+    var tip: String {
+        let shown = b - a, full = hit.end - hit.start
+        if hit.class == "polyA" {
+            return "reference \(hit.family) tract \(hit.name), \(full) bp (\(F.num(100 - hit.div))% \(hit.name == "(A)n" ? "A" : "T"))\nhs1 \(F.int(hit.start))-\(F.int(hit.end))"
+        }
+        return "\(hit.name) [\(hit.class)/\(hit.family)] strand \(F.strand(hit.strand)) · div \(F.num(hit.div))%\n" +
+            "hs1 \(F.int(hit.start))-\(F.int(hit.end)) (\(full) bp" + (shown < full ? ", \(shown) bp inside the drawn flank)" : ")") +
+            "\nconsensus \(hit.repStart)-\(hit.repEnd), \(hit.repLeft) bp left"
+    }
+}
+
+extension StructurePainter {
+    /// RepeatMasker records + poly-A/T tracts of the flank sequence, mapped onto the allele's two hs1 flanks
+    /// (the model is hs1-site-forward: allele p in a flank = hs1 start + (p - flank start)).
+    static func flankRepeats(_ R: Reconstruction, _ m: ReconModel, _ rmsk: [RmskHit]) -> [FlankRepeat] {
+        var out: [FlankRepeat] = []
+        var seen = Set<String>()
+        let seq = Array(m.seq)
+        for sg in R.segments ?? [] where sg.type == "flank" {
+            guard let h = sg.hs1, h.end - h.start == sg.end - sg.start, sg.end <= seq.count else { continue }
+            let tracts = ReferenceTracts.polyA(String(seq[sg.start..<sg.end]), offset: h.start)
+            for r in rmsk + tracts where r.end > h.start && r.start < h.end {
+                guard seen.insert("\(sg.side ?? "")|\(r.id)|\(r.start)|\(r.name)").inserted else { continue }
+                out.append(FlankRepeat(a: sg.start + max(r.start, h.start) - h.start,
+                                       b: sg.start + min(r.end, h.end) - h.start, hit: r))
+            }
+        }
+        return out.sorted { $0.a < $1.a }
+    }
+
+    func drawFlankRepeats(_ g: Gfx) {
+        guard !flankRep.isEmpty else { return }
+        g.text("repeats", 4, Self.repY + 9, font: .systemFont(ofSize: 9.5), color: P.muted)
+        for f in flankRep {
+            let x0 = x(f.a), x1 = max(x(f.b), x0 + 1.5)
+            let yy = Self.repY + CGFloat(f.row) * (Self.repH + 2)
+            let key = Keys.repeatKey(f.hit)
+            let rr = CGRect(x: x0, y: yy, width: x1 - x0, height: Self.repH)
+            g.ctx.setFillColor(P.repeatColor(key).alpha(0.9).cgColor)
+            g.ctx.addPath(CGPath(roundedRect: rr, cornerWidth: 2, cornerHeight: 2, transform: nil)); g.ctx.fillPath()
+            let nm = " \(f.hit.name) "
+            let nmW = (nm as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 9)]).width
+            let ink: NSColor = key == "polyA" ? P.card : .white
+            if x1 - x0 > nmW + 16 {
+                g.text(nm, (x0 + x1) / 2, yy + 8.5, font: .systemFont(ofSize: 9), color: ink, anchor: .center)
+            } else if x1 - x0 >= 8 {
+                g.chevronRow(x0 + 1, x1 - 1, yy + Self.repH / 2, 2.5, strand: f.hit.strand == "-" ? "-" : "+", ink.alpha(0.85), every: 8)
+            }
+        }
+    }
+
 }
 
 extension StructurePainter {
@@ -536,6 +611,11 @@ struct ReconstructPage: View {
     @Bindable var model: DocumentModel
     let R: Reconstruction
     let width: CGFloat
+    /// Reference RepeatMasker records around the site (hs1; the locus' 40 kb + 400 bp views), drawn on the flanks.
+    private var flankRmsk: [RmskHit] {
+        guard let d = model.detail, d.id == R.id else { return [] }
+        return (d.view40k?.rmsk ?? []) + (d.view400?.rmsk ?? [])
+    }
 
     var body: some View {
         let w = max(500, width - 52)
@@ -548,7 +628,7 @@ struct ReconstructPage: View {
                         SummaryCard(R: R, m: m).id("rc-summary")
                         Card(title: "Structure of the reconstructed allele") {
                             StructureLegend()
-                            PainterHost(painter: StructurePainter(R, model: m, width: w))
+                            PainterHost(painter: StructurePainter(R, model: m, width: w, rmsk: flankRmsk))
                         }.id("rc-structure")
                         ReadsCard(model: model, R: R, m: m, width: w).id("rc-reads")
                         BasesCard(R: R, m: m).id("rc-bases")
