@@ -27,6 +27,9 @@ pub struct Params {
     pub window: i64,
     pub max_mismatch: usize,
     pub min_entropy: f64,
+    /// `foldback_prefix`: a clip whose junction-proximal `min_short`..`k`-1 bases are an EXACT
+    /// inverted flank copy is `Maybe` whatever follows them (see `prefix_fold`).
+    pub prefix: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,16 +107,37 @@ fn best_mismatch(q: &[u8], r: &[u8]) -> Option<usize> {
     r.windows(q.len()).map(|w| w.iter().zip(q).filter(|(a, b)| a != b).count()).min()
 }
 
+/// Length of the longest junction-proximal run of a REFERENCE-orientation clip, `min_short` <=
+/// n < the whole probe, that is a judged, EXACT inverted copy of the window `r`; 0 when none.
+/// The pooled clip can run on past the hairpin stem into another read's bases (PD41048
+/// chr2:124777237-124777233: R clip `tttcaaacattttc` + `tctgtttt`), which the whole-probe test
+/// reads as "not a fold-back". No mismatch is allowed here: `max_mismatch` on a 12-mer would
+/// make an 11-mer enough.
+pub fn prefix_fold(clip: &[u8], left: bool, r: &[u8], fp: &Params) -> usize {
+    let top = clip.len().min(fp.k);
+    for n in (fp.min_short.max(1)..top).rev() {
+        let sub = Params { k: n, min_short: n, ..*fp };
+        let Some(p) = probe(clip, left, &sub) else { continue };
+        if best_mismatch(&revcomp(&p), r) == Some(0) {
+            return n;
+        }
+    }
+    0
+}
+
 /// Verdict for one end.
 pub fn classify(genome: &dyn RefFetch, contig: &str, clip: &[u8], left: bool, junction: i64, fp: &Params) -> Fold {
-    let Some(p) = probe(clip, left, fp) else { return Fold::No };
-    let r = genome.fetch(contig, (junction - fp.window).max(0), junction + fp.window + 1);
-    match best_mismatch(&revcomp(&p), &r) {
-        Some(mm) if mm <= fp.max_mismatch => {
-            if p.len() >= fp.k { Fold::Clear } else { Fold::Maybe }
-        }
-        _ => Fold::No,
+    let whole = probe(clip, left, fp);
+    if whole.is_none() && !(fp.prefix && clip.len() > fp.min_short) {
+        return Fold::No;
     }
+    let r = genome.fetch(contig, (junction - fp.window).max(0), junction + fp.window + 1);
+    if let Some(p) = whole {
+        if matches!(best_mismatch(&revcomp(&p), &r), Some(mm) if mm <= fp.max_mismatch) {
+            return if p.len() >= fp.k { Fold::Clear } else { Fold::Maybe };
+        }
+    }
+    if fp.prefix && prefix_fold(clip, left, &r, fp) > 0 { Fold::Maybe } else { Fold::No }
 }
 
 /// Drop rule on the two end verdicts.
@@ -162,7 +186,44 @@ mod tests {
 
     // hg19 chr12:[81477142, 81477242), PD45886 lo0019 (combine L/R junctions at 81477172 / 81477195)
     const SITE: &[u8] = b"TTTTTTTCTTTTGAGACGGAGTCTCACTCTGTCACCCAGCCTGGAGTGCAATGGCATGATCTCTGCTCACTGCAACCTCCATCTCCCCGCTTCAACCATT";
-    const FP: Params = Params { k: 20, min_short: 12, window: 50, max_mismatch: 1, min_entropy: 1.0 };
+    const FP: Params = Params { k: 20, min_short: 12, window: 50, max_mismatch: 1, min_entropy: 1.0, prefix: false };
+    const FPP: Params = Params { prefix: true, ..FP };
+
+    // hg38 chr2:[124777165, 124777285) (0-based), PD41048: inverted repeat AATGTTT GAAA AAACATT
+    const IR_SITE: &[u8] = b"AGAACACCTGGGTTTGTCCCTAGCACCAGTGATCCACAAAATCAGGTTCTTGTAGCTTGAAAATGTTTGAAAAAACATTGGTTCTGTTTTTATATTCAGGAAAAGTGAGTGATTAAATCA";
+
+    struct Chr2(Vec<u8>, i64);
+    impl RefFetch for Chr2 {
+        fn fetch(&self, seqname: &str, start: i64, end: i64) -> Vec<u8> {
+            if seqname != "chr2" {
+                return Vec::new();
+            }
+            let (s, e) = ((start - self.1).max(0) as usize, ((end - self.1).max(0) as usize).min(self.0.len()));
+            if s >= e { Vec::new() } else { self.0[s..e].to_vec() }
+        }
+    }
+
+    #[test]
+    fn pd41048_prefix_foldback_behind_a_chimeric_consensus_tail() {
+        let g = Chr2(IR_SITE.to_vec(), 124777165);
+        // combined.txt.gz: L `accaatgttttttc|AAACATTGG...`, R `...GAAAATGTTT|tttcaaacattttctctgtttt`
+        let (l, r): (&[u8], &[u8]) = (b"accaatgttttttc", b"tttcaaacattttctctgtttt");
+        assert_eq!(classify(&g, "chr2", l, true, 124777237, &FP), Fold::Maybe);
+        assert_eq!(classify(&g, "chr2", r, false, 124777233, &FP), Fold::No, "20-base probe runs into the tail");
+        assert!(!drops(Fold::Maybe, Fold::No));
+        assert_eq!(classify(&g, "chr2", r, false, 124777233, &FPP), Fold::Maybe);
+        assert_eq!(classify(&g, "chr2", l, true, 124777237, &FPP), Fold::Maybe);
+        let win = g.fetch("chr2", 124777233 - 50, 124777233 + 51);
+        assert_eq!(prefix_fold(r, false, &win, &FPP), 14);
+        // LEFT end: the junction-proximal bases are the clip's LAST ones
+        let win = g.fetch("chr2", 124777237 - 50, 124777237 + 51);
+        assert_eq!(prefix_fold(b"ggccgggcgcaccaatgttttttc", true, &win, &FPP), 14);
+        assert_eq!(classify(&g, "chr2", b"ggccgggcgcaccaatgttttttc", true, 124777237, &FPP), Fold::Maybe);
+        // 11 bp only, a direct copy, an element clip: kept
+        assert_eq!(classify(&g, "chr2", b"tttcaaacattggccgggcgcgg", false, 124777233, &FPP), Fold::No);
+        assert_eq!(classify(&g, "chr2", b"gaaaatgtttgaaaggccgggcgc", false, 124777233, &FPP), Fold::No);
+        assert_eq!(classify(&g, "chr2", b"ggccgggcgcggtggctcacgcctg", false, 124777233, &FPP), Fold::No);
+    }
 
     fn g() -> Fake {
         Fake(SITE.to_vec(), 81477142)

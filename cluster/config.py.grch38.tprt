@@ -183,6 +183,7 @@ CONFIG = {
         'foldback_window': 50, #bp either side of the junction (+-100: +1 call, +2 germline; +-200: +8 calls, +7 germline)
         'foldback_max_mismatch': 1,
         'foldback_min_entropy': 1.0,
+        'foldback_prefix': True, #an end whose junction-proximal 12..19 clip bases are an EXACT inverted flank copy is a possible fold-back whatever the pooled clip continues with (PD41048 chr2:124777237: 14 bp + 8 bp of another read); dropped only with a fold-back partner
     },
     'annotate': { #necessary for annotate_v2.py (step 3, optional element classification)
         # NOTE: annotate works in bowtie2_index2 (hs1) space, NOT GRCh38 — so rmsk and

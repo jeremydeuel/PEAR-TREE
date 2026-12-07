@@ -27,13 +27,16 @@ use crate::config::CLIP_LEFT;
 const PROBE_MAX_RUN: usize = 8;
 
 /// The SPEC-9 knobs (config `foldback_k`, `foldback_min_short`, `foldback_window`,
-/// `foldback_min_entropy`).
+/// `foldback_min_entropy`, `foldback_prefix`).
 #[derive(Clone, Copy, Debug)]
 pub struct Params {
     pub k: usize,
     pub min_short: usize,
     pub window: i64,
     pub min_entropy: f64,
+    /// Also call a clip a possible fold-back when only its junction-proximal `min_short`+
+    /// bases are the inverted flank copy (see `prefix_fold`).
+    pub prefix: bool,
 }
 
 /// Random-access reader for a UCSC .2bit file (versions 0 and 1, either byte order).
@@ -154,8 +157,9 @@ fn revcomp(s: &[u8]) -> Vec<u8> {
 pub enum Fold {
     /// >= `k` junction-proximal clip bases are an inverted copy of the flank: always dropped.
     Clear,
-    /// a clip of `min_short`..`k`-1 bases, ALL of it an inverted copy of the flank: too short
-    /// to call alone, dropped only when its pairing partner is `Clear` or `Maybe`.
+    /// a clip of `min_short`..`k`-1 bases, ALL of it an inverted copy of the flank -- or, with
+    /// `Params::prefix`, a clip of any length whose junction-proximal `min_short`..`k`-1 bases
+    /// are: too short to call alone, dropped only when its pairing partner is `Clear` or `Maybe`.
     Maybe,
     /// not a fold-back, or not judgeable (too short, non-ACGT, low-complexity, contig
     /// absent from the .2bit).
@@ -189,16 +193,42 @@ pub fn foldback_target(side: i32, probe: &[u8]) -> Vec<u8> {
     if side == CLIP_LEFT { probe.to_vec() } else { revcomp(probe) }
 }
 
+/// Length of the longest junction-proximal run of the STORED clip, `min_short` <= n < the
+/// whole probe, that is a judged (ACGT, not low-complexity) inverted copy of the window `r`;
+/// 0 when none. The whole-probe test misses a fold-back whose clip consensus runs on into
+/// something else: the clip cluster pooled a second, noisier read with a longer clip, or the
+/// hairpin read carries errors past the stem. PD41048b_lo0095 chr2:124777237-124777233: both
+/// clips are 14 bp inverted copies of an 18-bp reference inverted repeat, but the RIGHT
+/// consensus is 22 bp (`tttcaaacattttc` + `tctgtttt` from a third read), so its 20-base probe
+/// did not match and the LEFT `Maybe` had no fold-back partner.
+pub fn prefix_fold(side: i32, clipped: &[u8], r: &[u8], fp: &Params) -> usize {
+    let top = clipped.len().min(fp.k);
+    let lo = fp.min_short.max(1);
+    for n in (lo..top).rev() {
+        let sub = Params { k: n, min_short: n, ..*fp };
+        let Some(p) = probe(&clipped[..n], &sub) else { continue };
+        let target = foldback_target(side, &p);
+        if r.windows(n).any(|w| w == target.as_slice()) {
+            return n;
+        }
+    }
+    0
+}
+
 /// Classify one breakpoint (stored clip orientation, see `probe`).
 pub fn classify(tb: &TwoBit, contig: &str, side: i32, clipped: &[u8], breakpoint: i64, fp: &Params) -> Fold {
-    let Some(p) = probe(clipped, fp) else { return Fold::No };
-    let target = foldback_target(side, &p);
-    match tb.fetch(contig, breakpoint - fp.window, breakpoint + fp.window + 1) {
-        Some(r) if r.windows(target.len()).any(|w| w == target.as_slice()) => {
-            if p.len() >= fp.k { Fold::Clear } else { Fold::Maybe }
-        }
-        _ => Fold::No,
+    let whole = probe(clipped, fp);
+    if whole.is_none() && !(fp.prefix && clipped.len() > fp.min_short) {
+        return Fold::No;
     }
+    let Some(r) = tb.fetch(contig, breakpoint - fp.window, breakpoint + fp.window + 1) else { return Fold::No };
+    if let Some(p) = whole {
+        let target = foldback_target(side, &p);
+        if r.windows(target.len()).any(|w| w == target.as_slice()) {
+            return if p.len() >= fp.k { Fold::Clear } else { Fold::Maybe };
+        }
+    }
+    if fp.prefix && prefix_fold(side, clipped, &r, fp) > 0 { Fold::Maybe } else { Fold::No }
 }
 
 /// SPEC-9 on one contig's breakpoint lists: drop every `Clear` fold-back, and every `Maybe`
@@ -278,7 +308,7 @@ pub fn scan_discovery_output<W: std::io::Write>(path: &str, tb: &TwoBit, fp: &Pa
         let verdict = match classify(tb, contig, side, &clip, bp, fp) {
             Fold::Clear => "foldback",
             Fold::Maybe => "maybe",
-            Fold::No if probe(&clip, fp).is_none() => "unjudged",
+            Fold::No if probe(&clip, fp).is_none() && !(fp.prefix && clip.len() > fp.min_short) => "unjudged",
             Fold::No => "kept",
         };
         let s = if side == CLIP_LEFT { "L" } else { "R" };
@@ -375,8 +405,55 @@ mod tests {
     // (file/combine show TGGGTGACAGAGTGAGACTCC), RIGHT clip in reference orientation.
     const L_STORED: &[u8] = b"GGAGTCTCACTCTGTCACCCA";
     const R_STORED: &[u8] = b"AGCAGAGATCATGCCATT"; // 18 bp
-    const P: Params = Params { k: 20, min_short: 12, window: 50, min_entropy: 1.5 };
-    const P19: Params = Params { k: 20, min_short: 19, window: 50, min_entropy: 1.5 };
+    const P: Params = Params { k: 20, min_short: 12, window: 50, min_entropy: 1.5, prefix: false };
+    const P19: Params = Params { k: 20, min_short: 19, window: 50, min_entropy: 1.5, prefix: false };
+    const PP: Params = Params { k: 20, min_short: 12, window: 50, min_entropy: 1.0, prefix: true };
+
+    // hg38 chr2:[124777165, 124777285) (0-based), PD41048b_lo0095: the 18-bp inverted repeat
+    // AATGTTT GAAA AAACATT sits at offset 56; LEFT junction 124777237, RIGHT 124777233.
+    const IR_SITE: &[u8] = b"AGAACACCTGGGTTTGTCCCTAGCACCAGTGATCCACAAAATCAGGTTCTTGTAGCTTGAAAATGTTTGAAAAAACATTGGTTCTGTTTTTATATTCAGGAAAAGTGAGTGATTAAATCA";
+
+    fn ir_tb() -> (tempdir::Dir, TwoBit) {
+        let d = tempdir::Dir::new();
+        let p = d.0.join("ir.2bit");
+        let mut chr = vec![b'G'; 124777165];
+        chr.extend_from_slice(IR_SITE);
+        chr.extend(std::iter::repeat_n(b'C', 300));
+        write_2bit(&p, &[("chr2", &chr)]);
+        let t = TwoBit::open(p.to_str().unwrap()).unwrap();
+        (d, t)
+    }
+
+    #[test]
+    fn pd41048_prefix_foldback_behind_a_chimeric_consensus_tail() {
+        let (_d, t) = ir_tb();
+        // as STORED: LEFT `accaatgttttttc` reverse-complemented, RIGHT in reference orientation
+        let l = b"GAAAAAACATTGGT";
+        let r = b"TTTCAAACATTTTCTCTGTTTT"; // 14 bp fold-back + 8 bp of another read
+        let off = Params { prefix: false, ..PP };
+        assert_eq!(classify(&t, "chr2", CLIP_LEFT, l, 124777237, &off), Fold::Maybe);
+        assert_eq!(classify(&t, "chr2", CLIP_RIGHT, r, 124777233, &off), Fold::No, "the 20-base probe runs into the tail");
+        assert_eq!(classify(&t, "chr2", CLIP_LEFT, l, 124777237, &PP), Fold::Maybe);
+        assert_eq!(classify(&t, "chr2", CLIP_RIGHT, r, 124777233, &PP), Fold::Maybe, "14-bp junction-proximal prefix");
+        let ref_win = t.fetch("chr2", 124777233 - 50, 124777233 + 51).unwrap();
+        assert_eq!(prefix_fold(CLIP_RIGHT, r, &ref_win, &PP), 14);
+        // a prefix is never Clear: it still needs a fold-back partner
+        let (mut lv, mut rv) = (vec![(124777237i64, Fold::Maybe)], vec![(124777233i64, Fold::Maybe)]);
+        assert_eq!(gate_pairs(&mut lv, &mut rv, |b| b.1, |b| b.0, -30, 40), 2);
+    }
+
+    #[test]
+    fn prefix_rule_keeps_direct_copies_short_prefixes_and_low_complexity() {
+        let (_d, t) = ir_tb();
+        // 11-bp inverted prefix only: below min_short
+        assert_eq!(classify(&t, "chr2", CLIP_RIGHT, b"TTTCAAACATTGGCCGGGCGCGG", 124777233, &PP), Fold::No);
+        // the flank repeated DIRECTLY (tandem dup), then other sequence
+        assert_eq!(classify(&t, "chr2", CLIP_RIGHT, b"GAAAATGTTTGAAAGGCCGGGCGC", 124777233, &PP), Fold::No);
+        // an element clip
+        assert_eq!(classify(&t, "chr2", CLIP_RIGHT, b"GGCCGGGCGCGGTGGCTCACGCCTG", 124777233, &PP), Fold::No);
+        // homopolymer prefix is never judged
+        assert_eq!(classify(&t, "chr2", CLIP_RIGHT, b"TTTTTTTTTTTTTTCAAACATTTT", 124777233, &PP), Fold::No);
+    }
 
     /// The real UCSC file, when available (PEARTREE_TEST_HG19_2BIT=/path/hg19.2bit); skipped
     /// otherwise. Pins the reader to UCSC's packing, not just to `write_2bit` above.

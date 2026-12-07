@@ -132,6 +132,7 @@ foldback_k = 20
 foldback_min_short = 12
 foldback_min_entropy = 1.0       # AT-rich inverted repeats (the classic cruciform formers) have 2-letter clips < 1.5 bits: PD45886 +43 private calls dropped for +1 germline (an L1MB2 relic)
 foldback_window = 50
+foldback_prefix = true           # a clip whose first 12..19 junction-proximal bases are the inverted flank copy is a POSSIBLE fold-back whatever follows (pooled consensus tails: PD41048 chr2:124777237); still needs a fold-back partner
 
 # --- verbatim copy of config.discovery.grch38 follows ---
 # PEAR-TREE Rust discovery config for GRCh38 BAMs (Sanger canpipe output).

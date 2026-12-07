@@ -556,6 +556,7 @@ pub(crate) mod p3_fixture {
             foldback_window: 50,
             foldback_max_mismatch: 1,
             foldback_min_entropy: 1.0,
+            foldback_prefix: false,
             config_dir: None,
         }
     }

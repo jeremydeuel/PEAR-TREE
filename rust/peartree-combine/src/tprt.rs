@@ -336,6 +336,7 @@ pub(crate) mod tests {
             foldback_window: 50,
             foldback_max_mismatch: 1,
             foldback_min_entropy: 1.0,
+            foldback_prefix: false,
             config_dir: None,
         }
     }

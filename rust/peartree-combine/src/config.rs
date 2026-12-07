@@ -114,6 +114,9 @@ pub struct Config {
     pub foldback_window: i64,
     pub foldback_max_mismatch: usize,
     pub foldback_min_entropy: f64,
+    /// `foldback_prefix` (False): a junction-proximal `foldback_min_short`+ bp exact inverted
+    /// flank copy makes an end a possible fold-back whatever the clip continues with
+    pub foldback_prefix: bool,
 
     /// directory of the config file (python repo-root fallback for relative paths)
     pub config_dir: Option<PathBuf>,
@@ -277,6 +280,7 @@ impl Config {
             foldback_window: ci.int("foldback_window", 50)?,
             foldback_max_mismatch: ci.uint("foldback_max_mismatch", 1)?,
             foldback_min_entropy: ci.float("foldback_min_entropy", 1.0)?,
+            foldback_prefix: ci.flag("foldback_prefix", false),
             far_pair_split: ci.flag("far_pair_split", true),
             rte_library,
             slippage_min_ref_run_combine: ci.uint("slippage_min_ref_run_combine", 8)?,
