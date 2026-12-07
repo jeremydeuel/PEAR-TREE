@@ -19,7 +19,9 @@ open "/Users/jeremy/Documents/PEAR_TREE-macapp/macapp/build/PEAR-TREE Review.app
   independent.
 - **Tree**: found as `<run>/<P>.tree`, `patients/*/<P>/<P>.tree`, else any `*.tree` whose tips are > 50 % colonies
   of the run; File ▸ Choose Tree File… (⇧⌘T) attaches another one.
-- **Re-classification**: `PTRules` is a port of the `Insertion` rules of `tools/annotate_v2.py` at main `9edde22`
+- **Re-classification**: `PTRules` is a port of the `Insertion` rules of `tools/annotate_v2.py` at main `9edde22`,
+  plus the SVA rule of pipeline branch `sva-rte-tprt-only` (`fe5414e`: the RTE verdict promotes to class SVA only at
+  `tprt_call` TPRT; gold fixtures pinned to `9edde22` will disagree on those loci until regenerated)
   (byte-identical conclusions on 36k replayed cases, `macapp/scripts/dump_rules_gold.py`). It runs on the evidence
   stored in the document: the pipeline's junction sequences / map columns / RTE record plus what the import
   acquired (Smith-Waterman element fits standing in for Dfam hits, minimap2 placements standing in for bowtie2

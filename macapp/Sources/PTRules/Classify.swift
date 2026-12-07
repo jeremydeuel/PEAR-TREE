@@ -44,6 +44,13 @@ public func elementClass(_ conclusion: String) -> String {
 public enum RteLocusClass {
     static let fallback: Set<String> = ["unknown", "artefact", "templated_insertion"]
     static let confident: Set<String> = ["TPRT", "LIKELY_TPRT"]
+    /// A promotion to class SVA needs the full TPRT call (tools/rte/locus_class.py SVA_CONFIDENT,
+    /// branch sva-rte-tprt-only fe5414e): on 52 runs against 1000G, LIKELY_TPRT promotions were
+    /// 1.4% of class-SVA loci on a 1kG SVA site but 68% of the class-SVA loci outside 1kG.
+    static let svaConfident: Set<String> = ["TPRT"]
+    static func isConfident(_ call: String, for cls: String) -> Bool {
+        (cls == "SVA" ? svaConfident : confident).contains(call)
+    }
     static let classOf = ["L1": "LINE1", "ALU": "ALU", "SVA": "SVA"]
     static let structureText = [
         "FULL_LENGTH": "full-length", "TRUNCATED_5P": "5'-truncated",
@@ -115,10 +122,10 @@ public enum RteLocusClass {
         if !fallback.contains(legacy) { return (legacy, "") }
         if let rec = rec {
             let verdict = describe(rec, sources)
-            if let c = classOf[rec.element], confident.contains(rec.tprtCall) { return (c, verdict) }
+            if let c = classOf[rec.element], isConfident(rec.tprtCall, for: c) { return (c, verdict) }
             if rec.element == "PSEUDOGENE" && rec.tags.contains("EXON_JUNCTION") { return ("processed_pseudogene", verdict) }
-            if let sid = credibleSource(rec), confident.contains(rec.tprtCall),
-               rec.element == "ORPHAN_TD" || rec.tags.contains("TD3P") {
+            if let sid = credibleSource(rec), rec.element == "ORPHAN_TD" || rec.tags.contains("TD3P"),
+               isConfident(rec.tprtCall, for: sourceClass(sources, sid)) {
                 return (sourceClass(sources, sid), verdict)
             }
         }

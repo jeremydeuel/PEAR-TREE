@@ -37,6 +37,30 @@ final class HelperTests: XCTestCase {
                        "(AC)n|None|['Simple_repeat']|+")
     }
 
+    /// Rule A (pipeline fe5414e): LIKELY_TPRT promotes a fallback class to ALU / LINE1, not to SVA.
+    func testSvaPromotionNeedsFullTprt() {
+        func rec(_ element: String, _ call: String, tags: String = "") -> RteRecordEvidence {
+            RteRecordEvidence(element: element, structure: "FULL_LENGTH", tagsColumn: tags,
+                              tprtCall: call, detailColumn: "consensus=X;strand=+")
+        }
+        for legacy in ["unknown", "artefact", "templated_insertion"] {
+            XCTAssertEqual(RteLocusClass.locusClass(legacy, record: rec("SVA", "TPRT"), sources: [:], flankHit: nil).0, "SVA")
+            let likely = RteLocusClass.locusClass(legacy, record: rec("SVA", "LIKELY_TPRT"), sources: [:], flankHit: nil)
+            XCTAssertEqual(likely.0, legacy)
+            XCTAssertEqual(likely.1, "")
+            XCTAssertEqual(RteLocusClass.locusClass(legacy, record: rec("ALU", "LIKELY_TPRT"), sources: [:], flankHit: nil).0, "ALU")
+            XCTAssertEqual(RteLocusClass.locusClass(legacy, record: rec("L1", "LIKELY_TPRT"), sources: [:], flankHit: nil).0, "LINE1")
+            // orphan 3' transduction: the source's class decides the threshold
+            XCTAssertEqual(RteLocusClass.locusClass(legacy, record: rec("ORPHAN_TD", "LIKELY_TPRT", tags: "TD3P,TD3P_SOURCE=SVA_x"),
+                                                    sources: [:], flankHit: nil).0, legacy)
+            XCTAssertEqual(RteLocusClass.locusClass(legacy, record: rec("ORPHAN_TD", "TPRT", tags: "TD3P,TD3P_SOURCE=SVA_x"),
+                                                    sources: [:], flankHit: nil).0, "SVA")
+            XCTAssertEqual(RteLocusClass.locusClass(legacy, record: rec("ORPHAN_TD", "LIKELY_TPRT", tags: "TD3P,TD3P_SOURCE=L1_x"),
+                                                    sources: [:], flankHit: nil).0, "LINE1")
+        }
+        XCTAssertEqual(RteLocusClass.locusClass("SVA", record: rec("SVA", "LIKELY_TPRT"), sources: [:], flankHit: nil).0, "SVA")
+    }
+
     func testRteRecordFromColumns() {
         let r = RteRecordEvidence(element: "L1", structure: "INVERTED_5P", tagsColumn: "TSD,POLYA",
                                   tprtCall: "TPRT", detailColumn: "inv=5155-5499;consensus=L1HS;strand=+")
