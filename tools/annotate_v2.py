@@ -61,6 +61,10 @@ except ImportError:          # run with tools/ but not the repo root importable
     import genotype2_io as GIO
 
 class RepeatMasker_Annotation:
+    # millions of these are held (hs1 rmsk: 4.06M LINE/SINE/LTR rows): no per-object __dict__
+    __slots__ = ('score', 'millidiv', 'millidel', 'milliins', 'seqname', 'start', 'end', 'strand',
+                 'repName', 'repClass', 'repFamily', 'repStart', 'repEnd')
+
     def __init__(self, line):
         self.score = float(line[0])
         self.millidiv = float(line[1]) if line[1] != ' ' else None
@@ -83,6 +87,29 @@ class RepeatMasker_Annotation:
 
     def __str__(self):
         return f"{self.repName}|{self.repFamily}|{self.repClass}|{self.strand}"
+class _RmskLibrary(dict):
+    """read_rmsk()'s {contig: [RepeatMasker_Annotation]} plus, per contig, the suffix minimum
+    of the starts (built on first use), which lets get_rmsk() stop scanning early."""
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self._smin = {}
+
+    def suffix_min(self, seqname):
+        m = self._smin.get(seqname)
+        if m is None:
+            from array import array
+            entries = self[seqname]
+            m = array('q', bytes(8 * len(entries)))
+            lo = float('inf')
+            for i in range(len(entries) - 1, -1, -1):
+                st = entries[i].start
+                if st < lo:
+                    lo = st
+                m[i] = lo
+            self._smin[seqname] = m
+        return m
+
+
 class Dfam_Annotation:
     def __init__(self, line):
         self.model = line[0]
@@ -2027,6 +2054,46 @@ class Insertion:
         return 'unknown'
 
 
+def _fasta_records(text):
+    """FASTA text -> list of record strings ('>name\\n...seq lines...'), in input order."""
+    recs = []
+    cur = []
+    for line in text.splitlines(keepends=True):
+        if line.startswith('>') and cur:
+            recs.append(''.join(cur))
+            cur = []
+        if line.strip() or cur:
+            cur.append(line if line.endswith('\n') else line + '\n')
+    if cur:
+        recs.append(''.join(cur))
+    return recs
+
+
+def _contiguous_chunks(records, n_chunks):
+    """Split records into at most n_chunks CONTIGUOUS runs of roughly equal size (input order
+    kept, so the concatenated per-chunk outputs are in the unchunked order)."""
+    n_chunks = max(1, min(n_chunks, len(records)))
+    total = sum(len(r) for r in records)
+    target = total / n_chunks
+    out, cur, acc = [], [], 0
+    for r in records:
+        cur.append(r)
+        acc += len(r)
+        if acc >= target * (len(out) + 1) and len(out) < n_chunks - 1:
+            out.append(cur)
+            cur = []
+    if cur:
+        out.append(cur)
+    return out
+
+
+def _bowtie2_threads_args():
+    """bowtie2 multithreading that keeps the SAM byte-identical: -p N --reorder (records in
+    input order). N = the annotate worker count (VariantAnnotationContainer._rte_threads)."""
+    n = VariantAnnotationContainer._rte_threads()
+    return f"-p {n} --reorder " if n > 1 else ""
+
+
 class VariantAnnotationContainer:
     def __init__(self, sample, output):
         self.sample = sample
@@ -2428,7 +2495,7 @@ class VariantAnnotationContainer:
             if not (cached and os.path.exists(sam) and os.path.getsize(sam) > 0):
                 with open(qfa + '.bt2.fa', 'w') as o:
                     o.write(text)
-                rc = os.system(f"{exe} -x {idx} --end-to-end -f {qfa}.bt2.fa > {sam} 2> /dev/null")
+                rc = os.system(f"{exe} -x {idx} {_bowtie2_threads_args()}--end-to-end -f {qfa}.bt2.fa > {sam} 2> /dev/null")
                 os.remove(qfa + '.bt2.fa')
                 assert rc == 0, "bowtie2 (genotyping reads) failed"
             with pysam.AlignmentFile(sam) as fh:
@@ -2620,7 +2687,17 @@ class VariantAnnotationContainer:
                        self.dfam_file)
 
     def _run_dfam(self, query_fasta, out_path):
-        """dfamscan.pl / nhmmscan of `query_fasta` (text) -> Dfam table `out_path`."""
+        """dfamscan.pl / nhmmscan of `query_fasta` (text) -> Dfam table `out_path`.
+
+        Parallelism (worker count = _rte_threads(): rte_threads / AN_CORES / LSB_DJOB_NUMPROC,
+        capped to the usable cores). nhmmscan scores every query independently and its own
+        --cpu threading stops scaling after a few threads, so with more than one worker the
+        query is cut into CONTIGUOUS, residue-balanced chunks, each scanned with --cpu 1 in
+        parallel, and the tables are concatenated in chunk order: the same hit lines in the same
+        order as one unchunked scan (only the '#' comment lines differ; read_dfam / read_gt_core
+        skip them). CONFIG['annotate']['dfam_chunks']: None (default) = chunk with the nhmmscan
+        back-end only, True = also chunk dfamscan.pl (each chunk is post-processed on its own --
+        to be confirmed identical on the farm before switching on), False = never chunk."""
         hmm = CONFIG['annotate']['hmm']
         assert os.path.exists(hmm), f"HMM library {hmm} not found (run hmmpress on it first)"
         hmmer = CONFIG['annotate'].get('hmmer')
@@ -2629,33 +2706,72 @@ class VariantAnnotationContainer:
             os.environ["PATH"] = hmmer + ":" + os.environ["PATH"]
         assert 0 == os.system("nhmmscan -h > /dev/null 2>&1"), "nhmmscan not found on PATH"
         dfamscan = CONFIG['annotate'].get('dfamscan')
+        use_dfamscan = bool(dfamscan and os.path.exists(dfamscan))
         # cores this job owns (LSF), not the whole node's
         cpu = int(os.environ.get("LSB_DJOB_NUMPROC") or os.cpu_count() or 1)
+        workers = self._rte_threads()
+        chunked = CONFIG['annotate'].get('dfam_chunks')
+        if chunked is None:
+            chunked = not use_dfamscan
+        records = _fasta_records(query_fasta) if (chunked and workers > 1) else None
+        if records is not None and len(records) < 2:
+            records = None
+        if use_dfamscan:
+            assert os.access(dfamscan, os.X_OK)
+            # a PERL5LIB/PERL_* inherited from the submitting shell's modules points this perl
+            # at another perl's XS modules ("ListUtil.c: loadable library and perl binaries
+            # are mismatched", PD37449 farm run) -> run dfamscan.pl without perl variables
+            env = {k: v for k, v in os.environ.items() if not k.startswith("PERL")}
+            scan = lambda fa, out, n: ([dfamscan, "--fastafile", fa, "--hmmfile", hmm,  # noqa: E731
+                                        "--cpu", str(n), "--dfam_outfile", out], env)
+        else:
+            scan = lambda fa, out, n: (["nhmmscan", "--cpu", str(n), "--dfamtblout", out, hmm, fa],  # noqa: E731
+                                       None)
+
+        def run(fa, out, n):
+            cmd, env = scan(fa, out, n)
+            rc = subprocess.call(cmd, env=env, stdout=None if use_dfamscan else subprocess.DEVNULL,
+                                 stderr=None if use_dfamscan else subprocess.DEVNULL)
+            assert rc == 0, f"{'dfamscan.pl' if use_dfamscan else 'nhmmscan'} failed (exit {rc}) on {fa}"
+            assert os.path.exists(out)
+
         # the Dfam query is written uncompressed (nhmmscan cannot read gzip: "Sequence file ... is
         # empty or misformatted", whether called directly or by dfamscan.pl) and with short clips
         # N-padded (get_dfam_fasta), so it differs from the bowtie2 fasta
-        tmp_fa = fa = out_path + ".query.fa"
-        with open(tmp_fa, "w") as o:
-            o.write(query_fasta)
-        try:
-            if dfamscan and os.path.exists(dfamscan):
-                assert os.access(dfamscan, os.X_OK)
-                # a PERL5LIB/PERL_* inherited from the submitting shell's modules points this perl
-                # at another perl's XS modules ("ListUtil.c: loadable library and perl binaries
-                # are mismatched", PD37449 farm run) -> run dfamscan.pl without perl variables
-                env = {k: v for k, v in os.environ.items() if not k.startswith("PERL")}
-                rc = subprocess.call([dfamscan, "--fastafile", fa, "--hmmfile", hmm,
-                                      "--cpu", str(cpu), "--dfam_outfile", out_path], env=env)
-                assert rc == 0, f"dfamscan.pl failed (exit {rc})"
-            else:
-                rc = os.system(
-                    f"nhmmscan --cpu {cpu} --dfamtblout {out_path} {hmm} {fa} "
-                    f"> /dev/null 2>&1")
-                assert rc == 0, "nhmmscan failed"
-        finally:
-            if tmp_fa and os.path.exists(tmp_fa):
-                os.remove(tmp_fa)
-        assert os.path.exists(out_path)
+        part = out_path + ".part"
+        if records is None:
+            fa = out_path + ".query.fa"
+            with open(fa, "w") as o:
+                o.write(query_fasta)
+            try:
+                run(fa, part, cpu)
+            finally:
+                if os.path.exists(fa):
+                    os.remove(fa)
+        else:
+            import shutil
+            from concurrent.futures import ThreadPoolExecutor
+            chunk_dir = out_path + ".chunks"
+            shutil.rmtree(chunk_dir, ignore_errors=True)
+            os.makedirs(chunk_dir)
+            try:
+                jobs = []
+                for k, recs in enumerate(_contiguous_chunks(records, workers * 4)):
+                    fa = os.path.join(chunk_dir, f"chunk{k:05d}.fa")
+                    with open(fa, "w") as o:
+                        o.writelines(recs)
+                    jobs.append((fa, fa[:-3] + ".dfam"))
+                print(f"Dfam: {len(records)} queries in {len(jobs)} chunks on {workers} workers", flush=True)
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    list(pool.map(lambda j: run(j[0], j[1], 1), jobs))
+                with open(part, "w") as o:
+                    for _, out in jobs:
+                        with open(out) as i:
+                            shutil.copyfileobj(i, o)
+            finally:
+                shutil.rmtree(chunk_dir, ignore_errors=True)
+        # renamed only when complete: an interrupted scan never leaves a partial cached table
+        os.replace(part, out_path)
 
     def generate_sam_file(self):
         """
@@ -2665,7 +2781,8 @@ class VariantAnnotationContainer:
         assert os.path.exists(self.fasta_file)
         assert os.path.exists(CONFIG['combine_insertions']['bowtie2_executable'])
         assert os.access(CONFIG['combine_insertions']['bowtie2_executable'], os.X_OK)
-        assert 0 == os.system(f"{CONFIG['combine_insertions']['bowtie2_executable']} -x {CONFIG['combine_insertions']['bowtie2_index2']} --end-to-end -f {self.fasta_file} > {self.sam_file}")
+        assert 0 == os.system(f"{CONFIG['combine_insertions']['bowtie2_executable']} -x {CONFIG['combine_insertions']['bowtie2_index2']} {_bowtie2_threads_args()}--end-to-end -f {self.fasta_file} > {self.sam_file}.part")
+        os.replace(self.sam_file + ".part", self.sam_file)   # only a complete SAM reaches the cached name
         assert os.path.exists(self.sam_file)
         assert os.path.getsize(self.sam_file)>0
 
@@ -2684,9 +2801,14 @@ class VariantAnnotationContainer:
                   f"local-remap channel inert for {self.sample}")
             return
         print(f"running bowtie2 --local on {self.sample}")
-        rc = os.system(f"{exe} -x {idx} --local -f {self.fasta_file} > {self.local_sam_file}")
+        part = self.local_sam_file + ".part"
+        rc = os.system(f"{exe} -x {idx} {_bowtie2_threads_args()}--local -f {self.fasta_file} > {part}")
         if rc != 0:
             print(f"bowtie2 --local returned {rc}; local-remap channel left empty")
+            if os.path.exists(part):
+                os.remove(part)
+        else:
+            os.replace(part, self.local_sam_file)
 
     def demote_flank_leak_dfams(self):
         """(C) Remove Dfam hits whose clip span is genomic flank leaked into the soft-clip (see
@@ -2752,9 +2874,9 @@ class VariantAnnotationContainer:
                     if line[4] not in rmsk_library.keys():
                         rmsk_library[line[4]] = []
                     n_rmsk += 1
-                    rmsk_library[line[4]].append(RepeatMasker_Annotation(line))
+                    rmsk_library[line[4]].append(r)
         print(f"imported {n_rmsk} rmsk entries for LINE, SINE and LTRs from {rmsk_library_path}")
-        return rmsk_library
+        return _RmskLibrary(rmsk_library)
 
     def read_exons(self, exon_path):
         """Read a gene-exon BED (contig<TAB>start<TAB>end<TAB>gene_id, 0-based half-open;
@@ -2817,7 +2939,14 @@ class VariantAnnotationContainer:
             else:
                 upos = spos
         output = []
+        # entries from lpos on can only match while some later start is < start + 100: stop at
+        # the first index whose suffix-minimum start rules that out (same hits as the full scan
+        # to the end of the contig, which made every lookup O(contig) -- order-independent, so
+        # exact even where the track is not sorted by start)
+        smin = getattr(rmsk_library, 'suffix_min', None)
+        smin = smin(seqname) if smin is not None else None
         for lpos in range(lpos, len(rmsk_library[seqname])):
+            if smin is not None and smin[lpos] - start >= 100: break
             if rmsk_library[seqname][lpos].start > start+8500: continue
             delta_start = rmsk_library[seqname][lpos].start - start
             if delta_start > 100: continue
