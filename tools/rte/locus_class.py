@@ -7,6 +7,7 @@ Precedence (first match wins):
   2. legacy class is a fallback -- unknown, artefact, templated_insertion -- and the RTE record
      is confident:
        a. element L1 / ALU / SVA with tprt_call TPRT or LIKELY_TPRT       -> LINE1 / ALU / SVA
+          (class SVA needs tprt_call TPRT: see SVA_CONFIDENT)
        b. element PSEUDOGENE (exon-exon junction proven, tag EXON_JUNCTION) -> processed_pseudogene
        c. a 3' transduction (element ORPHAN_TD, or tag TD3P) from a CREDIBLE source -- a library
           source (TD3P_SOURCE=<id>) or a tier-A novel source; a tier-B novel source (Tubio
@@ -28,6 +29,14 @@ from __future__ import annotations
 FALLBACK = ("unknown", "artefact", "templated_insertion")
 CONFIDENT = ("TPRT", "LIKELY_TPRT")
 CLASS_OF = {"L1": "LINE1", "ALU": "ALU", "SVA": "SVA"}
+# A promotion to class SVA needs the full TPRT call. Measured on 52 local runs against 1000G
+# (tools/sva_signature/kg_compare.py, 2026-12-06): LIKELY_TPRT promotions were 25 of 1,835
+# class-SVA loci on a 1kG SVA site (1.4%) but 10,383 of 15,372 germline class-SVA loci outside
+# 1kG (68%) and 488 of 639 non-germline ones; on the reviewed somatic loci they were 3 of 5
+# class-SVA false positives and 0 of 4 true positives. They are poly-G / GC-minisatellite /
+# VNTR-slippage pieces that hit the SVA hexamer and VNTR. Pass sva_confident=CONFIDENT to
+# locus_class() (CONFIG['annotate']['rte_sva_promote_likely'] = True) for the old behaviour.
+SVA_CONFIDENT = ("TPRT",)
 STRUCTURE_TEXT = {
     "FULL_LENGTH": "full-length",
     "TRUNCATED_5P": "5'-truncated",
@@ -137,20 +146,26 @@ def flank_source_at(lib, contig, pos, assembly="hs1", max_masked=0.5, pad=25):
     return None
 
 
-def locus_class(legacy_class, rec=None, lib=None, templated_source=None, assembly="hs1"):
+def locus_class(legacy_class, rec=None, lib=None, templated_source=None, assembly="hs1",
+                sva_confident=SVA_CONFIDENT):
     """(class, appended verdict text or '') following the module precedence.
-    templated_source: (contig, pos) of the legacy distal-remap source (rule 3)."""
+    templated_source: (contig, pos) of the legacy distal-remap source (rule 3).
+    sva_confident: tprt_call values that may promote a fallback class to SVA (rules 2a, 2c)."""
     if legacy_class not in FALLBACK:
         return legacy_class, ""
     if rec is not None:
         verdict = describe(rec, lib)
-        if rec.element in CLASS_OF and rec.tprt_call in CONFIDENT:
+
+        def confident(cls):
+            return rec.tprt_call in (sva_confident if cls == "SVA" else CONFIDENT)
+
+        if rec.element in CLASS_OF and confident(CLASS_OF[rec.element]):
             return CLASS_OF[rec.element], verdict
         if rec.element == "PSEUDOGENE" and "EXON_JUNCTION" in rec.tags:
             return "processed_pseudogene", verdict
         sid = _credible_source(rec)
-        if sid is not None and rec.tprt_call in CONFIDENT and (
-                rec.element == "ORPHAN_TD" or "TD3P" in rec.tags):
+        if sid is not None and (rec.element == "ORPHAN_TD" or "TD3P" in rec.tags) \
+                and confident(source_class(lib, sid)):
             return source_class(lib, sid), verdict
     if legacy_class == "templated_insertion" and templated_source is not None:
         hit = flank_source_at(lib, templated_source[0], templated_source[1], assembly)

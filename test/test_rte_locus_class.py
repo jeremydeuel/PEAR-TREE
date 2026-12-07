@@ -130,6 +130,21 @@ def test_unconfident_rte_does_not_override():
         assert locus_class("artefact", _rec("ALU", call), None)[0] == "artefact"
 
 
+def test_sva_promotion_needs_full_tprt():
+    """Rule A (1kG A/B 2026-12-06): LIKELY_TPRT promotes to ALU / LINE1 but not to SVA."""
+    from tools.rte.locus_class import CONFIDENT
+    for legacy in ("unknown", "artefact", "templated_insertion"):
+        assert locus_class(legacy, _rec("SVA", "TPRT"), None)[0] == "SVA"
+        assert locus_class(legacy, _rec("SVA", "LIKELY_TPRT"), None) == (legacy, "")
+        assert locus_class(legacy, _rec("ALU", "LIKELY_TPRT"), None)[0] == "ALU"
+        assert locus_class(legacy, _rec("L1", "LIKELY_TPRT"), None)[0] == "LINE1"
+        # opt-out restores the old promotion
+        assert locus_class(legacy, _rec("SVA", "LIKELY_TPRT"), None,
+                           sva_confident=CONFIDENT)[0] == "SVA"
+    # a positive legacy SVA call (the composite rule) is untouched
+    assert locus_class("SVA", _rec("SVA", "LIKELY_TPRT"), None)[0] == "SVA"
+
+
 def test_orphan_td_needs_credible_source():
     lib = _annotator().lib
     known = _rec("ORPHAN_TD", tags=("TD3P", "TD3P_SOURCE=L1_chrX_11289796_f"), td_end=1308)
