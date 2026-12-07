@@ -87,27 +87,58 @@ class RepeatMasker_Annotation:
 
     def __str__(self):
         return f"{self.repName}|{self.repFamily}|{self.repClass}|{self.strand}"
-class _RmskLibrary(dict):
-    """read_rmsk()'s {contig: [RepeatMasker_Annotation]} plus, per contig, the suffix minimum
-    of the starts (built on first use), which lets get_rmsk() stop scanning early."""
-    def __init__(self, *a, **k):
-        super().__init__(*a, **k)
-        self._smin = {}
+class _RmskContig:
+    """One contig of read_rmsk()'s library, stored compactly: starts / ends as int64 arrays and
+    the kept RepeatMasker lines as one bytes blob. Indexing returns a RepeatMasker_Annotation
+    parsed from the stored line exactly as read_rmsk() used to build it -- only for the entries a
+    lookup returns, instead of ~4M live objects (hs1: ~2.3 GB of Python objects)."""
+    __slots__ = ('starts', 'ends', 'blob', 'offs', '_suffix_min')
 
-    def suffix_min(self, seqname):
-        m = self._smin.get(seqname)
-        if m is None:
+    def __init__(self):
+        from array import array
+        self.starts, self.ends, self.offs = array('q'), array('q'), array('q', [0])
+        self.blob = bytearray()
+        self._suffix_min = None
+
+    def append(self, start, end, line):
+        self.starts.append(start)
+        self.ends.append(end)
+        self.blob += line.encode()
+        self.offs.append(len(self.blob))
+
+    def finish(self):
+        self.blob = bytes(self.blob)
+
+    def __len__(self):
+        return len(self.starts)
+
+    def __getitem__(self, i):
+        if i < 0:
+            i += len(self.starts)
+        if not 0 <= i < len(self.starts):
+            raise IndexError(i)
+        return RepeatMasker_Annotation(self.blob[self.offs[i]:self.offs[i + 1]].decode().split(None, maxsplit=15))
+
+    def __iter__(self):
+        return (self[i] for i in range(len(self.starts)))
+
+    def suffix_min(self):
+        """suffix_min()[i] = min(starts[i:]) (built on first use)."""
+        if self._suffix_min is None:
             from array import array
-            entries = self[seqname]
-            m = array('q', bytes(8 * len(entries)))
-            lo = float('inf')
-            for i in range(len(entries) - 1, -1, -1):
-                st = entries[i].start
-                if st < lo:
-                    lo = st
+            st = self.starts
+            m = array('q', bytes(8 * len(st)))
+            lo = None
+            for i in range(len(st) - 1, -1, -1):
+                if lo is None or st[i] < lo:
+                    lo = st[i]
                 m[i] = lo
-            self._smin[seqname] = m
-        return m
+            self._suffix_min = m
+        return self._suffix_min
+
+
+class _RmskLibrary(dict):
+    """read_rmsk()'s {contig: _RmskContig}."""
 
 
 class Dfam_Annotation:
@@ -2609,7 +2640,7 @@ class VariantAnnotationContainer:
         if fmt == GIO.FMT_NUMERIC:
             jpath = GIO.joint_tsv_for(self.genotyping_file)
             if jpath:
-                self.joint = GIO.read_joint(jpath)
+                self.joint = GIO.read_joint(jpath, columns=self.JOINT_COLUMNS)
                 print(f"numeric genotype matrix; joint table {jpath} ({len(self.joint)} loci)")
         titles = None
         with gzip.open(self.genotyping_file, 'rt') as ifh:
@@ -2868,13 +2899,15 @@ class VariantAnnotationContainer:
                     titles = line.split(None)
                     continue
                 if line == '': continue
-                line = line.split(None, maxsplit=15)
-                r = RepeatMasker_Annotation(line)
+                fields = line.split(None, maxsplit=15)
+                r = RepeatMasker_Annotation(fields)
                 if r.repClass in ('SINE','LINE','LTR') and r.strand in ('+','-'):
-                    if line[4] not in rmsk_library.keys():
-                        rmsk_library[line[4]] = []
+                    if fields[4] not in rmsk_library.keys():
+                        rmsk_library[fields[4]] = _RmskContig()
                     n_rmsk += 1
-                    rmsk_library[line[4]].append(r)
+                    rmsk_library[fields[4]].append(r.start, r.end, line)
+        for contig in rmsk_library.values():
+            contig.finish()
         print(f"imported {n_rmsk} rmsk entries for LINE, SINE and LTRs from {rmsk_library_path}")
         return _RmskLibrary(rmsk_library)
 
@@ -2929,31 +2962,46 @@ class VariantAnnotationContainer:
         if not seqname in rmsk_library.keys():
             print(f"seqname {seqname} not in rmsk library")
             return []
+        lib = rmsk_library[seqname]
+        if isinstance(lib, _RmskContig):
+            # same binary search and filters on the compact arrays; objects only for the hits
+            starts, ends = lib.starts, lib.ends
+        else:
+            starts = ends = None
         search_pos = start - 500
         lpos = 0
-        upos = len(rmsk_library[seqname])
+        upos = len(lib)
         while lpos < upos-1:
             spos = lpos + floor((upos-lpos)/2)
-            if rmsk_library[seqname][spos].start < search_pos:
+            if (starts[spos] if starts is not None else lib[spos].start) < search_pos:
                 lpos = spos
             else:
                 upos = spos
         output = []
+        if starts is None:
+            for lpos in range(lpos, len(lib)):
+                if lib[lpos].start > start+8500: continue
+                delta_start = lib[lpos].start - start
+                if delta_start > 100: continue
+                delta_end = lib[lpos].end - start
+                if delta_end < -100: continue
+                if delta_end > -100 and delta_start < 100:
+                    output.append(lib[lpos])
+            return output
         # entries from lpos on can only match while some later start is < start + 100: stop at
         # the first index whose suffix-minimum start rules that out (same hits as the full scan
         # to the end of the contig, which made every lookup O(contig) -- order-independent, so
         # exact even where the track is not sorted by start)
-        smin = getattr(rmsk_library, 'suffix_min', None)
-        smin = smin(seqname) if smin is not None else None
-        for lpos in range(lpos, len(rmsk_library[seqname])):
-            if smin is not None and smin[lpos] - start >= 100: break
-            if rmsk_library[seqname][lpos].start > start+8500: continue
-            delta_start = rmsk_library[seqname][lpos].start - start
+        smin = lib.suffix_min()
+        for lpos in range(lpos, len(lib)):
+            if smin[lpos] - start >= 100: break
+            if starts[lpos] > start+8500: continue
+            delta_start = starts[lpos] - start
             if delta_start > 100: continue
-            delta_end = rmsk_library[seqname][lpos].end - start
+            delta_end = ends[lpos] - start
             if delta_end < -100: continue
             if delta_end > -100 and delta_start < 100:
-                output.append(rmsk_library[seqname][lpos])
+                output.append(lib[lpos])
         return output
 
 
