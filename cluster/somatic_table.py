@@ -51,9 +51,11 @@ Artefact checks cap a call at tier D and say why in tier_note:
   * bp cluster        (--genome + --insertions-dir) a tier B/C call whose carrier colonies' reads show >= 2 OTHER
                       split-read breakpoints within 100 kb AND a clip consensus places 30 bp - 100 kb from the site
                       (or >= 2 mates place 1 - 100 kb away): one of several chimeric junctions of a library-prep
-                      template switch, not an insertion (Pair28 1:174500422, 11:72881660, 3:21533929; 2026-12-05,
-                      reviewed: 254/1244 FP, 8 "TP" re-judged FP, 7/350 non-vector TP). Reads are placed gaplessly
-                      on the discovery genome (breakpoint_cluster); --no-breakpoint-cluster turns it off
+                      template switch, not an insertion (Pair28 1:174500422, 11:72881660, 3:21533929; 2026-12-05).
+                      Reads are placed gaplessly, near-exactly and outside soft-masked repeats on the discovery
+                      genome (breakpoint_cluster; needs a masked .2bit, else not judged). On 9 GRCh37 runs (2026-12-07,
+                      all calls, any tier): 0/901 reviewed TP, 76/456 FP (the review-app version on hs1
+                      minimap2 placements: 6 TP, 228 FP). --no-breakpoint-cluster turns it off
   * hemizygous a.f.   (--copy-number + --tree) every carrier sits inside a clade that LOST the locus' region
                       (copy_number.tsv event `loss`), so a real insertion is in every remaining copy -- whether
                       it arose before the loss (on the kept homolog) or after it -- and the pooled allele fraction
@@ -1140,7 +1142,10 @@ BP_OFF_SITE = 15        # ... with that end this far from the call's own junctio
 BP_MERGE = 10           # breakpoints within this are one
 BP_MIN_EXTRA = 2        # extra breakpoints needed
 BP_MIN_ALIGNED = 30     # a read places locally when a gapless block this long matches ...
-BP_MAX_MM = 0.1         # ... at <= this mismatch rate
+BP_MAX_MM = 0.02        # ... at <= this mismatch rate (an artefact copies nearby reference exactly; element
+                        # reads of a real L1 / Alu otherwise place on an older reference copy next door)
+BP_MIN_UNIQUE = 0.5     # ... and at least this share of the block outside soft-masked repeats (when the genome
+                        # carries masks): a genome-wide aligner would not place repeat sequence here either
 BP_CLIP_NEAR = 30       # a clip placing further than this from the site is local sequence, not the site itself
 BP_CLIP_MIN = 20        # a clip needs this long a placed block to count
 BP_MATE_NEAR = 1000     # a mate further than this from the site is a local mate, not the ordinary pair
@@ -1174,7 +1179,9 @@ def breakpoint_cluster(loc, reads_by, cons, evid, genome, carriers=()):
     end > BP_OFF_SITE bp from the call's junctions) AND (a clip consensus places BP_CLIP_NEAR bp - BP_LOCAL
     from the site OR >= BP_MIN_MATES mates place 1 kb - BP_LOCAL from it). The same rule as
     cluster/apply_breakpoint_cluster.py, which reads the review app's hs1 minimap2 placements; here every
-    read of the carrier colonies (reads.fa) is placed gaplessly on the discovery genome."""
+    read of the carrier colonies (reads.fa) is placed gaplessly on the discovery genome, near-exactly
+    (BP_MAX_MM) and mostly outside soft-masked repeats (BP_MIN_UNIQUE) -- the stand-in for genome-wide
+    placement. Needs a soft-masked genome (UCSC .2bit); on an unmasked one it does not judge."""
     p = parse_locus(loc)
     reads = reads_by.get(loc, [])
     if not p or genome is None or not reads:
@@ -1185,9 +1192,16 @@ def breakpoint_cluster(loc, reads_by, cons, evid, genome, carriers=()):
     c, a, b = p
     lo, hi = min(a, b), max(a, b)
     start = max(1, lo - BP_LOCAL)
-    ref = (genome.fetch(c, start - 1, hi + BP_LOCAL) or "").upper()
+    fm = getattr(genome, "fetch_masked", None)
+    masked = (fm(c, start - 1, hi + BP_LOCAL) if fm else "") or ""
+    ref = (masked or genome.fetch(c, start - 1, hi + BP_LOCAL) or "").upper()
     if not ref:
         return ""
+    if masked == ref:
+        # no soft-masked repeats to tell unique sequence from a repeat copy next door: a young L1 / Alu
+        # insertion's own reads would place on reference copies and look like a cluster -- do not judge
+        return ""
+    has_mask = True
     idx = kmer_index(ref, BP_K)
 
     def dist(x0, x1):
@@ -1206,6 +1220,10 @@ def breakpoint_cluster(loc, reads_by, cons, evid, genome, carriers=()):
         qs, qe, mm = blk
         if qe - qs < BP_CLIP_MIN or mm > BP_MAX_MM * (qe - qs):
             return None
+        if has_mask:
+            blk_ref = masked[d + qs:d + qe]
+            if sum(x.isupper() for x in blk_ref) < BP_MIN_UNIQUE * len(blk_ref):
+                return None
         return start + d + qs, start + d + qe - 1, qs, qe, len(s), strand
 
     bps, n_mate, seen = set(), 0, set()

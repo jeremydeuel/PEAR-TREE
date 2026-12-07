@@ -49,6 +49,20 @@ class TwoBitGenome:
             return ""
         return self._tb.sequence(c, start, end).upper()
 
+    def fetch_masked(self, contig: str, start: int, end: int) -> str:
+        """as fetch, soft-masked repeats in lower case (UCSC 2bit masks)"""
+        c = self._resolve(contig)
+        if c is None:
+            return ""
+        if not hasattr(self, "_tbm"):
+            import py2bit
+            self._tbm = py2bit.open(self.path, True)
+        n = self._chroms[c]
+        start, end = max(0, start), min(n, end)
+        if end <= start:
+            return ""
+        return self._tbm.sequence(c, start, end)
+
 
 class FastaGenome:
     def __init__(self, *paths: str, records: dict | None = None):
