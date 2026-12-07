@@ -399,23 +399,49 @@ def agrees(mate, insert, k=12):
     return False
 
 
+def _occurrences(s, sub):
+    k = s.find(sub)
+    while k >= 0:
+        yield k
+        k = s.find(sub, k + 1)
+
+
 def junction_clip(read, side, record):
     """the clipped (inserted) part of an allele-forward junction read, JUNCTION FIRST (an L clip is
     reversed), located with the combined record's reference flank; None when the flank is not found in the
-    read -- unlike insert_part there is no fallback to the consensus, which every read would 'agree' with"""
+    read -- unlike insert_part there is no fallback to the consensus, which every read would 'agree' with.
+    The 15-mer of the flank next to the junction can occur more than once in the read (flank inside a
+    tandem repeat: OO13 chr20:62058926 RIGHT, a 60-bp repeat -- the first copy made 50 bp of REFERENCE the
+    'clip' of every read): the occurrence whose surroundings continue the flank furthest is the junction"""
     flank = "".join(c for c in record if c.isupper())
     if len(flank) < 15:
         return None
     if side == "L":
+        def extent(k, off):          # read[k:] against flank[off:]
+            n = 0
+            while k + n < len(read) and off + n < len(flank) and read[k + n] == flank[off + n]:
+                n += 1
+            return n
         for off in (0, 15):
-            k = read.find(flank[off:off + 15]) if len(flank) >= off + 15 else -1
-            if k >= off:
+            if len(flank) < off + 15:
+                break
+            hits = [k for k in _occurrences(read, flank[off:off + 15]) if k >= off]
+            if hits:
+                k = max(hits, key=lambda k: (extent(k, off), -k))
                 return read[:k - off][::-1]
     else:
+        def extent(k, off):          # read[:k] against flank[:len(flank) - off - 15], backwards
+            n, j = 0, len(flank) - off - 15
+            while k - 1 - n >= 0 and j - 1 - n >= 0 and read[k - 1 - n] == flank[j - 1 - n]:
+                n += 1
+            return n
         for off in (0, 15):
-            anchor = flank[len(flank) - off - 15:len(flank) - off] if len(flank) >= off + 15 else ""
-            k = read.find(anchor) if anchor else -1
-            if k >= 0 and k + 15 + off <= len(read):
+            if len(flank) < off + 15:
+                break
+            anchor = flank[len(flank) - off - 15:len(flank) - off]
+            hits = [k for k in _occurrences(read, anchor) if k + 15 + off <= len(read)]
+            if hits:
+                k = max(hits, key=lambda k: (extent(k, off), k))
                 return read[k + 15 + off:]
     return None
 

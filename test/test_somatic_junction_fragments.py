@@ -5,7 +5,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cluster"))
 import somatic_table  # noqa: E402
-from somatic_table import clips_agree, fragments_ok, junction_support, shows_more_than_polya  # noqa: E402
+from somatic_table import clips_agree, fragments_ok, junction_clip, junction_support, shows_more_than_polya  # noqa: E402
 from apply_junction_fragments import TAG, fragment_reasons, retier  # noqa: E402
 
 # PD40315gf 17:8252866-8252839, LEFT end: the junction read of one molecule, stored as a CLIP fragment and
@@ -114,6 +114,18 @@ class JunctionFragments(unittest.TestCase):
         long_clip = (tail + "A" * 45 + TAIL)[:151]
         r = reads(("CLIP", "a", long_clip, g), ("CLIP", "b", ("A" * 30 + TAIL + "CCGGTTAACC")[:151], g))
         self.assertEqual(junction_support(r, cons, loc)["c1"][0], 2)
+
+    def test_clip_is_found_at_the_junction_in_a_tandem_repeat(self):
+        # OO13 chr20:62058926-62058925 RIGHT: the flank is a 60-bp tandem repeat, so its last 15-mer
+        # occurs twice in the read; the clip is what follows the LAST copy, not the reference in between
+        unit = "TCAGCAAGACCTCAGGAAGGACGGACACAGGTCTACACACCAGGCCACAGACAATGGGGCTCGGGGGCCAACC"
+        record = unit[5:] + unit + "caccccccctcc"
+        read = unit[20:] + unit + "CCCCCAGTCCCCCACC"
+        self.assertEqual(junction_clip(read, "R", record), "CCCCCAGTCCCCCACC")
+        # and mirrored: an L clip sits in front of the FIRST copy
+        record = "ggtgggggactgg" + unit + unit[:-5]
+        read = "GGTGGGGGACTGGGGG" + unit + unit[:40]
+        self.assertEqual(junction_clip(read, "L", record), "GGTGGGGGACTGGGGG"[::-1])
 
     def test_two_on_each_end(self):
         self.assertTrue(fragments_ok(2, 2) and fragments_ok(2, 3))
