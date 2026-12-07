@@ -123,6 +123,19 @@ def default_gt_reads(insertions_file):
 
 
 GT_ROLE_PREFIX = "GT_"
+# segment kinds that may stand before the 3' poly-A as beyond-poly-A evidence (`_beyond_polya`)
+BEYOND_POLYA_KINDS = ("ELEMENT", "FLANK3P", "FLANK5P")
+
+
+def _kmers12(s: str) -> set:
+    """12-mers of `s` that are not homopolymer-like (< 9 of one base): what two fragments must
+    share for an UNKNOWN beyond-poly-A piece to count (`RteAnnotator._beyond_polya`)."""
+    out = set()
+    for i in range(len(s) - 11):
+        k = s[i:i + 12]
+        if max(k.count(b) for b in "ACGT") < 9:
+            out.add(k)
+    return out
 
 
 def gt_changes(base, rec):
@@ -340,10 +353,14 @@ class RteAnnotator:
         side3 = "LEFT" if strand >= 0 else "RIGHT"
         ev3 = ev.junctions.get(side3)
         bseq, bsup = self._beyond_polya(asm)
+        # combine's `beyond_polya` is the clip-consensus sequence on the OTHER side of the A-run
+        # (between the poly-A and the reference flank) with its read depth: a different quantity,
+        # never the element-side hallmark. Kept as information only (O208 chrX:128433207: the
+        # 6-bp seam `gaattg` at depth 3 used to stand in as 3 beyond-poly-A fragments).
         if ev3 is not None and ev3.beyond_polya:
-            if not bseq:
-                bseq = ev3.beyond_polya
-            bsup = max(bsup, ev3.beyond_polya_support)
+            polya_seam = (ev3.beyond_polya, ev3.beyond_polya_support)
+        else:
+            polya_seam = None
         # ---- support
         supported = sum(1 for j in ev.junctions.values() if j.supported)
         n_samples = max((j.n_samples for j in ev.junctions.values()), default=0)
@@ -370,6 +387,8 @@ class RteAnnotator:
         rec.en_motif, rec.en_mismatches = site.en_motif, site.en_mismatches
         rec.polya_len = pa.length if pa.length else 0.0
         rec.beyond_polya, rec.beyond_polya_support = bseq, bsup
+        if polya_seam is not None:
+            rec.detail["polya_seam"] = f"{polya_seam[0]}:{polya_seam[1]}"
         if site.slippage:
             rec.detail["slippage"] = site.slippage_detail
         if polya_reads is not None:
@@ -476,9 +495,14 @@ class RteAnnotator:
     @staticmethod
     def _beyond_polya(asm):
         """Sequence on the far side of the 3' poly-A (element sense: ...X | POLYA | REF) and the
-        number of independent fragments (distinct sample+frag) carrying >= 10 bp of it."""
-        best = ""
-        frags = set()
+        number of independent fragments (distinct sample+frag) carrying >= 10 bp of it.
+
+        X must be explained: element consensus or a source flank, or an UNKNOWN piece that another
+        fragment carries too (shares a 12-mer, see `_kmers12`) -- the tag of a novel-source 3'
+        transduction. An UNKNOWN piece seen in one fragment only is what a read shows after a long
+        homopolymer (dephasing noise) and never counts (O208 chrX:128433207: a 58-bp A-rich read
+        tail used to count as a third fragment)."""
+        cands = []          # (layout, piece, explained)
         for lay in asm.layouts:
             if not counts_as_fragment(lay):
                 continue
@@ -486,9 +510,22 @@ class RteAnnotator:
             if len(segs) < 3 or segs[-1].kind != "REF" or segs[-2].kind != "POLYA":
                 continue
             x = segs[-3]
-            if x.kind in ("POLYA", "REF", "LOCAL") or x.qlen < 10:
+            if x.qlen < 10 or x.kind not in BEYOND_POLYA_KINDS + ("UNKNOWN",):
                 continue
-            s = lay.seq[x.q_st:x.q_en]
+            cands.append((lay, lay.seq[x.q_st:x.q_en], x.kind != "UNKNOWN"))
+        unk = [(lay.frag_key, _kmers12(s)) for lay, s, ok in cands if not ok and lay.role != "JUNCTION"]
+        agreed = [km for fk, km in unk if any(fk2 != fk and km & km2 for fk2, km2 in unk)]
+        best = ""
+        frags = set()
+        for lay, s, ok in cands:
+            if not ok:
+                km = _kmers12(s)
+                if lay.role == "JUNCTION":
+                    ok = any(km & a for a in agreed)
+                else:
+                    ok = any(fk2 != lay.frag_key and km & km2 for fk2, km2 in unk)
+            if not ok:
+                continue
             if lay.role == "JUNCTION":
                 best = s if len(s) > len(best) else best
             else:

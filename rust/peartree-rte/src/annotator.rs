@@ -26,6 +26,7 @@
 //! `RustPanic: <message>`. An I/O error reading the spilled reads is NOT a locus error: it fails
 //! the run.
 
+use std::collections::HashSet;
 use crate::assembly::{counts_as_fragment, strand_from_polya, AssemblyResult, Assembler, JunctionSeq, ReadLayout, SegKind, SiteContext};
 use crate::config::RteConfig;
 use crate::genemodel::GeneModel;
@@ -376,13 +377,13 @@ impl<'a> RteAnnotator<'a> {
         // ---- beyond poly-A on the 3' side
         let side3 = if strand >= 0 { "LEFT" } else { "RIGHT" };
         let ev3 = ev.junction(side3);
-        let (mut bseq, mut bsup) = beyond_polya(&asm);
-        if let Some(e3) = ev3.filter(|e| !e.beyond_polya.is_empty()) {
-            if bseq.is_empty() {
-                bseq = e3.beyond_polya.as_bytes().to_vec();
-            }
-            bsup = bsup.max(e3.beyond_polya_support);
-        }
+        let (bseq, bsup) = beyond_polya(&asm);
+        // combine's `beyond_polya` is the clip-consensus sequence on the OTHER side of the A-run
+        // (poly-A -> reference flank seam) with its read depth: information only, never the
+        // element-side hallmark (O208 chrX:128433207: seam `gaattg` at depth 3).
+        let polya_seam = ev3
+            .filter(|e| !e.beyond_polya.is_empty())
+            .map(|e| format!("{}:{}", e.beyond_polya, e.beyond_polya_support));
         // ---- support
         let supported = ev.junctions.iter().filter(|j| j.supported != 0).count() as i64;
         let n_samples = ev.junctions.iter().map(|j| j.n_samples).max().unwrap_or(0);
@@ -417,6 +418,9 @@ impl<'a> RteAnnotator<'a> {
         rec.polya_len = Some(pa.length);
         rec.beyond_polya = String::from_utf8_lossy(&bseq).into_owned();
         rec.beyond_polya_support = bsup;
+        if let Some(v) = polya_seam {
+            rec.detail.set("polya_seam", v.as_str());
+        }
         if site.slippage {
             rec.detail.set("slippage", site.slippage_detail.as_str());
         }
@@ -638,8 +642,10 @@ fn py_int_value(v: &crate::record::DetailValue) -> i64 {
 /// `_beyond_polya(asm)`: sequence beyond the 3' poly-A (element sense: ...X | POLYA | REF) and
 /// the number of independent fragments carrying >= 10 bp of it.
 fn beyond_polya(asm: &AssemblyResult) -> (Vec<u8>, i64) {
-    let mut best: Vec<u8> = Vec::new();
-    let mut frags: Vec<&(String, String)> = Vec::new();
+    // explained sequence only: element / source flank, or an UNKNOWN piece another fragment
+    // carries too (novel-source 3' transduction tag); a one-fragment UNKNOWN piece is
+    // post-homopolymer noise (O208 chrX:128433207 read 291833..)
+    let mut cands: Vec<(&ReadLayout, Vec<u8>, bool)> = Vec::new();
     for lay in &asm.layouts {
         if !counts_as_fragment(lay) {
             continue;
@@ -650,24 +656,64 @@ fn beyond_polya(asm: &AssemblyResult) -> (Vec<u8>, i64) {
             continue;
         }
         let x = &segs[n - 3];
-        if matches!(x.kind, SegKind::PolyA | SegKind::Ref | SegKind::Local) || x.qlen() < 10 {
+        let explained = matches!(x.kind, SegKind::Element | SegKind::Flank3p | SegKind::Flank5p);
+        if x.qlen() < 10 || !(explained || x.kind == SegKind::Unknown) {
             continue;
         }
-        let s = lay.piece(x).to_vec();
+        cands.push((lay, lay.piece(x).to_vec(), explained));
+    }
+    let unk: Vec<(&(String, String), HashSet<Vec<u8>>)> = cands
+        .iter()
+        .filter(|(lay, _, ok)| !*ok && lay.role != "JUNCTION")
+        .map(|(lay, s, _)| (&lay.frag_key, kmers12(s)))
+        .collect();
+    let shares = |fk: &(String, String), km: &HashSet<Vec<u8>>| {
+        unk.iter().any(|(fk2, km2)| *fk2 != fk && !km.is_disjoint(km2))
+    };
+    let agreed: Vec<&HashSet<Vec<u8>>> = unk.iter().filter(|(fk, km)| shares(fk, km)).map(|(_, km)| km).collect();
+    let mut best: Vec<u8> = Vec::new();
+    let mut frags: Vec<&(String, String)> = Vec::new();
+    for (lay, s, explained) in &cands {
+        let ok = *explained || {
+            let km = kmers12(s);
+            if lay.role == "JUNCTION" {
+                agreed.iter().any(|a| !km.is_disjoint(a))
+            } else {
+                shares(&lay.frag_key, &km)
+            }
+        };
+        if !ok {
+            continue;
+        }
         if lay.role == "JUNCTION" {
             if s.len() > best.len() {
-                best = s;
+                best = s.clone();
             }
         } else {
             if !frags.contains(&&lay.frag_key) {
                 frags.push(&lay.frag_key);
             }
             if best.is_empty() {
-                best = s;
+                best = s.clone();
             }
         }
     }
     (best, frags.len() as i64)
+}
+
+/// `_kmers12`: 12-mers of `s` that are not homopolymer-like (< 9 of one base).
+fn kmers12(s: &[u8]) -> HashSet<Vec<u8>> {
+    let mut out = HashSet::new();
+    if s.len() < 12 {
+        return out;
+    }
+    for k in s.windows(12) {
+        let top = [b'A', b'C', b'G', b'T'].iter().map(|b| k.iter().filter(|c| *c == b).count()).max().unwrap_or(0);
+        if top < 9 {
+            out.insert(k.to_vec());
+        }
+    }
+    out
 }
 
 /// The `_premrna_fn(site)` closure state: the gene-model window around the site, indexed once
