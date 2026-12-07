@@ -260,6 +260,23 @@ public enum Rte {
 
 // MARK: - Library
 
+/// One entry of `ltr_models.fa` (see tools/rte_library/build_ltr_models.py).
+/// `family`: "lentivirus" for the vector LTR (`LTR_LENTI*`), "HERVK" for the HML-2 LTRs (`LTR5*`).
+public struct LtrModel: Sendable {
+    public let name: String
+    public let family: String
+    public let desc: String
+    public let ref: EncodedRef
+    public var len: Int { ref.count }
+    public init(name: String, family: String, desc: String, ref: EncodedRef) {
+        self.name = name; self.family = family; self.desc = desc; self.ref = ref
+    }
+    /// family of a model name (the file carries no family column)
+    public static func familyOf(_ name: String) -> String {
+        name.uppercased().hasPrefix("LTR_LENTI") ? "lentivirus" : "HERVK"
+    }
+}
+
 /// rte.RteLibrary. Immutable after init; every method is safe to call concurrently.
 public final class RteLibrary: @unchecked Sendable {
     public let libDir: URL
@@ -269,6 +286,10 @@ public final class RteLibrary: @unchecked Sendable {
     public let landmarks: [String: [RteLandmark]]
     /// active.tsv rows by id
     public let active: [String: [String: String]]
+    /// `ltr_models.fa`: retroviral LTR models (lentiviral vector / HERV-K HML-2). Deliberately NOT in
+    /// `entries`: they take no part in the RTE (L1/Alu/SVA) classification, only in the insert
+    /// reconstruction and the LTR terminus rules. Empty when the file is absent.
+    public let ltrModels: [LtrModel]
 
     // k-mer index (CSR): sorted unique k-mers, offsets into ids
     private let kKeys: [UInt32]
@@ -344,6 +365,16 @@ public final class RteLibrary: @unchecked Sendable {
         }
         if ents.isEmpty { throw PTError("no RTE library FASTA in \(libDir.path)") }
         entries = ents
+
+        var ltrs: [LtrModel] = []
+        let ltrURL = libDir.appendingPathComponent("ltr_models.fa")
+        if FileManager.default.fileExists(atPath: ltrURL.path) {
+            for (name, desc, seq) in try RteLibrary.readFasta(ltrURL) {
+                ltrs.append(LtrModel(name: name, family: LtrModel.familyOf(name), desc: desc,
+                                     ref: EncodedRef(bytes: Align.upper(Array(seq.utf8)))))
+            }
+        }
+        ltrModels = ltrs
 
         // k-mer index: (kmer << 16 | id) sorted
         precondition(ents.count < 65536)

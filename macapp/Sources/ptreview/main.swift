@@ -4,6 +4,7 @@
 //   ptreview info <doc>
 //   ptreview dump locus|reconstruct|tree|loci|evidence <doc> [id]   (no id: all loci) [--verdicts TP,pending,unsure,FP] [--pretty]
 //   ptreview reclassify <doc> [--force]
+//   ptreview ltr-scan <doc> [--rte-library DIR]
 //   ptreview export-reviews <doc>
 import Foundation
 import PTBase
@@ -12,6 +13,7 @@ import PTStore
 import PTLocus
 import PTRules
 import PTTree
+import PTReconstruct
 
 func fail(_ msg: String, code: Int32 = 1) -> Never {
     FileHandle.standardError.write(Data("ptreview: \(msg)\n".utf8))
@@ -26,6 +28,7 @@ usage:
   ptreview info <doc>
   ptreview dump locus|reconstruct|tree|loci|evidence <doc> [id]   (no id: all loci) [--verdicts TP,pending,unsure,FP] [--pretty]
   ptreview reclassify <doc> [--force]
+  ptreview ltr-scan <doc> [--rte-library DIR]   (retroviral LTR models over the stored insert contigs)
   ptreview export-reviews <doc>
 """
 
@@ -155,6 +158,38 @@ case "info":
         out["bytes"] = .number(n.doubleValue)
     }
     emit(out)
+
+case "ltr-scan":
+    // Re-runs the LTR overlay (vector provirus / HERV-K HML-2) over the junction contigs the document
+    // already holds, so a document imported before a model change can be checked without re-importing.
+    let scanLib = option("--rte-library").map { URL(fileURLWithPath: $0) } ?? defaultRteLibrary()
+    guard args.count == 1 else { fail("ltr-scan needs <doc>\n\(usage)") }
+    let scanner: LtrScanner
+    do { scanner = try LtrScanner(libDir: scanLib) } catch { fail("\(error)") }
+    if scanner.isEmpty { fail("no ltr_models.fa in \(scanLib.path)") }
+    do {
+        let s = openDoc(args[0])
+        struct Row: Encodable { var id: String; var pipeline_class: String?; var ltr: ReconLtr? }
+        var rows: [Row] = []
+        var byModel: [String: Int] = [:], byClass: [String: Int] = [:]
+        for i in s.summaries().map(\.id) {
+            guard let r = try s.reconstruction(i) else { continue }
+            let hit = scanner.scan([r.contigs?.rInsert, r.contigs?.lInsert].compactMap { $0 },
+                                   beating: LtrScanner.elementAligned(r))
+            if let h = hit {
+                byModel[h.name, default: 0] += 1
+                byClass[r.annotationClass ?? "(none)", default: 0] += 1
+            }
+            rows.append(Row(id: i, pipeline_class: r.annotationClass, ltr: hit))
+            s.purgeCaches()
+        }
+        struct Out: Encodable {
+            var models: [String]; var n_loci: Int; var n_with_ltr: Int
+            var by_model: [String: Int]; var by_pipeline_class: [String: Int]; var rows: [Row]
+        }
+        emit(Out(models: scanner.names, n_loci: rows.count, n_with_ltr: rows.filter { $0.ltr != nil }.count,
+                 by_model: byModel, by_pipeline_class: byClass, rows: rows))
+    } catch { fail("\(error)") }
 
 case "dump":
     let verdicts = option("--verdicts").map { $0.split(separator: ",").map(String.init) } ?? ["TP"]
