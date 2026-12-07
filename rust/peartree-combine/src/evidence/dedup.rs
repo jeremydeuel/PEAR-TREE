@@ -168,13 +168,21 @@ struct RowInfo {
     af_up: Vec<u8>,
     /// `outward_clip()[0].upper()` (CLIP rows only)
     clip_up: Vec<u8>,
+    /// `_junk_mate` of a fragment whose mate is this row (a failed read: low-complexity), computed
+    /// once per row instead of once per compared pair (informative_bases is O(len * window^2))
+    junk: bool,
 }
 
 fn row_info(r: &EvidenceRow, contigs: &Interner) -> RowInfo {
     let seq_up = r.seq.to_ascii_uppercase();
     let af_up = if needs_revcomp(r) { revcomp(&seq_up) } else { seq_up.clone() };
     let clip_up = if r.role == Role::Clip { r.outward_clip_seq().to_ascii_uppercase() } else { Vec::new() };
-    RowInfo { mapped: r.mapped(contigs), mate_mapped: r.mate_mapped(contigs), seq_up, af_up, clip_up }
+    RowInfo { mapped: r.mapped(contigs), mate_mapped: r.mate_mapped(contigs), seq_up, af_up, clip_up, junk: false }
+}
+
+/// `_junk_mate` of the fragment whose mate record is `r` (`seq_up` = its upper-cased sequence).
+fn junk_row(r: &EvidenceRow, seq_up: &[u8]) -> bool {
+    !(r.seq.is_empty() || &*r.seq == b"*") && informative_bases(seq_up) * JUNK_INFORMATIVE_DIV < seq_up.len()
 }
 
 struct Dd<'a> {
@@ -189,11 +197,19 @@ impl<'a> Dd<'a> {
         let mut info: Vec<RowInfo> = Vec::with_capacity(rows.len());
         info.resize_with(rows.len(), RowInfo::default);
         let mut done = vec![false; rows.len()];
+        let mut junk_done = vec![false; rows.len()];
         for f in frags {
             for i in std::iter::once(f.primary).chain(f.mate) {
                 if !done[i] {
                     done[i] = true;
                     info[i] = row_info(&rows[i], contigs);
+                }
+            }
+            // only mate records are ever asked whether they are junk
+            if let Some(m) = f.mate {
+                if !junk_done[m] {
+                    junk_done[m] = true;
+                    info[m].junk = junk_row(&rows[m], &info[m].seq_up);
                 }
             }
         }
@@ -340,12 +356,7 @@ impl<'a> Dd<'a> {
     /// `_junk_mate(f)`: the mate record is a failed read (poly-G read 2, homopolymer).
     fn junk_mate(&self, v: V) -> bool {
         let Some(m) = v.mate else { return false };
-        let raw = &self.rows[m].seq;
-        if raw.is_empty() || &**raw == b"*" {
-            return false;
-        }
-        let s = &self.info[m].seq_up;
-        informative_bases(s) * JUNK_INFORMATIVE_DIV < s.len()
+        self.info[m].junk
     }
 
     /// `_same_placed_read(a, b, p, exact)`: the primaries are one read by placement.
@@ -779,11 +790,12 @@ fn informative_bases(s: &[u8]) -> usize {
         return 0;
     }
     let mut mask = vec![false; s.len()];
-    let mut seen: Vec<&[u8]> = Vec::with_capacity(w);
+    // each 3-mer as one integer (the 3 bytes), so the distinct count compares words, not slices
+    let tri: Vec<u32> = s.windows(3).map(|t| (t[0] as u32) << 16 | (t[1] as u32) << 8 | t[2] as u32).collect();
+    let mut seen: Vec<u32> = Vec::with_capacity(w);
     for st in 0..=s.len() - w {
         seen.clear();
-        for i in 0..w - 2 {
-            let t = &s[st + i..st + i + 3];
+        for &t in &tri[st..st + w - 2] {
             if !seen.contains(&t) {
                 seen.push(t);
             }

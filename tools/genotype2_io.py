@@ -260,16 +260,34 @@ def read_matrix(path):
     return fmt, colonies, rows
 
 
-def read_joint(path):
-    """{locus: row dict} of a genotype2 `<P>.joint.tsv` ({} when path is None / missing)."""
+def read_joint(path, columns=None):
+    """{locus: row dict} of a genotype2 `<P>.joint.tsv` ({} when path is None / missing).
+    `columns`: keep only these columns (those present in the header, plus `locus`) in each row
+    dict -- the table carries one p_<colony> column per colony (722 for PD49229: 3.6 GB as full
+    dicts), which callers reading a few verdict columns do not need. None = every column."""
     if not path or not os.path.exists(path):
         return {}
     out = {}
     with open_text(path) as fh:
         header = fh.readline().rstrip("\n").split("\t")
+        if columns is None:
+            for line in fh:
+                if line.strip():
+                    r = dict(zip(header, line.rstrip("\n").split("\t")))
+                    out.setdefault(r.get("locus", ""), r)
+            return out
+        want = set(columns) | {"locus"}
+        # a repeated name keeps its LAST column, as dict(zip(header, ...)) does
+        keep = {}
+        for i, h in enumerate(header):
+            if h in want:
+                keep[h] = i
+        keep = sorted(keep.items(), key=lambda kv: kv[1])
+        last = keep[-1][1] if keep else -1
         for line in fh:
             if line.strip():
-                r = dict(zip(header, line.rstrip("\n").split("\t")))
+                f = line.rstrip("\n").split("\t", last + 1)
+                r = {h: f[i] for h, i in keep if i < len(f)}
                 out.setdefault(r.get("locus", ""), r)
     return out
 

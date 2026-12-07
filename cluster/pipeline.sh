@@ -137,6 +137,9 @@ GT_MEM_T1="${GT_MEM_T1:-2000}";  GT_MEM_T2="${GT_MEM_T2:-8000}"    # genotype:  
 CI_MEM="${CI_MEM:-24000}"; CI_CORES="${CI_CORES:-8}"
 CG_MEM="${CG_MEM:-8000}"; CG_CORES="${CG_CORES:-8}"
 AN_MEM="${AN_MEM:-32000}"; AN_CORES="${AN_CORES:-4}"
+# AN_CORES = LSF slots of the annotate job (-n). annotate_v2 uses that many workers (AN_CORES, else
+# LSB_DJOB_NUMPROC, capped to the usable cores) for the chunked nhmmscan Dfam scan, the bowtie2
+# clip remaps (-p N --reorder) and peartree-rte; outputs do not depend on it.
 RP_MEM="${RP_MEM:-16000}"                 # report; hsc_run.sh passes more (Pair38/41 TERM_MEMLIMIT at 16 GB)
 QUEUE="${QUEUE:-normal}"                  # tier1 wall: 12 h
 AN_QUEUE="${AN_QUEUE:-$QUEUE}"            # annotate; Pair40 ran 7 h of the normal queue's 12 h before its memory kill
