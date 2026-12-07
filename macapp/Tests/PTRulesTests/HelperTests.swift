@@ -43,7 +43,7 @@ final class HelperTests: XCTestCase {
             RteRecordEvidence(element: element, structure: "FULL_LENGTH", tagsColumn: tags,
                               tprtCall: call, detailColumn: "consensus=X;strand=+")
         }
-        for legacy in ["unknown", "artefact", "templated_insertion"] {
+        for legacy in ["unknown", "templated_insertion"] {   // artefact: testOnlyTprtOverridesArtefact
             XCTAssertEqual(RteLocusClass.locusClass(legacy, record: rec("SVA", "TPRT"), sources: [:], flankHit: nil).0, "SVA")
             let likely = RteLocusClass.locusClass(legacy, record: rec("SVA", "LIKELY_TPRT"), sources: [:], flankHit: nil)
             XCTAssertEqual(likely.0, legacy)
@@ -59,6 +59,22 @@ final class HelperTests: XCTestCase {
                                                     sources: [:], flankHit: nil).0, "LINE1")
         }
         XCTAssertEqual(RteLocusClass.locusClass("SVA", record: rec("SVA", "LIKELY_TPRT"), sources: [:], flankHit: nil).0, "SVA")
+    }
+
+    /// tools/rte/locus_class.py rule 2 (rte-lowcomplexity 8dae610): annotate's `artefact` stays unless TPRT.
+    func testOnlyTprtOverridesArtefact() {
+        func rec(_ element: String, _ call: String) -> RteRecordEvidence {
+            RteRecordEvidence(element: element, structure: "FULL_LENGTH", tagsColumn: "",
+                              tprtCall: call, detailColumn: "consensus=X;strand=+")
+        }
+        for element in ["SVA", "ALU", "L1"] {
+            let (cls, note) = RteLocusClass.locusClass("artefact", record: rec(element, "LIKELY_TPRT"), sources: [:], flankHit: nil)
+            XCTAssertEqual(cls, "artefact")
+            XCTAssertFalse(note.isEmpty)
+        }
+        XCTAssertEqual(RteLocusClass.locusClass("artefact", record: nil, sources: [:], flankHit: nil).0, "artefact")
+        XCTAssertEqual(RteLocusClass.locusClass("artefact", record: rec("SVA", "TPRT"), sources: [:], flankHit: nil).0, "SVA")
+        XCTAssertEqual(RteLocusClass.locusClass("artefact", record: rec("L1", "TPRT"), sources: [:], flankHit: nil).0, "LINE1")
     }
 
     func testRteRecordFromColumns() {

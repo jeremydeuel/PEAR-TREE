@@ -120,6 +120,12 @@ public enum RteLocusClass {
     public static func locusClass(_ legacy: String, record rec: RteRecordEvidence?, sources: [String: RteSource],
                                   flankHit: (String, Int)?) -> (String, String) {
         if !fallback.contains(legacy) { return (legacy, "") }
+        // annotate found nothing (artefact): only a full TPRT verdict overrides it, LIKELY_TPRT is just
+        // reported (tools/rte/locus_class.py rule 2, branch rte-lowcomplexity 8dae610: PD43294 20:60896842
+        // poly-G mates at a G-rich minisatellite -> "SVA_E, full-length", LIKELY_TPRT)
+        if legacy == "artefact", rec?.tprtCall != "TPRT" {
+            return (legacy, rec.map { describe($0, sources) } ?? "")
+        }
         if let rec = rec {
             let verdict = describe(rec, sources)
             if let c = classOf[rec.element], isConfident(rec.tprtCall, for: c) { return (c, verdict) }

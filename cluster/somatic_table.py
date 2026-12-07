@@ -48,6 +48,12 @@ Artefact checks cap a call at tier D and say why in tier_note:
                       Clade calls (> 2 carriers) are only held to the first: the 3 TPs the second would
                       hit without that limit have 10-13 carriers. Vector insertions annotated before the
                       PROVIRUS_LTR class existed carry class `unknown` and 9 of them have a 37-46 bp clip
+  * bp cluster        (--genome + --insertions-dir) a tier B/C call whose carrier colonies' reads show >= 2 OTHER
+                      split-read breakpoints within 100 kb AND a clip consensus places 30 bp - 100 kb from the site
+                      (or >= 2 mates place 1 - 100 kb away): one of several chimeric junctions of a library-prep
+                      template switch, not an insertion (Pair28 1:174500422, 11:72881660, 3:21533929; 2026-12-05,
+                      reviewed: 254/1244 FP, 8 "TP" re-judged FP, 7/350 non-vector TP). Reads are placed gaplessly
+                      on the discovery genome (breakpoint_cluster); --no-breakpoint-cluster turns it off
   * hemizygous a.f.   (--copy-number + --tree) every carrier sits inside a clade that LOST the locus' region
                       (copy_number.tsv event `loss`), so a real insertion is in every remaining copy -- whether
                       it arose before the loss (on the kept homolog) or after it -- and the pooled allele fraction
@@ -1127,6 +1133,240 @@ def local_rearrangement(loc, cons, evid, genome, polya=0.0, min_frag=0):
             f"({mm} mm / {bp} bp; " + "; ".join(where) + ")")
 
 
+BP_LOCAL = 100000       # breakpoint-cluster cap: "nearby" = within this of the site, same contig
+BP_K = 12               # seed k-mer for placing reads / clips in the +-BP_LOCAL window
+BP_MIN_CLIP = 20        # a split read: this many bases unaligned at an end of its local placement ...
+BP_OFF_SITE = 15        # ... with that end this far from the call's own junctions
+BP_MERGE = 10           # breakpoints within this are one
+BP_MIN_EXTRA = 2        # extra breakpoints needed
+BP_MIN_ALIGNED = 30     # a read places locally when a gapless block this long matches ...
+BP_MAX_MM = 0.1         # ... at <= this mismatch rate
+BP_CLIP_NEAR = 30       # a clip placing further than this from the site is local sequence, not the site itself
+BP_CLIP_MIN = 20        # a clip needs this long a placed block to count
+BP_MATE_NEAR = 1000     # a mate further than this from the site is a local mate, not the ordinary pair
+BP_MIN_MATES = 2
+BP_TAG = "local breakpoint cluster: "
+
+
+def aligned_block(s, ref, d):
+    """best-scoring gapless block of s placed at ref offset d (match +1, mismatch -3, Kadane):
+    (q_start, q_end, mismatches) or None"""
+    best, cur, cur_s, cur_mm = None, 0, 0, 0
+    for i, x in enumerate(s):
+        r = d + i
+        if r < 0 or r >= len(ref):
+            cur, cur_s, cur_mm = 0, i + 1, 0
+            continue
+        hit = x == ref[r]
+        if cur <= 0:
+            cur, cur_s, cur_mm = 0, i, 0
+        cur += 1 if hit else -3
+        cur_mm += not hit
+        if cur > 0 and (best is None or cur > best[0]):
+            best = (cur, cur_s, i + 1, cur_mm)
+    return best[1:] if best else None
+
+
+def breakpoint_cluster(loc, reads_by, cons, evid, genome, carriers=()):
+    """'' or the tier-D reason when the call is one of several chimeric junctions within BP_LOCAL bp in its
+    carrier colonies (Pair28 1:174500422, 11:72881660, 3:21533929, 2026-12-05): >= BP_MIN_EXTRA other
+    split-read breakpoints (a read placed in the window with >= BP_MIN_CLIP bases unaligned at an end, that
+    end > BP_OFF_SITE bp from the call's junctions) AND (a clip consensus places BP_CLIP_NEAR bp - BP_LOCAL
+    from the site OR >= BP_MIN_MATES mates place 1 kb - BP_LOCAL from it). The same rule as
+    cluster/apply_breakpoint_cluster.py, which reads the review app's hs1 minimap2 placements; here every
+    read of the carrier colonies (reads.fa) is placed gaplessly on the discovery genome."""
+    p = parse_locus(loc)
+    reads = reads_by.get(loc, [])
+    if not p or genome is None or not reads:
+        return ""
+    cs = set(carriers or ())
+    if cs and any(r[2] in cs for r in reads):
+        reads = [r for r in reads if r[2] in cs]
+    c, a, b = p
+    lo, hi = min(a, b), max(a, b)
+    start = max(1, lo - BP_LOCAL)
+    ref = (genome.fetch(c, start - 1, hi + BP_LOCAL) or "").upper()
+    if not ref:
+        return ""
+    idx = kmer_index(ref, BP_K)
+
+    def dist(x0, x1):
+        return max(0, x0 - hi, lo - x1)
+
+    def placed(q):
+        """(ref start 1-based, ref end, q_start, q_end, len, strand) of q's best local block, or None"""
+        hit = place(q, idx, BP_K)
+        if not hit:
+            return None
+        _, strand, d = hit
+        s = q if strand == "+" else revcomp(q)
+        blk = aligned_block(s, ref, d)
+        if not blk:
+            return None
+        qs, qe, mm = blk
+        if qe - qs < BP_CLIP_MIN or mm > BP_MAX_MM * (qe - qs):
+            return None
+        return start + d + qs, start + d + qe - 1, qs, qe, len(s), strand
+
+    bps, n_mate, seen = set(), 0, set()
+    for side, role, sample, frag, r12, seq in reads:
+        q = seq.upper()
+        if q in seen:
+            continue
+        seen.add(q)
+        pl = placed(q)
+        if not pl or pl[3] - pl[2] < BP_MIN_ALIGNED:
+            continue
+        r0, r1, qs, qe, n, _ = pl
+        x = dist(r0, r1)
+        if x > BP_LOCAL:
+            continue
+        if role in ("MATE", "DISC") and x > BP_MATE_NEAR:
+            n_mate += 1
+        for clipped, pos in ((qs, r0), (n - qe, r1)):
+            if clipped >= BP_MIN_CLIP and min(abs(pos - lo), abs(pos - hi)) > BP_OFF_SITE:
+                bps.add(pos)
+    n_bp, last = 0, None
+    for x in sorted(bps):
+        if last is None or x - last > BP_MERGE:
+            n_bp += 1
+        last = x
+    if n_bp < BP_MIN_EXTRA:
+        return ""
+    n_clip = 0
+    for side in ("L", "R"):
+        cl = ""
+        for src in (cons.get((loc, side), ""), evid.get((loc, side), {}).get("clip_consensus", "")):
+            cl = "".join(re.findall("[a-z]+", src)).upper()
+            if cl:
+                break
+        if not usable_clip(cl):
+            continue
+        pl = placed(cl)
+        if pl and BP_CLIP_NEAR < dist(pl[0], pl[1]) <= BP_LOCAL:
+            n_clip += 1
+    if n_clip >= 1 or n_mate >= BP_MIN_MATES:
+        return (f"{BP_TAG}{n_bp} other split-read breakpoints within {BP_LOCAL // 1000} kb, "
+                f"{n_clip} clip(s) and {n_mate} mate(s) map nearby")
+    return ""
+
+
+class RuleContext:
+    """What the per-locus rules (judge) need beyond the locus' own facts. Built by main() from the farm
+    inputs, and by cluster/refilter.py from a finished run's published files, so both apply the SAME rules."""
+
+    def __init__(self, cons=None, evid=None, reads_by=None, has_insertions=False, genome=None, rte_lib=(),
+                 bias=None, cn_events=(), colonies=(), min_p=0.9, max_noncarrier=2, local_window=5000,
+                 het_alpha=0.05, het_rho=0.005, breakpoint_cluster=True):
+        self.cons, self.evid, self.reads_by = cons or {}, evid or {}, reads_by or {}
+        self.has_insertions, self.genome, self.rte_lib = has_insertions, genome, rte_lib or []
+        self.bias, self.cn_events, self.colonies = bias or {}, list(cn_events or ()), list(colonies or ())
+        self.min_p, self.max_noncarrier, self.local_window = min_p, max_noncarrier, local_window
+        self.het_alpha, self.het_rho, self.breakpoint_cluster = het_alpha, het_rho, breakpoint_cluster
+
+
+def judge(f, ctx):
+    """Every per-locus rule of the table, in one place. f = the locus' facts (see main(): loc, known, jc,
+    carriers, min_p, nc_n, f2_label, kind, ecls, tcall, polya_len, left_polyA, right_polyA, pool_alt,
+    pool_ref, partner_conflict, cn_carriers, normal_carried). -> (tier, notes, violations, support):
+    notes = tier_note parts ('tier X -> D' first when capped; 'flag: ...' parts never cap), violations =
+    the hard rules the call fails (-> the excluded sheet unless known), support = best colony's fragments."""
+    loc, k, jc, carriers = f["loc"], f["known"], f["jc"], f["carriers"]
+    ecls, tcall = f.get("ecls", ""), f.get("tcall", "")
+    cons, evid, reads_by, genome = ctx.cons, ctx.evid, ctx.reads_by, ctx.genome
+    min_p = f.get("min_p", float("nan"))
+    good_p = bool(carriers) and min_p >= ctx.min_p
+    if k:
+        tier = "A"
+    elif jc in ("clade", "private", "trunk") and good_p and (ecls in RTE_CLASSES or tcall in TPRT_CALLS):
+        tier = "B"
+    elif jc in ("clade", "private", "trunk") and good_p:
+        tier = "C"
+    else:
+        tier = "D"
+    notes = []
+    if f.get("f2_label") == "phylo_violating":
+        notes.append("phylo_violating (tree_fit genotype2)")
+    if jc == "private" and f.get("nc_n", 0) > ctx.max_noncarrier:
+        notes.append(f"alt reads in {f['nc_n']} non-carrier colonies")
+    tprt_like = tcall in TPRT_CALLS or fnum(f.get("polya_len"), 0) >= 10
+    lo_note = local_origin(loc, evid, cons, reads_by, genome, ctx.local_window) if not (k or tprt_like) else ""
+    if lo_note:
+        notes.append(lo_note)
+    flags = []
+    tt, tt_note = tract_tsd(loc, cons, evid, genome, ctx.rte_lib) if not k else ("", "")
+    if tt == "cap":
+        notes.append(tt_note)
+    elif tt == "flag":
+        flags.append(tt_note)
+    ln = rn = 0
+    if ctx.has_insertions and not k:
+        ln, rn = clip_len(cons, evid, loc, "L"), clip_len(cons, evid, loc, "R")
+        sc = short_clip_cap("" if ecls in (".", "NA", "nan") else ecls, ln, rn, len(carriers),
+                            f.get("left_polyA") == "Y" or f.get("right_polyA") == "Y")
+        if sc:
+            notes.append(sc)
+    pool_alt, pool_ref = f.get("pool_alt", 0), f.get("pool_ref", 0)
+    cn_events = ctx.cn_events
+    hemi = cn_hemizygous(loc, carriers, cn_events) if cn_events and jc in ("clade", "private", "trunk") else ""
+    b = ctx.bias.get(f.get("kind", ""), ctx.bias.get("global", 1.0))
+    if ctx.het_alpha > 0 and not k and pool_alt + pool_ref > 0 and hemi:
+        e = CN_HEMI_AF / (1 - CN_HEMI_AF) * b
+        ph = betabinom_cdf(pool_alt, pool_alt + pool_ref, e / (1 + e), ctx.het_rho)
+        if ph < ctx.het_alpha:
+            notes.append(f"allele fraction {pool_alt}/{pool_alt + pool_ref} below hemizygous: every carrier "
+                         f"inside {hemi} (expected {e / (1 + e):.2f}, rho = {ctx.het_rho:g}, p = {ph:.2g})")
+    elif ctx.het_alpha > 0 and not k and pool_alt + pool_ref > 0:
+        ph = betabinom_cdf(pool_alt, pool_alt + pool_ref, b / (1 + b), ctx.het_rho)
+        if ph < ctx.het_alpha:
+            msg = (f"allele fraction {pool_alt}/{pool_alt + pool_ref} below heterozygous "
+                   f"(expected {b / (1 + b):.2f}, rho = {ctx.het_rho:g}, p = {ph:.2g})")
+            if het_exempt(ln, rn, pool_alt):
+                flags.append(f"flag: {msg}, not capped: both clips >= {HET_EXEMPT_CLIP_BP} bp "
+                             f"and >= {HET_EXEMPT_ALT} alt reads")
+            else:
+                notes.append(msg)
+    # the costly placement only where it can still change a tier
+    if ctx.breakpoint_cluster and not k and tier in ("B", "C") and not notes:
+        bc = breakpoint_cluster(loc, reads_by, cons, evid, genome, carriers)
+        if bc:
+            notes.append(bc)
+    if notes and tier in ("B", "C"):
+        notes.insert(0, f"tier {tier} -> D")
+        tier = "D"
+    notes += flags
+    violations, support = hard_rules(loc, reads_by, ctx.has_insertions, cons)
+    if ctx.has_insertions and genome is not None:
+        ln, rn = clip_len(cons, evid, loc, "L"), clip_len(cons, evid, loc, "R")
+        if ln <= SHORT_CLIP_BP and rn <= SHORT_CLIP_BP and nonlocal_mates(loc, reads_by, genome, ctx.local_window) == 0:
+            violations.append(f"both clips <= {SHORT_CLIP_BP} bp (L{ln}/R{rn}) and no mate with sequence "
+                              f"off the local reference (+-{ctx.local_window} bp)")
+    if genome is not None:
+        fb_violation, fb_flag = foldback_reason(foldback_ends(loc, cons, evid, genome))
+        if fb_violation:
+            violations.append(fb_violation)
+        elif fb_flag:
+            notes.append(fb_flag)
+    if genome is not None:
+        mf = re.search(r"L(\d+)/R(\d+)", support or "")
+        lr = local_rearrangement(loc, cons, evid, genome, fnum(f.get("polya_len"), 0),
+                                 min(int(mf.group(1)), int(mf.group(2))) if mf else 0)
+        if lr:
+            violations.append(lr)
+    pc = f.get("partner_conflict", "") or ""
+    if pc and pc != "." and ecls not in RTE_CLASSES and tcall not in TPRT_CALLS:
+        violations.append("unrelated partners: " + pc)
+    if cn_events:
+        cn = cn_masked(loc, f.get("cn_carriers") or [], ctx.colonies, cn_events)
+        if cn:
+            violations.append("germline masked by copy-number loss: carriers = every tip outside " + cn)
+    if f.get("normal_carried"):
+        violations.append("germline: carried by the matched normal " + f["normal_carried"])
+    if violations and k:
+        notes.append("KNOWN but fails: " + "; ".join(violations))
+    return tier, notes, violations, support
+
+
 def binom_cdf(k, n, p):
     """P(X <= k), X ~ Binomial(n, p) (stdlib)"""
     if n <= 0:
@@ -1413,6 +1653,8 @@ def main():
     ap.add_argument("--normal", action="append", default=[],
                     help="genotype2 per-sample file (<sample>.txt.gz) of a matched NON-tree sample (buccal, ...): "
                          "candidates it carries are excluded as germline; repeatable")
+    ap.add_argument("--no-breakpoint-cluster", action="store_true",
+                    help="skip the local breakpoint-cluster cap (it places every carrier read in +-100 kb)")
     ap.add_argument("--out", required=True, help="output .xlsx")
     a = ap.parse_args()
 
@@ -1502,6 +1744,11 @@ def main():
               "R_n_reads", "R_n_fragments", "R_n_samples", "R_n_mates", "R_polya_len", "R_beyond_polya",
               "reads_by_role", "L_junction (REF upper | clip lower)", "R_junction (REF upper | clip lower)",
               "L_clip_consensus", "R_clip_consensus", "junction_fragments (best colony L/R)"]
+    ctx = RuleContext(cons=cons, evid=evid, reads_by=reads_by, has_insertions=bool(a.insertions_dir), genome=genome,
+                      rte_lib=rte_lib, bias=bias, cn_events=cn_events, colonies=colonies, min_p=a.min_p,
+                      max_noncarrier=a.max_noncarrier_colonies, local_window=a.local_window,
+                      het_alpha=a.het_alpha, het_rho=a.het_rho,
+                      breakpoint_cluster=not a.no_breakpoint_cluster)
     rows, excluded = [], []
     for loc, src in cand.items():
         j = joint.get(loc, {})
@@ -1537,94 +1784,16 @@ def main():
                 nc_n += n > 0
         ecls = an.get("class", "")
         tcall = an.get("tprt_call", "")
-        good_p = ps and min_p >= a.min_p
-        if k:
-            tier = "A"
-        elif jc in ("clade", "private", "trunk") and good_p and (ecls in RTE_CLASSES or tcall in TPRT_CALLS):
-            tier = "B"
-        elif jc in ("clade", "private", "trunk") and good_p:
-            tier = "C"
-        else:
-            tier = "D"
-        notes = []
-        if f2.get("label") == "phylo_violating":
-            notes.append("phylo_violating (tree_fit genotype2)")
-        if jc == "private" and nc_n > a.max_noncarrier_colonies:
-            notes.append(f"alt reads in {nc_n} non-carrier colonies")
-        tprt_like = tcall in TPRT_CALLS or fnum(an.get("polya_len"), 0) >= 10
-        lo_note = local_origin(loc, evid, cons, reads_by, genome, a.local_window) if not (k or tprt_like) else ""
-        if lo_note:
-            notes.append(lo_note)
-        flags = []
-        tt, tt_note = tract_tsd(loc, cons, evid, genome, rte_lib) if not k else ("", "")
-        if tt == "cap":
-            notes.append(tt_note)
-        elif tt == "flag":
-            flags.append(tt_note)
-        ln = rn = 0
-        if a.insertions_dir and not k:
-            ln, rn = clip_len(cons, evid, loc, "L"), clip_len(cons, evid, loc, "R")
-            sc = short_clip_cap("" if ecls in (".", "NA", "nan") else ecls, ln, rn, len(carriers),
-                                an.get("left_polyA") == "Y" or an.get("right_polyA") == "Y")
-            if sc:
-                notes.append(sc)
-        hemi = cn_hemizygous(loc, carriers, cn_events) if cn_events and jc in ("clade", "private", "trunk") else ""
-        if a.het_alpha > 0 and not k and pool_alt + pool_ref > 0 and hemi:
-            kind = j.get("locus_kind") or f2.get("locus_kind", "")
-            b = bias.get(kind, bias.get("global", 1.0))
-            e = CN_HEMI_AF / (1 - CN_HEMI_AF) * b
-            ph = betabinom_cdf(pool_alt, pool_alt + pool_ref, e / (1 + e), a.het_rho)
-            if ph < a.het_alpha:
-                notes.append(f"allele fraction {pool_alt}/{pool_alt + pool_ref} below hemizygous: every carrier "
-                             f"inside {hemi} (expected {e / (1 + e):.2f}, rho = {a.het_rho:g}, p = {ph:.2g})")
-        elif a.het_alpha > 0 and not k and pool_alt + pool_ref > 0:
-            kind = j.get("locus_kind") or f2.get("locus_kind", "")
-            b = bias.get(kind, bias.get("global", 1.0))
-            ph = betabinom_cdf(pool_alt, pool_alt + pool_ref, b / (1 + b), a.het_rho)
-            if ph < a.het_alpha:
-                msg = (f"allele fraction {pool_alt}/{pool_alt + pool_ref} below heterozygous "
-                       f"(expected {b / (1 + b):.2f}, rho = {a.het_rho:g}, p = {ph:.2g})")
-                if het_exempt(ln, rn, pool_alt):
-                    flags.append(f"flag: {msg}, not capped: both clips >= {HET_EXEMPT_CLIP_BP} bp "
-                                 f"and >= {HET_EXEMPT_ALT} alt reads")
-                else:
-                    notes.append(msg)
-        if notes and tier in ("B", "C"):
-            notes.insert(0, f"tier {tier} -> D")
-            tier = "D"
-        notes += flags
-        violations, support = hard_rules(loc, reads_by, bool(a.insertions_dir), cons)
-        if a.insertions_dir and genome is not None:
-            ln, rn = clip_len(cons, evid, loc, "L"), clip_len(cons, evid, loc, "R")
-            if ln <= SHORT_CLIP_BP and rn <= SHORT_CLIP_BP and nonlocal_mates(loc, reads_by, genome, a.local_window) == 0:
-                violations.append(f"both clips <= {SHORT_CLIP_BP} bp (L{ln}/R{rn}) and no mate with sequence "
-                                  f"off the local reference (+-{a.local_window} bp)")
-        if genome is not None:
-            fb_violation, fb_flag = foldback_reason(foldback_ends(loc, cons, evid, genome))
-            if fb_violation:
-                violations.append(fb_violation)
-            elif fb_flag:
-                notes.append(fb_flag)
-        if genome is not None:
-            mf = re.search(r"L(\d+)/R(\d+)", support or "")
-            lr = local_rearrangement(loc, cons, evid, genome, fnum(an.get("polya_len"), 0),
-                                     min(int(mf.group(1)), int(mf.group(2))) if mf else 0)
-            if lr:
-                violations.append(lr)
-        pc = an.get("partner_conflict", "")
-        if pc and pc != "." and ecls not in RTE_CLASSES and tcall not in TPRT_CALLS:
-            violations.append("unrelated partners: " + pc)
-        if cn_events:
-            cn_car = carriers or [c for c in (fl.get("carriers") or f2.get("carriers") or "").split(",") if c]
-            cn = cn_masked(loc, cn_car, colonies, cn_events)
-            if cn:
-                violations.append("germline masked by copy-number loss: carriers = every tip outside " + cn)
         nreads, ncar = normal_summary(loc, normals)
         gstat = germline_status(loc, normals)
-        if ncar:
-            violations.append("germline: carried by the matched normal " + ncar)
-        if violations and k:
-            notes.append("KNOWN but fails: " + "; ".join(violations))
+        facts = {"loc": loc, "known": bool(k), "jc": jc, "carriers": carriers, "min_p": min_p, "nc_n": nc_n,
+                 "f2_label": f2.get("label", ""), "kind": j.get("locus_kind") or f2.get("locus_kind", ""),
+                 "ecls": ecls, "tcall": tcall, "polya_len": an.get("polya_len"),
+                 "left_polyA": an.get("left_polyA"), "right_polyA": an.get("right_polyA"),
+                 "pool_alt": pool_alt, "pool_ref": pool_ref, "partner_conflict": an.get("partner_conflict", ""),
+                 "cn_carriers": carriers or [c for c in (fl.get("carriers") or f2.get("carriers") or "").split(",") if c],
+                 "normal_carried": ncar}
+        tier, notes, violations, support = judge(facts, ctx)
         p = parse_locus(loc) or ("", "", "")
         num = lambda x: (round(fnum(x), 4) if fnum(x) == fnum(x) else (x or ""))
         clean = lambda x: "" if x in (None, ".", "NA", "nan") else x
@@ -1701,7 +1870,9 @@ def main():
                             f"for an RTE class without a poly-A (the last two only with <= {CLIP_MAX_CARRIERS} carriers), "
                             f"or a poly-A tract read-through -- the TSD is a reference single-base run >= {TRACT_MIN} bp "
                             f"with both breakpoints on its ends and no clip is RTE sequence (one breakpoint only: "
-                            f"'flag:', not capped)"
+                            f"'flag:', not capped), or a local breakpoint cluster -- >= {BP_MIN_EXTRA} other split-read "
+                            f"breakpoints within {BP_LOCAL // 1000} kb in the carriers' reads and a clip (or >= {BP_MIN_MATES} "
+                            f"mates) placing nearby"
                             + ("" if genome else " (local-origin check OFF: no --genome)")],
               ["source", "genotype2 = joint step places it on a branch below the root; legacy = legacy tree_fit "
                          "calls it private / phylo-consistent shared; both; known = only via the known list"],

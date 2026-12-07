@@ -4,8 +4,9 @@ import Foundation
 /// The rules this module reproduces (pinned annotator commit + Swift port revision). Stored in
 /// the document's `re_rules`; a change re-runs `Reclassifier`.
 // "+svaTPRT": locus_class promotes to SVA only at tprt_call TPRT (pipeline branch
-// sva-rte-tprt-only, fe5414e). Changing this string makes documents re-classify.
-public let rulesVersion = "annotate_v2@9edde22+svaTPRT+swift1"
+// sva-rte-tprt-only, fe5414e). "+artefactTPRT": an annotate `artefact` is overridden only by a TPRT
+// verdict (rte-lowcomplexity 8dae610). Changing this string makes documents re-classify.
+public let rulesVersion = "annotate_v2@9edde22+svaTPRT+artefactTPRT+swift1"
 
 /// Where an evidence item came from, so the UI can explain why a re-classification differs from
 /// the pipeline: `pipeline` = read from the run's own files (combined.txt.gz, annotated.csv.gz,
