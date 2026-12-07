@@ -80,6 +80,49 @@ def source_files(src, tmp):
     return out
 
 
+_GENOMES = {}
+
+
+class _Faidx:
+    """an indexed FASTA through pysam (no 3 GB load), chr-prefix tolerant like tools/rte/genome"""
+
+    def __init__(self, path):
+        import pysam
+        self.fa = pysam.FastaFile(path)
+        self.names = set(self.fa.references)
+
+    def _resolve(self, c):
+        if c in self.names:
+            return c
+        a = c[3:] if c.startswith("chr") else "chr" + c
+        return a if a in self.names else None
+
+    def length(self, c):
+        r = self._resolve(c)
+        return self.fa.get_reference_length(r) if r else 0
+
+    def fetch(self, c, start, end):
+        r = self._resolve(c)
+        if not r:
+            return ""
+        n = self.fa.get_reference_length(r)
+        return self.fa.fetch(r, max(0, start), min(n, end)).upper()
+
+
+def load_genome(path):
+    """one genome object per path for the whole run"""
+    if path not in _GENOMES:
+        if not path.endswith(".2bit") and os.path.exists(path + ".fai"):
+            try:
+                _GENOMES[path] = _Faidx(path)
+            except ImportError:
+                pass
+        if path not in _GENOMES:
+            from tools.rte.genome import open_genome
+            _GENOMES[path] = open_genome(path)
+    return _GENOMES[path]
+
+
 def blank(x):
     return "" if x in (None, ".", "NA", "nan", "(not annotated)") else x
 
@@ -152,8 +195,7 @@ def refilter_doc(doc, out_doc, genomes, allow_relax, dry_run, keep_reviewed, bp_
     if not gpath or not os.path.exists(gpath):
         log(f"{os.path.basename(doc)}: no local genome for assembly {asm!r} -- skipped")
         return None
-    from tools.rte.genome import open_genome
-    genome = open_genome(gpath)
+    genome = load_genome(gpath)
     colonies = json.loads(meta.get("colonies_json") or "[]")
     cn_events = []
     tree = meta.get("tree_file", "")

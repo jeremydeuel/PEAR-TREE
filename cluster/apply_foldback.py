@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Apply the fold-back rule of cluster/somatic_table.py to EXISTING <P>.somatic.xlsx files, in place.
+"""SUPERSEDED by cluster/refilter.py, which re-applies EVERY current rule (somatic_table.judge) to finished runs
+and writes filtered .peartree copies; kept for the record of what was applied when.
+
+Apply the fold-back rule of cluster/somatic_table.py to EXISTING <P>.somatic.xlsx files, in place.
 
 Rows of the `somatic` sheet whose BOTH clips begin, at the junction, with an exact inverted copy of the
 flank (somatic_table.foldback_ends: a hairpin fold-back at an inverted repeat, nothing inserted) move to

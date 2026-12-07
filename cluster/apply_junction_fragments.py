@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Cap existing somatic calls at tier D when an end has < 2 independent junction fragments in every colony.
+"""SUPERSEDED by cluster/refilter.py, which re-applies EVERY current rule (somatic_table.judge) to finished runs
+and writes filtered .peartree copies; kept for the record of what was applied when.
+
+Cap existing somatic calls at tier D when an end has < 2 independent junction fragments in every colony.
 
 somatic_table.py counts independent fragments per junction end and colony (junction_support) and excludes a
 call no colony supports with >= 2 agreeing fragments on both ends (fragments_ok). Tables built before the count learned that

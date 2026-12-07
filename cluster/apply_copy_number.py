@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Apply the copy-number rule of cluster/somatic_table.py to an EXISTING <P>.somatic.xlsx, in place.
+"""SUPERSEDED by cluster/refilter.py, which re-applies EVERY current rule (somatic_table.judge) to finished runs
+and writes filtered .peartree copies; kept for the record of what was applied when.
+
+Apply the copy-number rule of cluster/somatic_table.py to an EXISTING <P>.somatic.xlsx, in place.
 
 Rows of the `somatic` sheet whose carriers are exactly the tips outside a clade with a loss / LOH of
 the locus (patients/<organ>/<P>/copy_number.tsv) move to the `excluded` sheet with the same reason

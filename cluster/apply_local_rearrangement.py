@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Apply the local-rearrangement rule of cluster/somatic_table.py to EXISTING <P>.somatic.xlsx files, in place.
+"""SUPERSEDED by cluster/refilter.py, which re-applies EVERY current rule (somatic_table.judge) to finished runs
+and writes filtered .peartree copies; kept for the record of what was applied when.
+
+Apply the local-rearrangement rule of cluster/somatic_table.py to EXISTING <P>.somatic.xlsx files, in place.
 
 Rows of the `somatic` sheet whose whole clip is nearby reference (somatic_table.local_rearrangement: a
 template switch onto a local, usually inverted, copy) move to the `excluded` sheet with the same reason

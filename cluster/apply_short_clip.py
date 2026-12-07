@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Apply the short-clip cap and the low-allele-fraction exemption of cluster/somatic_table.py to EXISTING
+"""SUPERSEDED by cluster/refilter.py, which re-applies EVERY current rule (somatic_table.judge) to finished runs
+and writes filtered .peartree copies; kept for the record of what was applied when.
+
+Apply the short-clip cap and the low-allele-fraction exemption of cluster/somatic_table.py to EXISTING
 <P>.somatic.xlsx files, in place.
 
 Two tier changes on the `somatic` sheet, both exactly as somatic_table.py now makes them (the rules need

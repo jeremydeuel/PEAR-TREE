@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Cap calls that sit in a LOCAL BREAKPOINT CLUSTER to tier D, in existing .peartree review documents and the
+"""SUPERSEDED by cluster/refilter.py, which re-applies EVERY current rule (somatic_table.judge) to finished runs
+and writes filtered .peartree copies; kept for the record of what was applied when.
+
+Cap calls that sit in a LOCAL BREAKPOINT CLUSTER to tier D, in existing .peartree review documents and the
 <P>.somatic.xlsx each was imported from.
 
 The artefact (Pair28 1:174500422, 11:72881660, 3:21533929; mostly the Pair28 / Pair31 libraries): in the carrier
