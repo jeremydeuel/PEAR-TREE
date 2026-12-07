@@ -1,0 +1,93 @@
+# Reference set for the retroviral-integration panel (tools/rte/retrovirus.py), built by
+# tools/rte_library/build_retrovirus_panel.py. One row per reference; '#' lines are comments.
+#
+# COLUMNS
+#   id          panel record id. The three ids in tools/rte/retrovirus.DEFAULTS
+#               ['named_proviruses'] are the only ones the annotator will NAME; every other
+#               hervk row is the HML-2 background the naming margin is measured against.
+#   accession   GenBank/RefSeq nucleotide accession, fetched by fetch_retrovirus_inputs.sh
+#   kind        exogenous | hervk  (see tools/rte/retrovirus.py)
+#   tsd         accepted target-site-duplication length: a single value ("5") or an inclusive
+#               range ("4-6"), or '?' when nothing is published (the generic tsd_min..tsd_max
+#               window then applies). A single value additionally gets +/-1 slack at match time;
+#               a range is used as given, because a range IS the measured spread.
+#   tsd_source  measured = measured for THIS virus in the literature;
+#               genus = inferred from the genus prototype, NOT measured for this virus
+#   expect      substring that MUST appear in the fetched record's DEFINITION line, case
+#               insensitively. The builder refuses any record that fails this. This is not
+#               belt-and-braces: two accessions in the first draft of this file were not even
+#               retroviruses (a fish 16S rRNA and a mollusc COI gene), and a DEFINITION check
+#               catches that class of error mechanically instead of trusting the table.
+#   verify      yes = this row's ACCESSION / RECORD SHAPE is still unchecked against the fetched
+#               record. The builder refuses to write the panel while any row says yes, unless
+#               --accept-unverified is passed. It does NOT cover the TSD, whose provenance is
+#               carried separately by tsd_source -- a row can be verify=no and still have a
+#               merely genus-inferred TSD.
+#
+# VERIFICATION RECORD (2026-10-11). All nine rows checked against the fetched GenBank records
+# themselves, not against a secondary claim. Every record: (a) DEFINITION names the expected
+# virus (the `expect` check, which the builder enforces on every build), (b) length matches the
+# published figure, (c) LTR geometry matches the coordinates noted per row -- 8 of 9, HTLV-4
+# carrying no LTR annotation at all, and (d) the trimmed provirus begins 5'-TG and ends CA-3',
+# the invariant integrated-provirus signature, 9 of 9. (d) is the informative one for HTLV-4:
+# it has no LTR features so the whole record is used, and TG..CA says that record is
+# nonetheless provirus-shaped rather than a genome/RNA-form record.
+# NOT covered by any of the above, and still open: whether each is the right ISOLATE for a
+# given cohort, and the TSD values marked tsd_source=genus.
+#   desc        free text
+#
+# HERV-K(HML-2) NAMING -- READ BEFORE EDITING A HERV-K ROW. Three incompatible namespaces are
+# in circulation and an accession is easy to misattribute in any of them:
+#   1. K-numbers (K101-K115, Barbulescu 1999 / Turner 2001) are SUBMISSION-ORDER labels, not
+#      positional, deposited as the contiguous block AF164609-AF164618 whose mapping is offset
+#      from any intuitive guess: AF164609=K101, AF164610=K102, AF164611=K103, AF164612=K104,
+#      AF164613=K107, AF164614=K108, AF164615=K109 (AF164616-18 are LTR-only records). The
+#      first draft of this file guessed K108=AF164610 and K103=AF164614 and got BOTH wrong.
+#   2. ERVK-# HGNC symbols are unrelated to K-numbers: ERVK-6 is K108, NOT K106.
+#   3. Locus/cytoband names (10p12.1, 7p22.1, 19p12) are the modern unambiguous convention, but
+#      sub-letters are unstable between papers (K113 is written 19p12c in one survey, 19p12b in
+#      another, and was originally published as 19p13.11 off the then-draft assembly).
+# Rule: identify a HERV-K provirus by reading the GenBank DEFINITION line -- which is what the
+# `expect` column now forces -- never by K-number arithmetic on the accession.
+#
+# WHY THESE PROVIRUSES ARE WORTH A PANEL ENTRY AT ALL: K113 is insertionally polymorphic /
+# unfixed (~30% of individuals, absent from the reference assembly) and K103's full provirus is
+# non-reference too (the assembly carries only its solo LTR), so neither can be found by locus
+# in hg38. K108 is reference-resident, so an "insertion" of it is only meaningful as a somatic
+# or polymorphic event -- which is why exactness matters most there.
+#
+# TSD PROVENANCE. Only HIV-1 (5 bp, Vincent 1990 junction sequencing), HTLV-1 (4-6 bp direct
+# repeats in vivo, J Virol 2000 74:2305; 6 bp in the Seiki 1983 prototype and in 22/24 in vitro
+# intasome clones) and HML-2 (5 OR 6 bp, Turner 2001 measured CTCTAT = 6 bp at K113; Shin 2017
+# documents a long tail of outliers to 450 bp, possibly later rearrangement) have virus-specific
+# measurements. HIV-2, HTLV-2, HTLV-3 and HTLV-4 are genus inferences -- for HTLV-3/4 no
+# integration-site dataset exists at all (both known from a handful of samples, no cultured
+# virus), so their TSD is pure extrapolation from HTLV-1/2.
+#
+# RECORD-SHAPE NOTES the builder's geometry report should confirm:
+#   * J02029 keeps 22 bp of 5' and 13 bp of 3' HOST FLANK (LTRs at 23..777 / 8301..9055), so the
+#     builder's trim-to-LTR-features step is load-bearing here, not cosmetic. Its two flanks are
+#     tagttc / tagttg -- 5 of 6 bases of an apparent 6 bp TSD, a useful built-in sanity check
+#     (but a 1983-era record, so not a clean exemplar).
+#   * HIV-2 ROD (M15390) is the right accession but the WRONG SHAPE: both its LTRs are annotated
+#     incomplete (<1..299 and 8942..>9671) where an HIV-2 LTR is ~850 bp, so it is unusable for
+#     5'-junction detection. NC_001722.1 (isolate BEN, 10359 bp, LTRs 1..855 / 9505..10359) is
+#     used instead. Swap back to M15390 only if ROD specifically is needed, and expect the
+#     truncation.
+#   * EF488483 (HTLV-4) carries NO LTR annotation, so the builder will fall back to using the
+#     whole record as the provirus and will say so. Its termini are therefore approximate.
+#   * Do NOT substitute NC_001436.1 for HTLV-1: at 8507 bp it is the genome/RNA-form record, not
+#     the two-LTR provirus, so it is wrong for integration-junction work.
+#   * M10060 (HTLV-2) is reported in the literature to contain a series of sequence errors
+#     (found while re-examining the antisense ORF); worth checking before trusting it.
+#
+#id	accession	kind	tsd	tsd_source	expect	verify	desc
+HIV-1	K03455	exogenous	5	measured	immunodeficiency virus type 1	no	HIV-1 HXB2 (subtype B prototype), 9719 bp, LTRs 1-634 / 9086-9719
+HIV-2	NC_001722.1	exogenous	5	genus	immunodeficiency virus 2	no	HIV-2 isolate BEN (RefSeq of M30502); ROD M15390 has truncated LTRs
+HTLV-1	J02029	exogenous	4-6	measured	T-cell lymphotropic virus type I	no	HTLV-1 ATK prototype provirus, 9068 bp, retains host flank
+HTLV-2	M10060	exogenous	4-6	genus	T-lymphotropic virus 2	no	HTLV-2, 8952 bp, LTRs 1-763 / 8190-8952
+HTLV-3	DQ462191	exogenous	?	genus	T-lymphotropic virus 3	no	HTLV-3 strain Pyl 43, 8553 bp, LTRs 1-695 / 7859-8553
+HTLV-4	EF488483	exogenous	?	genus	T-lymphotropic virus 4	no	HTLV-4 strain 1863LE, 8791 bp, NO LTR annotation; whole record used, TG..CA ok
+HERVK-K113	AY037928	hervk	5-6	measured	endogenous retrovirus K113	no	HML-2 K113, 19p12, unfixed/polymorphic, 9472 bp, LTRs 1-968 / 8504-9472
+HERVK-K108	AF164614	hervk	5-6	measured	endogenous retrovirus HERV-K108	no	HML-2 K108 / ERVK-6, 7p22.1, 9472 bp, LTRs 1-968 / 8504-9472
+HERVK-K103	AF164611	hervk	5-6	measured	endogenous retrovirus HERV-K103	no	HML-2 K103, 10p12.1, type 1 (292 bp pol/env deletion), 9181 bp
