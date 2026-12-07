@@ -49,14 +49,15 @@ Artefact checks cap a call at tier D and say why in tier_note:
 
 Hard rules (Jeremy, 2026-10-08) EXCLUDE a candidate (moved to the `excluded` sheet with the reason):
   * site gap          |TSD / target-site deletion| > 120 bp (MAX_SITE_GAP)
-  * junction support  (Jeremy, 2026-12-07) no colony with >= 2 INDEPENDENT fragments on ONE end and >= 1 on
-                      the other. CLIP / POLYA reads count, next to >= 1 such clip also a SHORT overhang; a
+  * junction support  (Jeremy, 2026-12-07) no colony with >= 2 INDEPENDENT, AGREEING fragments on BOTH ends.
+                      CLIP / POLYA reads count, next to >= 1 such clip also a SHORT overhang; a
                       DISCORDANT pair never counts. Fragments of an end must AGREE on >= 12 clip bases at
-                      the same distance from the junction (<= 2 mismatches / indels; poly-A bases count).
-                      An end that shows only poly-A (or poly-A-like) sequence -- no clip with >= 6 bases
-                      outside low complexity -- is ONE fragment however many reads it has. Templates that
-                      share a molecule end, or whose read AND mate agree within 5 bp (allele-forward
-                      shift, R1/R2 ignored), are one molecule
+                      the same distance from the junction (<= 2 mismatches / indels; poly-A bases count,
+                      so two fragments reaching only into the poly-A tail agree). Templates that share a
+                      molecule end, or whose read AND mate agree within 5 bp (allele-forward shift,
+                      R1/R2 ignored), are one molecule. (A 2 + 1 variant with a poly-A-only end counted
+                      once was tried the same day and dropped: MIN_OTHER_END_FRAGMENTS,
+                      POLYA_ONLY_END_IS_ONE.)
   * short clips       (--genome) both clip consensuses <= SHORT_CLIP_BP and no MATE read of the locus
                       that is non-local (>= 30 bp of non-homopolymer sequence that does not place within
                       --local-window bp): no inserted sequence anywhere (Jeremy, 2026-10-09; PD45886:
@@ -155,12 +156,14 @@ def parse_locus(name):
 # ------------------------------------------------------------------ hard rules
 MAX_SITE_GAP = 120            # bp, |TSD / target-site deletion| of a two-sided locus
 MIN_JUNCTION_FRAGMENTS = 2    # independent, agreeing junction-crossing fragments on ONE end, in one colony ...
-MIN_OTHER_END_FRAGMENTS = 1   # ... and on the other end of the same colony
+MIN_OTHER_END_FRAGMENTS = 2   # ... and on the other end of the same colony (1 = the 2 + 1 rule, tried 2026-12-07)
+POLYA_ONLY_END_IS_ONE = False # True: an end whose clips show only poly-A counts 1 (belongs to the 2 + 1 rule)
 AGREE12_BP = 12               # fragments of an end must agree on this many consecutive clip bases ...
 FRAG_AGREE_EDITS = 2          # ... with at most this many mismatches / indels ...
 END_INFO_BP = 6               # an end "shows more than poly-A" when a clip has this many bases outside low complexity
 FRAGMENT_RULE = (f"no colony with >= {MIN_JUNCTION_FRAGMENTS} agreeing independent junction fragments on one end "
-                 f"and >= {MIN_OTHER_END_FRAGMENTS} on the other")
+                 f"and >= {MIN_OTHER_END_FRAGMENTS} on the other" if MIN_OTHER_END_FRAGMENTS != MIN_JUNCTION_FRAGMENTS else
+                 f"no colony with >= {MIN_JUNCTION_FRAGMENTS} agreeing independent junction fragments on both ends")
 DUP_SHIFT = 5                 # bp: read and mate both within this shift = one molecule (= discovery/combine)
 JUNCTION_ROLES = ("CLIP", "POLYA")
 AGREE_MIN_BP = 25             # a DISC mate must share >= this many bp of a clip's insert ...
@@ -464,8 +467,8 @@ def shows_more_than_polya(clip):
 def end_support(frags, side, record):
     """frags: {frag: (role, frag, read, mate)} of one colony at one end -> independent fragments that AGREE
     on the insert. Molecules = CLIP/POLYA (plus, next to >= 1 of them, SHORT) after the PCR-duplicate
-    collapse; a DISC pair never counts. An end whose clips show only poly-A / poly-A-like sequence
-    (no clip with END_INFO_BP informative bases) is ONE fragment however many reads it has. Otherwise the
+    collapse; a DISC pair never counts. Only with POLYA_ONLY_END_IS_ONE: an end whose clips show
+    only poly-A / poly-A-like sequence (no clip with END_INFO_BP informative bases) is ONE fragment. The
     count is the largest set of molecules whose clips agree with one of them (clips_agree, poly-A bases
     included); an end with junction reads but no two agreeing molecules counts 1"""
     rows = list(frags.values())
@@ -473,7 +476,7 @@ def end_support(frags, side, record):
         return 0
     mols = _molecules([r for r in rows if r[0] in JUNCTION_ROLES or r[0] == "SHORT"])
     clips = [[c for c in (junction_clip(r[2], side, record) for r in m) if c] for m in mols]
-    if not any(shows_more_than_polya(c) for cs in clips for c in cs):
+    if POLYA_ONLY_END_IS_ONE and not any(shows_more_than_polya(c) for cs in clips for c in cs):
         return 1
     best = 1
     for i, ci in enumerate(clips):
@@ -485,7 +488,7 @@ def end_support(frags, side, record):
 
 def fragments_ok(left, right):
     """the junction-support rule on one colony's (L, R) counts: one end with >= MIN_JUNCTION_FRAGMENTS
-    agreeing fragments, the other with >= MIN_OTHER_END_FRAGMENTS (Jeremy, 2026-12-07)"""
+    agreeing fragments, the other with >= MIN_OTHER_END_FRAGMENTS (both 2: Jeremy, 2026-12-07)"""
     return max(left, right) >= MIN_JUNCTION_FRAGMENTS and min(left, right) >= MIN_OTHER_END_FRAGMENTS
 
 
@@ -1515,7 +1518,7 @@ def main():
               ["excluded", f"{len(excluded)}  -  hard rules: |TSD/deletion| <= {MAX_SITE_GAP} bp; in one colony >= {MIN_JUNCTION_FRAGMENTS} "
                            f"independent fragments on one end and >= {MIN_OTHER_END_FRAGMENTS} on the other (CLIP/POLYA; beside a clip also SHORT; "
                            f"a discordant pair never counts; fragments must agree on >= {AGREE12_BP} clip bases with <= {FRAG_AGREE_EDITS} "
-                           "mismatches/indels; an end that shows only poly-A is one fragment; "
+                           "mismatches/indels, poly-A bases count; "
                            f"a shared molecule end, or read+mate within {DUP_SHIFT} bp = one PCR molecule); "
                            f"not both clips <= {SHORT_CLIP_BP} bp without a mate off the local reference; "
                            f"the clips not entirely reference within {LR_WINDOW // 1000} kb (<= {int(LR_MAX_MM * 100)} % mismatch, "

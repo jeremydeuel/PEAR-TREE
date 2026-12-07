@@ -2,7 +2,7 @@
 """Cap existing somatic calls at tier D when an end has < 2 independent junction fragments in every colony.
 
 somatic_table.py counts independent fragments per junction end and colony (junction_support) and excludes a
-call no colony supports with >= 2 agreeing fragments on one end and >= 1 on the other (fragments_ok). Tables built before the count learned that
+call no colony supports with >= 2 agreeing fragments on both ends (fragments_ok). Tables built before the count learned that
 one molecule can be stored twice -- once as a CLIP fragment and once as a DISC fragment whose mate is the
 same junction read (somatic_table.same_molecule) -- still list such calls. This script recounts them from
 the run's own combine outputs and, instead of dropping rows a reviewer may already have looked at, CAPS
@@ -141,7 +141,7 @@ def patch_xlsx(xlsx, reasons):
         by["README"][1] = [r for r in by["README"][1] if not (r and r[0] == README_KEY)] + [[
             README_KEY, "applied afterwards by cluster/apply_junction_fragments.py: tier D when " + FRAGMENT_RULE
                         + "; fragments that share a molecule end are one, fragments of an end must agree on 12 "
-                        "clip bases, an end that shows only poly-A is one fragment, a discordant pair never counts"]]
+                        "clip bases (poly-A bases count), a discordant pair never counts"]]
     if not os.path.exists(xlsx + ".pre-junction-fragments"):
         shutil.copy2(xlsx, xlsx + ".pre-junction-fragments")
     write_xlsx(xlsx + ".tmp", [tuple(s) for s in sheets])

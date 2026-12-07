@@ -4,6 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cluster"))
+import somatic_table  # noqa: E402
 from somatic_table import clips_agree, fragments_ok, junction_support, shows_more_than_polya  # noqa: E402
 from apply_junction_fragments import TAG, fragment_reasons, retier  # noqa: E402
 
@@ -69,13 +70,18 @@ class JunctionFragments(unittest.TestCase):
         r = reads(("CLIP", "f1", JUNCTION, ANCHOR), ("DISC", "f2", anchor_copy, chimera))
         self.assertEqual(junction_support(r, CONS, LOC)["c1"][0], 1)
 
-    def test_polya_only_end_is_one_fragment(self):
-        # Jeremy 2026-12-07: an end that shows nothing but poly-A counts as ONE fragment, however many
-        # molecules cross it (here two: A45 and A62, 17 bp apart)
+    def test_polya_only_end_counts_its_agreeing_molecules(self):
+        # Jeremy 2026-12-07: poly-A bases count -- two molecules that reach only into the poly-A tail
+        # (A45 and A62, 17 bp apart) agree on 12 bases; the 2 + 1 variant counted such an end once
         g = "G" * 151
         r = reads(("CLIP", "a", POLYA_1, g), ("CLIP", "b", POLYA_2, g), ("CLIP", "c", POLYA_2, g))
         loc = "chr6:98497538-98497543"
-        self.assertEqual(junction_support(r, {(loc, "L"): "a" * 45 + TAIL}, loc)["c1"][0], 1)
+        self.assertEqual(junction_support(r, {(loc, "L"): "a" * 45 + TAIL}, loc)["c1"][0], 2)
+        somatic_table.POLYA_ONLY_END_IS_ONE = True
+        try:
+            self.assertEqual(junction_support(r, {(loc, "L"): "a" * 45 + TAIL}, loc)["c1"][0], 1)
+        finally:
+            somatic_table.POLYA_ONLY_END_IS_ONE = False
 
     def test_fragments_must_agree_on_twelve_bases(self):
         second = ("ACGTTGCAT" + ANCHOR)[:151]                         # another molecule: both ends elsewhere
@@ -105,9 +111,9 @@ class JunctionFragments(unittest.TestCase):
         r = reads(("CLIP", "a", long_clip, g), ("CLIP", "b", ("A" * 30 + TAIL + "CCGGTTAACC")[:151], g))
         self.assertEqual(junction_support(r, cons, loc)["c1"][0], 2)
 
-    def test_two_plus_one(self):
-        self.assertTrue(fragments_ok(2, 1) and fragments_ok(1, 3))
-        self.assertFalse(fragments_ok(1, 1) or fragments_ok(4, 0))
+    def test_two_on_each_end(self):
+        self.assertTrue(fragments_ok(2, 2) and fragments_ok(2, 3))
+        self.assertFalse(fragments_ok(2, 1) or fragments_ok(1, 3) or fragments_ok(4, 0))
 
     def test_failed_mate_is_unknown_not_a_second_molecule(self):
         # PD41048b_lo0090 chr8:144027970-144027956 LEFT: byte-identical junction reads; read 2 of one copy
