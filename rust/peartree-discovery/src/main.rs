@@ -199,8 +199,11 @@ fn main() -> io::Result<()> {
     // A filter you cannot see is a filter you cannot trust you ran.
     if config.slippage_filter {
         eprintln!(
-            "slippage filter: ON (min_ref_run {}, min_clip_frac {}, max_period {})",
-            config.slippage_min_ref_run, config.slippage_min_clip_frac, config.slippage_max_period
+            "slippage filter: ON (min_ref_run {}, min_clip_frac {}, max_period {}, {})",
+            config.slippage_min_ref_run,
+            config.slippage_min_clip_frac,
+            config.slippage_max_period,
+            if config.slippage_oriented { "oriented" } else { "LEGACY orientation: near-inert, see slippage_oriented" }
         );
     } else {
         eprintln!("slippage filter: OFF");
