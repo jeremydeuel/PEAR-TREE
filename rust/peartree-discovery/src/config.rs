@@ -357,6 +357,14 @@ pub struct DiscoveryConfig {
     /// (3) Feature A discordant rescue (anchor and sub-floor partner `n_frags`). A Bp whose
     /// poly-A end fails is left exactly as if no poly-A read were in range. 0 = off (legacy).
     pub polya_rescue_min_fragments: usize,
+    /// Fragment mode only: a clip cluster BELOW the per-junction floor is still kept, as the
+    /// PARTNER end of a junction that passes it, when it has >= this many independent fragments
+    /// (Jeremy 2026-12-07: one end needs >= 2 fragments, the other end may have 1). Such a
+    /// partner junction is never emitted with another partner junction, with a poly-A-mate end,
+    /// or one-sided, and the passing end must show >= 12 bases outside low-complexity sequence
+    /// (a poly-A-only end counts as one fragment however many reads it has). 0 = off (legacy:
+    /// both ends need the floor; byte-identical).
+    pub partner_min_fragments: usize,
     /// SPEC-8b junction spare: a Bp+Bp pair is never SPEC-8b-rejected when either stored
     /// clip's first k junction-proximal bases are structured (no homopolymer >= 8, >= 3
     /// distinct bases). Rescues short-tag orphan transductions / short inserts whose long
@@ -484,6 +492,7 @@ impl Default for DiscoveryConfig {
             one_sided_min_spanning_fragments: 0,
             one_sided_span_beyond: 10,
             polya_rescue_min_fragments: 0,
+            partner_min_fragments: 0,
             clip_slippage_junction_spare: 0,
             short_overhang_evidence: false,
             short_overhang_window: 3,
@@ -518,6 +527,25 @@ impl DiscoveryConfig {
     /// is enabled. Off = the legacy pairing only.
     pub fn extra_pairing(&self) -> bool {
         self.max_target_site_deletion > 0 || self.allow_blunt_pairs || self.max_l1_mediated_span > 0 || self.one_sided_loci
+    }
+
+    /// True when `partner_min_fragments` can act (fragment mode with a floor above it).
+    pub fn partner_active(&self) -> bool {
+        self.partner_min_fragments > 0 && self.min_evidence_fragments_per_sample.is_some_and(|n| n > self.partner_min_fragments)
+    }
+
+    /// `partner_min_fragments`: the site gaps (RIGHT - LEFT breakpoint) a partner junction may
+    /// pair at -- the TSD window, widened by the target-site-deletion and blunt modes (never the
+    /// L1-mediated far span).
+    pub fn partner_gap_window(&self) -> (i64, i64) {
+        let mut lo = self.tsd_min;
+        if self.max_target_site_deletion > 0 {
+            lo = lo.min(-self.max_target_site_deletion);
+        }
+        if self.allow_blunt_pairs {
+            lo = lo.min(0);
+        }
+        (lo, self.tsd_max)
     }
 
     /// True when `disc_agree_second_fragment` can act: fragment mode is on (the per-junction
@@ -663,6 +691,7 @@ impl DiscoveryConfig {
             "one_sided_min_spanning_fragments" => self.one_sided_min_spanning_fragments = parse_num(val)?,
             "one_sided_span_beyond" => self.one_sided_span_beyond = parse_num(val)?,
             "polya_rescue_min_fragments" => self.polya_rescue_min_fragments = parse_num(val)?,
+            "partner_min_fragments" => self.partner_min_fragments = parse_num(val)?,
             "clip_slippage_junction_spare" => self.clip_slippage_junction_spare = parse_num(val)?,
             "short_overhang_evidence" => self.short_overhang_evidence = parse_bool(val)?,
             "short_overhang_window" => self.short_overhang_window = parse_num(val)?,

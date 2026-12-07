@@ -297,6 +297,14 @@ fn main() -> io::Result<()> {
         } else {
             eprintln!("evidence floor: lenient duplicate collapse OFF (distinct qnames; markdup-missed duplicates count)");
         }
+        if config.partner_active() {
+            eprintln!(
+                "evidence floor: one end needs the floor, its partner end >= {} fragment(s) (partner_min_fragments; the passing end must show >= 12 bases outside low complexity)",
+                config.partner_min_fragments
+            );
+        } else if config.partner_min_fragments > 0 {
+            eprintln!("warning: partner_min_fragments = {} has no effect: it must be below the fragment floor ({n})", config.partner_min_fragments);
+        }
         if config.disc_agree_second_fragment {
             eprintln!(
                 "evidence floor: disc-agree second fragment ON (floor 2: 1 clip molecule + a discordant pair of another molecule whose inside mate shares >= {} bp at >= {:.0}% with the clip insert; anchor within {} bp, <= {} anchors per junction)",

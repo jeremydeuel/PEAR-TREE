@@ -24,7 +24,7 @@ use crate::exons::GeneModel;
 use crate::foldback::{classify, gate_pairs, Fold, Params as FoldParams, TwoBit};
 use crate::filters::{both_clips_slippage, clean_clipped_seq, is_adapter, is_low_complexity, is_slippage_clip, longest_homopolymer_run, mean_kmer_diversity};
 use crate::intervals::IntervalIndex;
-use crate::model::{agrees, count_fragments, join, mate_site_forward, Breakpoint};
+use crate::model::{agrees, complex_bp, count_fragments, join, mate_site_forward, Breakpoint, PARTNER_MIN_COMPLEX};
 use crate::polya::PolyABreakpoint;
 use crate::qseq::{revcomp_bytes, QualitySeq};
 use crate::read::BamRead;
@@ -169,6 +169,23 @@ fn greedy_extra_pairs<F: Fn(&Breakpoint, &Breakpoint) -> bool>(
         out.push((li, ri));
     }
     out
+}
+
+/// `partner_min_fragments`: clusters with more reads than this are never rebuilt as a partner
+/// junction (a cluster that large and still below the fragment floor is a duplicate pile).
+const PARTNER_MAX_READS: usize = 16;
+
+/// any element of the sorted `v` within [lo, hi]
+fn in_range(v: &[i64], lo: i64, hi: i64) -> bool {
+    let i = v.partition_point(|&x| x < lo);
+    i < v.len() && v[i] <= hi
+}
+
+/// `partner_min_fragments`: a junction that may carry a below-floor partner end -- it passed
+/// the floor itself (>= 2 fragments, not pending) and its clip shows real sequence: an end
+/// that is only poly-A / low complexity counts as ONE fragment however many reads it has.
+fn strong_partner(b: &Breakpoint) -> bool {
+    !b.weak && b.agree.is_none() && b.n_frags >= 2 && complex_bp(&b.clipped.seq) >= PARTNER_MIN_COMPLEX
 }
 
 /// One-sided locus gate: fragment floor, optional poly-A/T-tail requirement, and the
@@ -427,6 +444,10 @@ pub struct Discovery {
     /// breakpoints it dropped (output + discordant rescue).
     foldback: Option<TwoBit>,
     foldback_rejected: std::cell::Cell<u64>,
+    /// `partner_min_fragments`: below-floor partner junctions kept by `cleanup`, and the pairs
+    /// `output` emitted with one.
+    partner_kept: u64,
+    partner_paired: std::cell::Cell<u64>,
 }
 
 impl Discovery {
@@ -464,6 +485,8 @@ impl Discovery {
             pa_pair_floor_rejected: std::cell::Cell::new(0),
             foldback: None,
             foldback_rejected: std::cell::Cell::new(0),
+            partner_kept: 0,
+            partner_paired: std::cell::Cell::new(0),
         }
     }
 
@@ -837,6 +860,31 @@ impl Discovery {
         left_bps.sort_by_key(|b| b.breakpoint);
         right_bps.sort_by_key(|b| b.breakpoint);
 
+        // partner_min_fragments: clusters below the floor are consensus-built a second time, at
+        // the partner floor, only where a cluster of >= 2 reads of the OTHER side (a superset of
+        // the junctions that will pass) lies within the pairing window -- bounded work and memory
+        let weak_on = self.config.partner_active();
+        let pmin = self.config.partner_min_fragments;
+        let (wlo, whi) = self.config.partner_gap_window();
+        let cw = self.config.cluster_window;
+        let multi = |v: &[Breakpoint]| -> Vec<i64> {
+            let mut out = Vec::new();
+            let mut i = 0;
+            while weak_on && i < v.len() {
+                let mut j = i + 1;
+                while j < v.len() && (v[j].breakpoint - v[j - 1].breakpoint).abs() < cw {
+                    j += 1;
+                }
+                if j - i >= 2 {
+                    out.extend(v[i..j].iter().map(|b| b.breakpoint));
+                }
+                i = j;
+            }
+            out
+        };
+        let (multi_l, multi_r) = (multi(&left_bps), multi(&right_bps));
+        let (mut weak_l, mut weak_r): (Vec<Breakpoint>, Vec<Breakpoint>) = (Vec::new(), Vec::new());
+
         for (side_bps, out) in [
             (left_bps, true),  // true -> final_left
             (right_bps, false),
@@ -871,7 +919,30 @@ impl Discovery {
                 } else {
                     None
                 };
-                match join(g, &self.config, floor, &mut self.stats) {
+                // partner_min_fragments: keep a copy of a small cluster near a possible partner
+                let weak_g = if weak_on && g.len() <= PARTNER_MAX_READS {
+                    let (lo, hi) = (g[0].breakpoint, g[g.len() - 1].breakpoint);
+                    // gap = RIGHT - LEFT in [wlo, whi]
+                    let near = if out { in_range(&multi_r, lo + wlo - cw, hi + whi + cw) } else { in_range(&multi_l, lo - whi - cw, hi - wlo + cw) };
+                    near.then(|| g.clone())
+                } else {
+                    None
+                };
+                let res = join(g, &self.config, floor, &mut self.stats);
+                if let (None, Some(wg)) = (&res, weak_g) {
+                    let mut sink = Stats::default();
+                    if let Some(mut w) = join(wg, &self.config, pmin, &mut sink) {
+                        if w.agree.is_none() && w.n_frags >= pmin {
+                            w.weak = true;
+                            if out {
+                                weak_l.push(w);
+                            } else {
+                                weak_r.push(w);
+                            }
+                        }
+                    }
+                }
+                match res {
                     Some(joined) => {
                         // a pending single-molecule junction is below the normal floor: it
                         // stays a Feature A missing-junction candidate as in the legacy path
@@ -903,6 +974,23 @@ impl Discovery {
                     }
                 }
             }
+        }
+        // partner_min_fragments: a partner junction survives only next to a junction of the other
+        // side that passed the floor and shows real sequence (see `strong_partner`)
+        if weak_on {
+            let strong = |v: &[Breakpoint]| -> Vec<i64> {
+                let mut p: Vec<i64> = v.iter().filter(|b| strong_partner(b)).map(|b| b.breakpoint).collect();
+                p.sort_unstable();
+                p
+            };
+            let (sl, sr) = (strong(&self.final_left_breakpoints[l0..]), strong(&self.final_right_breakpoints[r0..]));
+            weak_l.retain(|w| in_range(&sr, w.breakpoint + wlo, w.breakpoint + whi));
+            weak_r.retain(|w| in_range(&sl, w.breakpoint - whi, w.breakpoint - wlo));
+            self.partner_kept += (weak_l.len() + weak_r.len()) as u64;
+            self.final_left_breakpoints.append(&mut weak_l);
+            self.final_right_breakpoints.append(&mut weak_r);
+            self.final_left_breakpoints[l0..].sort_by_key(|b| b.breakpoint);
+            self.final_right_breakpoints[r0..].sort_by_key(|b| b.breakpoint);
         }
         // TPRT sidecar: attach this contig's discordant anchors to its new breakpoints.
         let disc = std::mem::take(&mut self.sc_disc_tmp);
@@ -2117,6 +2205,7 @@ impl Discovery {
         let mut results = results.into_inner().unwrap();
         results.sort_by_key(|(cid, _)| *cid);
         for (_, mut w) in results {
+            self.partner_kept += w.partner_kept;
             self.final_left_breakpoints.append(&mut w.final_left_breakpoints);
             self.final_right_breakpoints.append(&mut w.final_right_breakpoints);
             self.subfloor_left_breakpoints.append(&mut w.subfloor_left_breakpoints);
@@ -2154,6 +2243,7 @@ impl Discovery {
         let cw = self.config.cluster_window;
         let mut site_gap_rejected: u64 = 0;
         let mut pa_rejected: u64 = 0;
+        let mut partner_paired: u64 = 0;
         // SENS-5: hallmark annotation is non-gating — the FASTQ output below is
         // identical whether or not it is enabled; only this sidecar is added.
         let hm = self.config.hallmark_score;
@@ -2256,6 +2346,13 @@ impl Discovery {
             // flank). Poly-A-mate breakpoints (`p`) carry no clip to judge.
             self.foldback_gate(rn, &mut l, &mut r);
 
+            // partner_min_fragments: below-floor partner junctions stay out of the pairing
+            // sweep; `partner_pairs` gives them to a passing junction afterwards
+            let wl: Vec<&Breakpoint> = l.iter().copied().filter(|b| b.weak).collect();
+            let wr: Vec<&Breakpoint> = r.iter().copied().filter(|b| b.weak).collect();
+            l.retain(|b| !b.weak);
+            r.retain(|b| !b.weak);
+
             // Emissions are buffered per contig (left, right, poly-A pools) and flushed in
             // order below, so the optional post-TSD pairing modes can add pairs and upgrade a
             // Bp+polyA emission. With every mode off the flushed sequence equals the legacy
@@ -2355,6 +2452,12 @@ impl Discovery {
             if self.config.extra_pairing() {
                 self.extra_pairs(&l, &r, &mut used_l, &mut used_r, &pa_out_l, &pa_out_r, &mut outs);
             }
+            if !wl.is_empty() || !wr.is_empty() {
+                partner_paired += self.partner_pairs(&l, &r, &wl, &wr, &mut used_l, &mut used_r, &pa_out_l, &pa_out_r, &mut outs);
+            }
+            if self.config.one_sided_loci {
+                self.one_sided_outs(&l, &r, &used_l, &used_r, &mut outs);
+            }
             for o in &outs {
                 if o.dead {
                     continue;
@@ -2374,6 +2477,10 @@ impl Discovery {
             }
         }
         self.pa_pair_floor_rejected.set(pa_rejected);
+        self.partner_paired.set(partner_paired);
+        if self.config.partner_active() {
+            eprintln!("partner junctions (below the fragment floor): {} kept, {} emitted as the second end of a passing junction", self.partner_kept, partner_paired);
+        }
         if site_gap_rejected > 0 {
             eprintln!("site gap: {site_gap_rejected} pair(s) with |TSD/deletion| > {MAX_SITE_GAP} bp not emitted");
         }
@@ -2423,10 +2530,77 @@ impl Discovery {
             used_r[ri] = 2;
             outs.push(Out { left: Emit::Bp(l[li]), right: Emit::Bp(r[ri]), pal: Vec::new(), par: Vec::new(), dead: false });
         }
-        if !c.one_sided_loci {
-            return;
+    }
+
+    /// `partner_min_fragments`: a passing junction (`strong_partner`) that is in no Bp+Bp pair
+    /// takes a below-floor partner junction (`wl` / `wr`, sorted by position) of the other side
+    /// within `partner_gap_window` -- one end with >= 2 fragments, the other with >= 1. Greedy
+    /// and one-to-one: gaps inside the plain TSD window first, then the smallest |gap|, then
+    /// position. Two partner junctions never pair, and a partner junction never takes a poly-A
+    /// end or stands alone. A Bp+polyA emission of the passing junction is superseded.
+    /// Returns the number of pairs emitted.
+    fn partner_pairs<'a>(
+        &self,
+        l: &[&'a Breakpoint],
+        r: &[&'a Breakpoint],
+        wl: &[&'a Breakpoint],
+        wr: &[&'a Breakpoint],
+        used_l: &mut [u8],
+        used_r: &mut [u8],
+        pa_out_l: &[usize],
+        pa_out_r: &[usize],
+        outs: &mut Vec<Out<'a>>,
+    ) -> u64 {
+        let c = &self.config;
+        let (lo, hi) = c.partner_gap_window();
+        // (outside TSD window, |gap|, strong position, strong is LEFT, strong idx, weak idx)
+        let mut edges: Vec<(bool, i64, i64, bool, usize, usize)> = Vec::new();
+        let mut add = |strong_left: bool, si: usize, s: &Breakpoint, weak: &[&Breakpoint]| {
+            // gap = RIGHT - LEFT
+            let (a, b) = if strong_left { (s.breakpoint + lo, s.breakpoint + hi) } else { (s.breakpoint - hi, s.breakpoint - lo) };
+            let from = weak.partition_point(|w| w.breakpoint < a);
+            for (wi, w) in weak.iter().enumerate().skip(from) {
+                if w.breakpoint > b {
+                    break;
+                }
+                let gap = if strong_left { w.breakpoint - s.breakpoint } else { s.breakpoint - w.breakpoint };
+                edges.push((gap < c.tsd_min || gap > c.tsd_max, gap.abs(), s.breakpoint, strong_left, si, wi));
+            }
+        };
+        for (i, b) in l.iter().enumerate() {
+            if used_l[i] != 2 && strong_partner(b) {
+                add(true, i, b, wr);
+            }
         }
-        for (side_l, bps, used) in [(true, l, &*used_l), (false, r, &*used_r)] {
+        for (i, b) in r.iter().enumerate() {
+            if used_r[i] != 2 && strong_partner(b) {
+                add(false, i, b, wl);
+            }
+        }
+        edges.sort_unstable();
+        let (mut took_l, mut took_r) = (vec![false; wl.len()], vec![false; wr.len()]);
+        let mut n = 0;
+        for (_, _, _, strong_left, si, wi) in edges {
+            let (lb, rb) = if strong_left { (l[si], wr[wi]) } else { (wl[wi], r[si]) };
+            let (used, took, pa_out) = if strong_left { (&mut *used_l, &mut took_r, pa_out_l) } else { (&mut *used_r, &mut took_l, pa_out_r) };
+            if used[si] == 2 || took[wi] || self.spec8b_rejects(lb, rb) {
+                continue;
+            }
+            if used[si] == 1 && pa_out[si] != usize::MAX {
+                outs[pa_out[si]].dead = true; // upgraded: Bp+Bp supersedes Bp+polyA
+            }
+            used[si] = 2;
+            took[wi] = true;
+            outs.push(Out { left: Emit::Bp(lb), right: Emit::Bp(rb), pal: Vec::new(), par: Vec::new(), dead: false });
+            n += 1;
+        }
+        n
+    }
+
+    /// One-sided loci (`one_sided_loci`): a junction in no emission that passes `one_sided_ok`.
+    fn one_sided_outs<'a>(&self, l: &[&'a Breakpoint], r: &[&'a Breakpoint], used_l: &[u8], used_r: &[u8], outs: &mut Vec<Out<'a>>) {
+        let c = &self.config;
+        for (side_l, bps, used) in [(true, l, used_l), (false, r, used_r)] {
             for (i, b) in bps.iter().enumerate() {
                 if used[i] != 0 || !one_sided_ok(c, b) {
                     continue;
@@ -2509,6 +2683,8 @@ impl Discovery {
             r.sort_by_key(|b| b.breakpoint);
             self.retain_visible(rn, &mut l);
             self.retain_visible(rn, &mut r);
+            l.retain(|b| !b.weak);
+            r.retain(|b| !b.weak);
             // sub-floor missing-junction candidates, masked the same way.
             let mut sl: Vec<&Breakpoint> = sub_left_map.get(rn).unwrap_or(&empty).iter().map(|&i| &self.subfloor_left_breakpoints[i]).collect();
             let mut sr: Vec<&Breakpoint> = sub_right_map.get(rn).unwrap_or(&empty).iter().map(|&i| &self.subfloor_right_breakpoints[i]).collect();
@@ -3345,6 +3521,48 @@ mod tests {
         (names, d.pa_pair_floor_rejected.get())
     }
 
+    /// LEFT:CLIPPED record names `output` emits for the given final junctions
+    fn emitted_lefts(l: Vec<Breakpoint>, r: Vec<Breakpoint>) -> (Vec<String>, u64) {
+        let c = DiscoveryConfig { min_evidence_fragments_per_sample: Some(2), partner_min_fragments: 1, ..DiscoveryConfig::default() };
+        let mut d = Discovery::new(String::new(), 1, c, None, None);
+        d.final_left_breakpoints = l;
+        d.final_right_breakpoints = r;
+        let (mut out, mut hm) = (Vec::new(), Vec::new());
+        d.output(&mut out, &mut hm, None).unwrap();
+        let names = String::from_utf8(out).unwrap().lines().filter(|l| l.starts_with('@') && l.contains(":LEFT:CLIPPED")).map(|l| l.to_string()).collect();
+        (names, d.partner_paired.get())
+    }
+
+    fn weak(mut b: Breakpoint) -> Breakpoint {
+        b.weak = true;
+        b
+    }
+
+    #[test]
+    fn partner_junction_pairs_only_with_a_passing_informative_end() {
+        let g = (TSD_MIN + TSD_MAX) / 2;
+        let strong_l = || fbp(CLIP_LEFT, 1000, &dna(3, 30), 3);
+        let weak_r = |pos| weak(fbp(CLIP_RIGHT, pos, &dna(4, 30), 1));
+        // 2+ fragments on one end, 1 on the other: emitted
+        let (names, n) = emitted_lefts(vec![strong_l()], vec![weak_r(1000 + g)]);
+        assert_eq!((names.len(), n), (1, 1));
+        // and the mirror image
+        let (names, n) = emitted_lefts(vec![weak(fbp(CLIP_LEFT, 1000, &dna(3, 30), 1))], vec![fbp(CLIP_RIGHT, 1000 + g, &dna(4, 30), 2)]);
+        assert_eq!((names.len(), n), (1, 1));
+        // one fragment on both ends: nothing, and a partner junction never stands alone
+        let (names, n) = emitted_lefts(vec![weak(fbp(CLIP_LEFT, 1000, &dna(3, 30), 1))], vec![weak_r(1000 + g)]);
+        assert_eq!((names.len(), n), (0, 0));
+        // a poly-A-only end is ONE fragment however many reads it has: it carries no partner
+        let (names, n) = emitted_lefts(vec![fbp(CLIP_LEFT, 1000, &[b'T'; 40], 5)], vec![weak_r(1000 + g)]);
+        assert_eq!((names.len(), n), (0, 0));
+        // outside the pairing window: nothing
+        let (names, n) = emitted_lefts(vec![strong_l()], vec![weak_r(1000 + TSD_MAX + 200)]);
+        assert_eq!((names.len(), n), (0, 0));
+        // two passing ends pair with each other; the partner junction beside them is not used
+        let (names, n) = emitted_lefts(vec![strong_l()], vec![fbp(CLIP_RIGHT, 1000 + g, &dna(5, 30), 2), weak_r(1000 + g + 1)]);
+        assert_eq!((names.len(), n), (1, 0));
+    }
+
     #[test]
     fn polya_pair_floor_needs_n_distinct_fragments_at_the_polya_end() {
         // a lone poly-A read 50 bp downstream: paired legacy, refused at floor 2
@@ -3610,6 +3828,63 @@ mod tests {
 
         fn rc(s: &[u8]) -> Vec<u8> {
             revcomp_bytes(s)
+        }
+
+        /// handle_record + cleanup on a LEFT junction at P and a RIGHT junction TSD bp to its right
+        fn partner_world(pmin: usize, left_mols: usize, right_mols: usize) -> Discovery {
+            let w = world();
+            let h = header();
+            let c = DiscoveryConfig { min_evidence_fragments_per_sample: Some(2), dedup_coord_tolerance: 5, partner_min_fragments: pmin, ..DiscoveryConfig::default() };
+            let mut d = Discovery::new("unused.bam".into(), 1, c, None, None);
+            let q = P + ((TSD_MIN + TSD_MAX) / 2) as usize;
+            let mut recs: Vec<RecordBuf> = Vec::new();
+            for i in 0..left_mols {
+                // reverse reads clipped at P: (40 + 9i) bp of the insert's end, then flankR
+                let k = 40 + 9 * i;
+                let mut s = w.ins[200 - k..].to_vec();
+                s.extend_from_slice(&w.fr[..110 - 7 * i]);
+                recs.push(rec(&format!("l{i}"), 0x1 | 0x10 | 0x80, P, vec![sc(k), m(110 - 7 * i)], s, 50_000 + 300 * i));
+            }
+            for i in 0..right_mols {
+                // forward reads clipped at q: reference, then the insert's first (40 + 9i) bp
+                let (k, n) = (40 + 9 * i, 110 - 7 * i);
+                let mut s = dna(11, 400)[400 - n..].to_vec();
+                s.extend_from_slice(&w.ins[..k]);
+                recs.push(rec(&format!("r{i}"), 0x1 | 0x40, q - n, vec![m(n), sc(k)], s, 60_000 + 300 * i));
+            }
+            recs.sort_by_key(|r| r.alignment_start().map(usize::from));
+            let mut cur = None;
+            for r in &recs {
+                d.handle_record(r, &h, 60, false, &mut cur).unwrap();
+            }
+            d.cleanup();
+            d
+        }
+
+        #[test]
+        fn one_fragment_end_is_kept_beside_a_two_fragment_end() {
+            // off: the single-molecule LEFT junction is gone
+            let d = partner_world(0, 1, 2);
+            assert_eq!((d.final_left_breakpoints.len(), d.final_right_breakpoints.len()), (0, 1));
+            // on: kept as a partner junction of the passing RIGHT junction
+            let d = partner_world(1, 1, 2);
+            assert_eq!((d.final_left_breakpoints.len(), d.final_right_breakpoints.len()), (1, 1));
+            let (l, r) = (&d.final_left_breakpoints[0], &d.final_right_breakpoints[0]);
+            assert_eq!((l.weak, l.n_frags, l.breakpoint), (true, 1, P as i64));
+            assert_eq!((r.weak, r.n_frags), (false, 2));
+            assert_eq!(d.partner_kept, 1);
+            let (mut out, mut hm) = (Vec::new(), Vec::new());
+            d.output(&mut out, &mut hm, None).unwrap();
+            assert_eq!(d.partner_paired.get(), 1);
+            // mirrored
+            let d = partner_world(1, 2, 1);
+            assert_eq!((d.final_left_breakpoints[0].weak, d.final_right_breakpoints[0].weak), (false, true));
+            // one molecule on each end: nothing survives
+            let d = partner_world(1, 1, 1);
+            assert_eq!((d.final_left_breakpoints.len(), d.final_right_breakpoints.len()), (0, 0));
+            // two on each end: unchanged, no partner junction involved
+            let d = partner_world(1, 2, 2);
+            assert_eq!((d.final_left_breakpoints.len(), d.final_right_breakpoints.len(), d.partner_kept), (1, 1, 0));
         }
 
         #[test]

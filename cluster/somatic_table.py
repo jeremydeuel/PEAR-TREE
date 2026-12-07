@@ -49,11 +49,12 @@ Artefact checks cap a call at tier D and say why in tier_note:
 
 Hard rules (Jeremy, 2026-10-08) EXCLUDE a candidate (moved to the `excluded` sheet with the reason):
   * site gap          |TSD / target-site deletion| > 120 bp (MAX_SITE_GAP)
-  * junction support  no colony with >= 2 INDEPENDENT fragments on BOTH ends: CLIP / POLYA reads count;
-                      next to >= 1 such clip, a SHORT overhang adds a fragment; a DISCORDANT pair NEVER
-                      counts, also not when its inside mate agrees with the clip's insert (Jeremy,
-                      2026-12-06: no read of it crosses the junction, and on the reviewed loci the agreeing
-                      pair passed 216 FPs for 41 TPs); templates that share a molecule end, or whose
+  * junction support  (Jeremy, 2026-12-07) no colony with >= 2 INDEPENDENT fragments on ONE end and >= 1 on
+                      the other. CLIP / POLYA reads count, next to >= 1 such clip also a SHORT overhang; a
+                      DISCORDANT pair never counts. Fragments of an end must AGREE on >= 12 clip bases at
+                      the same distance from the junction (<= 2 mismatches / indels, >= 10 of the 12 not
+                      low complexity), so an end that shows only poly-A (or poly-A-like) sequence is ONE
+                      fragment however many reads it has. Templates that share a molecule end, or whose
                       read AND mate agree within 5 bp (allele-forward shift, R1/R2 ignored), are one molecule
   * short clips       (--genome) both clip consensuses <= SHORT_CLIP_BP and no MATE read of the locus
                       that is non-local (>= 30 bp of non-homopolymer sequence that does not place within
@@ -152,7 +153,13 @@ def parse_locus(name):
 
 # ------------------------------------------------------------------ hard rules
 MAX_SITE_GAP = 120            # bp, |TSD / target-site deletion| of a two-sided locus
-MIN_JUNCTION_FRAGMENTS = 2    # independent junction-crossing fragments per end, in one colony
+MIN_JUNCTION_FRAGMENTS = 2    # independent, agreeing junction-crossing fragments on ONE end, in one colony ...
+MIN_OTHER_END_FRAGMENTS = 1   # ... and on the other end of the same colony
+AGREE12_BP = 12               # fragments of an end must agree on this many consecutive clip bases ...
+FRAG_AGREE_EDITS = 2          # ... with at most this many mismatches / indels ...
+AGREE12_INFO = 10             # ... and this many of them outside low-complexity sequence (not a poly-A)
+FRAGMENT_RULE = (f"no colony with >= {MIN_JUNCTION_FRAGMENTS} agreeing independent junction fragments on one end "
+                 f"and >= {MIN_OTHER_END_FRAGMENTS} on the other")
 DUP_SHIFT = 5                 # bp: read and mate both within this shift = one molecule (= discovery/combine)
 JUNCTION_ROLES = ("CLIP", "POLYA")
 AGREE_MIN_BP = 25             # a DISC mate must share >= this many bp of a clip's insert ...
@@ -386,14 +393,100 @@ def agrees(mate, insert, k=12):
     return False
 
 
+def junction_clip(read, side, record):
+    """the clipped (inserted) part of an allele-forward junction read, JUNCTION FIRST (an L clip is
+    reversed), located with the combined record's reference flank; None when the flank is not found in the
+    read -- unlike insert_part there is no fallback to the consensus, which every read would 'agree' with"""
+    flank = "".join(c for c in record if c.isupper())
+    if len(flank) < 15:
+        return None
+    if side == "L":
+        for off in (0, 15):
+            k = read.find(flank[off:off + 15]) if len(flank) >= off + 15 else -1
+            if k >= off:
+                return read[:k - off][::-1]
+    else:
+        for off in (0, 15):
+            anchor = flank[len(flank) - off - 15:len(flank) - off] if len(flank) >= off + 15 else ""
+            k = read.find(anchor) if anchor else -1
+            if k >= 0 and k + 15 + off <= len(read):
+                return read[k + 15 + off:]
+    return None
+
+
+def _window_agrees(a, b, lc, start_a, start_b):
+    """a[start_a:] against b[start_b:], up to FRAG_AGREE_EDITS bases of offset between them (an indel in
+    front of the window): AGREE12_BP consecutive bases with <= FRAG_AGREE_EDITS differences in all (offset
+    + mismatches), >= AGREE12_INFO of the window outside low-complexity sequence"""
+    for d in range(-FRAG_AGREE_EDITS, FRAG_AGREE_EDITS + 1):
+        budget = FRAG_AGREE_EDITS - abs(d)
+        lo = start_a + max(0, -d)
+        n = min(len(a) - lo, len(b) - (start_b + (lo - start_a) + d))
+        if n < AGREE12_BP:
+            continue
+        mm = [a[lo + i] != b[start_b + (lo - start_a) + d + i] for i in range(n)]
+        info = [not lc[lo + i] for i in range(n)]
+        bad, good = sum(mm[:AGREE12_BP]), sum(info[:AGREE12_BP])
+        for i in range(n - AGREE12_BP + 1):
+            if i:
+                bad += mm[i + AGREE12_BP - 1] - mm[i - 1]
+                good += info[i + AGREE12_BP - 1] - info[i - 1]
+            if bad <= budget and good >= AGREE12_INFO:
+                return True
+    return False
+
+
+def _lc_prefix(mask):
+    """length of the low-complexity run at the junction (the poly-A tail of a 3' end)"""
+    n = 0
+    while n < len(mask) and mask[n]:
+        n += 1
+    return n
+
+
+def clips_agree(a, b):
+    """two junction-first clips agree on what was inserted: AGREE12_BP bases at the same distance from the
+    junction with <= FRAG_AGREE_EDITS mismatches / indels (Jeremy, 2026-12-07), of which >= AGREE12_INFO
+    are not low complexity -- a shared poly-A is no agreement. A poly-A tail between the junction and the
+    informative sequence may differ in length (PCR stutter): the clips are also compared from the first
+    base behind it"""
+    if not a or not b or min(len(a), len(b)) < AGREE12_BP:
+        return False
+    la, lb = low_complexity_mask(a), low_complexity_mask(b)
+    if _window_agrees(a, b, la, 0, 0):
+        return True
+    pa, pb = _lc_prefix(la), _lc_prefix(lb)
+    return bool(pa or pb) and (pa, pb) != (0, 0) and _window_agrees(a, b, la, pa, pb)
+
+
 def end_support(frags, side, record):
-    """frags: {frag: (role, frag, read, mate)} of one colony at one end -> independent fragments:
-    CLIP/POLYA molecules, plus (only next to >= 1 of them) SHORT-only molecules. A DISC pair never
-    counts (no read of it crosses the junction), whether or not its inside mate agrees with the insert"""
+    """frags: {frag: (role, frag, read, mate)} of one colony at one end -> independent fragments that AGREE
+    on the insert. Molecules = CLIP/POLYA (plus, next to >= 1 of them, SHORT) after the PCR-duplicate
+    collapse; a DISC pair never counts. The count is the largest set of molecules whose clips agree with
+    one of them (clips_agree); an end with junction reads but no two agreeing molecules counts 1 -- so an
+    end that shows only poly-A / low-complexity sequence is ONE fragment however many reads it has"""
     rows = list(frags.values())
     if not any(r[0] in JUNCTION_ROLES for r in rows):
         return 0
-    return len(_molecules([r for r in rows if r[0] in JUNCTION_ROLES or r[0] == "SHORT"]))
+    mols = _molecules([r for r in rows if r[0] in JUNCTION_ROLES or r[0] == "SHORT"])
+    clips = [[c for c in (junction_clip(r[2], side, record) for r in m) if c] for m in mols]
+    best = 1
+    for i, ci in enumerate(clips):
+        n = 1 + sum(1 for j, cj in enumerate(clips)
+                    if j != i and any(clips_agree(x, y) for x in ci for y in cj))
+        best = max(best, n)
+    return best
+
+
+def fragments_ok(left, right):
+    """the junction-support rule on one colony's (L, R) counts: one end with >= MIN_JUNCTION_FRAGMENTS
+    agreeing fragments, the other with >= MIN_OTHER_END_FRAGMENTS (Jeremy, 2026-12-07)"""
+    return max(left, right) >= MIN_JUNCTION_FRAGMENTS and min(left, right) >= MIN_OTHER_END_FRAGMENTS
+
+
+def best_support(sup):
+    """the colony that supports the call best: (sample, (L, R)) or None"""
+    return max(sup.items(), key=lambda kv: (fragments_ok(*kv[1]), min(kv[1]), sum(kv[1])), default=None)
 
 
 def junction_support(reads, cons=None, loc=None):
@@ -419,12 +512,11 @@ def hard_rules(loc, reads_by, check_fragments, cons=None):
     txt = ""
     if check_fragments:
         sup = junction_support(reads_by.get(loc, []), cons, loc)
-        best = max(sup.items(), key=lambda kv: (min(kv[1]), sum(kv[1])), default=None)
+        best = best_support(sup)
         if best:
             txt = f"{best[0]}: L{best[1][0]}/R{best[1][1]}"
-        if not best or min(best[1]) < MIN_JUNCTION_FRAGMENTS:
-            bad.append(f"< {MIN_JUNCTION_FRAGMENTS} independent junction fragments on an end in every colony"
-                       + (f" (best {txt})" if txt else " (no junction reads)"))
+        if not best or not fragments_ok(*best[1]):
+            bad.append(FRAGMENT_RULE + (f" (best {txt})" if txt else " (no junction reads)"))
     return bad, txt
 
 
@@ -1415,9 +1507,11 @@ def main():
     readme = [["PEAR-TREE somatic insertion candidates", a.patient],
               ["", ""],
               ["rows", len(rows)]] + [[f"tier {t}", f"{tier_n.get(t, 0)}  -  {d}"] for t, d in TIERS.items()] + [
-              ["excluded", f"{len(excluded)}  -  hard rules: |TSD/deletion| <= {MAX_SITE_GAP} bp; >= {MIN_JUNCTION_FRAGMENTS} "
-                           "independent fragments (CLIP/POLYA; beside a clip also SHORT; a discordant pair never counts; "
-                           f"a shared molecule end, or read+mate within {DUP_SHIFT} bp = one PCR molecule) on BOTH ends in one colony; "
+              ["excluded", f"{len(excluded)}  -  hard rules: |TSD/deletion| <= {MAX_SITE_GAP} bp; in one colony >= {MIN_JUNCTION_FRAGMENTS} "
+                           f"independent fragments on one end and >= {MIN_OTHER_END_FRAGMENTS} on the other (CLIP/POLYA; beside a clip also SHORT; "
+                           f"a discordant pair never counts; fragments must agree on >= {AGREE12_BP} clip bases with <= {FRAG_AGREE_EDITS} "
+                           "mismatches/indels outside low complexity, so a poly-A-only end is one fragment; "
+                           f"a shared molecule end, or read+mate within {DUP_SHIFT} bp = one PCR molecule); "
                            f"not both clips <= {SHORT_CLIP_BP} bp without a mate off the local reference; "
                            f"the clips not entirely reference within {LR_WINDOW // 1000} kb (<= {int(LR_MAX_MM * 100)} % mismatch, "
                            f"one piece >= {LR_MIN_DIST} bp away, poly-A < {LR_POLYA_MAX}, <= {LR_MAX_FRAGMENTS} fragments on an end: a local template switch); "

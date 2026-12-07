@@ -2,7 +2,7 @@
 """Cap existing somatic calls at tier D when an end has < 2 independent junction fragments in every colony.
 
 somatic_table.py counts independent fragments per junction end and colony (junction_support) and excludes a
-call no colony supports with MIN_JUNCTION_FRAGMENTS on both ends. Tables built before the count learned that
+call no colony supports with >= 2 agreeing fragments on one end and >= 1 on the other (fragments_ok). Tables built before the count learned that
 one molecule can be stored twice -- once as a CLIP fragment and once as a DISC fragment whose mate is the
 same junction read (somatic_table.same_molecule) -- still list such calls. This script recounts them from
 the run's own combine outputs and, instead of dropping rows a reviewer may already have looked at, CAPS
@@ -30,11 +30,12 @@ import tempfile
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from somatic_table import (MIN_JUNCTION_FRAGMENTS, fnum, junction_support, read_consensus, read_reads,  # noqa: E402
-                           write_xlsx)
+from somatic_table import (FRAGMENT_RULE, best_support, fnum, fragments_ok, junction_support,  # noqa: E402
+                           read_consensus, read_reads, write_xlsx)
 
 README_KEY = "independent junction fragments"
-TAG = f"< {MIN_JUNCTION_FRAGMENTS} independent junction fragments on an end in every colony"
+TAG = FRAGMENT_RULE
+OLD_TAG = "independent junction fragments on an end in every colony"   # the both-ends rule before 2026-12-07
 CAPPED = re.compile(r"^tier ([BC]) -> D(?:; )?")
 FRAG_COL = "junction_fragments (best colony L/R)"
 
@@ -47,9 +48,9 @@ def fragment_reasons(loci, cons, reads_by):
         if loc not in reads_by:
             continue
         sup = junction_support(reads_by[loc], cons, loc)
-        best = max(sup.items(), key=lambda kv: (min(kv[1]), sum(kv[1])), default=None)
+        best = best_support(sup)
         txt = f"{best[0]}: L{best[1][0]}/R{best[1][1]}" if best else ""
-        if not best or min(best[1]) < MIN_JUNCTION_FRAGMENTS:
+        if not best or not fragments_ok(*best[1]):
             out[loc] = (TAG + (f" (best {txt})" if txt else " (no junction reads)"), txt)
     return out
 
@@ -138,9 +139,9 @@ def patch_xlsx(xlsx, reasons):
                                              -(fnum(r[ts], 0) if ts is not None else 0), str(r[H["locus"]])))
     if "README" in by:
         by["README"][1] = [r for r in by["README"][1] if not (r and r[0] == README_KEY)] + [[
-            README_KEY, "applied afterwards by cluster/apply_junction_fragments.py: tier D when no colony has >= "
-                        f"{MIN_JUNCTION_FRAGMENTS} independent fragments on both junction ends; fragments that share "
-                        "a molecule end are one, and a discordant pair never counts"]]
+            README_KEY, "applied afterwards by cluster/apply_junction_fragments.py: tier D when " + FRAGMENT_RULE
+                        + "; fragments that share a molecule end are one, fragments of an end must agree on 12 "
+                        "clip bases outside low complexity (a poly-A-only end is one), a discordant pair never counts"]]
     if not os.path.exists(xlsx + ".pre-junction-fragments"):
         shutil.copy2(xlsx, xlsx + ".pre-junction-fragments")
     write_xlsx(xlsx + ".tmp", [tuple(s) for s in sheets])
@@ -201,7 +202,7 @@ def main():
         con.close()
         for k, v in n.items():
             total[k] = total.get(k, 0) + v
-        print(f"{name}: {len(reasons)} of {len(loci)} calls below {MIN_JUNCTION_FRAGMENTS} independent fragments; "
+        print(f"{name}: {len(reasons)} of {len(loci)} calls fail the junction-fragment rule; "
               f"{n.get('capped', 0)} B/C -> D, {n.get('noted', 0)} tier-D notes; "
               + ("[dry run]" if a.dry_run else "now " + " ".join(f"{t}={tiers.get(t, 0)}" for t in "ABCD")))
     print(f"total over {len(docs)} documents: " + (", ".join(f"{v} {k}" for k, v in sorted(total.items())) or "nothing to change")

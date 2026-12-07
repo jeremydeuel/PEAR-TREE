@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cluster"))
-from somatic_table import junction_support  # noqa: E402
+from somatic_table import clips_agree, fragments_ok, junction_support  # noqa: E402
 from apply_junction_fragments import TAG, fragment_reasons, retier  # noqa: E402
 
 # PD40315gf 17:8252866-8252839, LEFT end: the junction read of one molecule, stored as a CLIP fragment and
@@ -69,11 +69,33 @@ class JunctionFragments(unittest.TestCase):
         r = reads(("CLIP", "f1", JUNCTION, ANCHOR), ("DISC", "f2", anchor_copy, chimera))
         self.assertEqual(junction_support(r, CONS, LOC)["c1"][0], 1)
 
-    def test_polya_clips_with_blank_mates_stay_two(self):
+    def test_polya_only_end_is_one_fragment(self):
+        # Jeremy 2026-12-07: an end that shows nothing but poly-A counts as ONE fragment, however many
+        # molecules cross it (here two: A45 and A62, 17 bp apart)
         g = "G" * 151
         r = reads(("CLIP", "a", POLYA_1, g), ("CLIP", "b", POLYA_2, g), ("CLIP", "c", POLYA_2, g))
         loc = "chr6:98497538-98497543"
-        self.assertEqual(junction_support(r, {(loc, "L"): "a" * 45 + TAIL}, loc)["c1"][0], 2)
+        self.assertEqual(junction_support(r, {(loc, "L"): "a" * 45 + TAIL}, loc)["c1"][0], 1)
+
+    def test_fragments_must_agree_on_twelve_bases(self):
+        second = ("ACGTTGCAT" + ANCHOR)[:151]                         # another molecule: both ends elsewhere
+        r = reads(("CLIP", "f1", JUNCTION, ANCHOR), ("CLIP", "f2", JUNCTION[9:] + "TCTCCTGCC", second))
+        self.assertEqual(junction_support(r, CONS, LOC)["c1"][0], 2)
+        # two mismatches and a 1-bp shorter poly-less clip still agree; a clip of other sequence does not
+        self.assertTrue(clips_agree("GATTACAGCTTGACCGTTAGC", "GATTACAGGTTGACCCTTAGC"))
+        self.assertTrue(clips_agree("GATTACAGCTTGACCGTTAGC", "GATACAGCTTGACCGATAGC"))
+        self.assertFalse(clips_agree("GATTACAGCTTGACCGTTAGC", "CTGAATGCCAGTTAGGACTTA"))
+        self.assertFalse(clips_agree("GATTACAGCTT", "GATTACAGCTT"))                       # < 12 bases
+        self.assertFalse(clips_agree("A" * 30, "A" * 30))                                # poly-A is no agreement
+        # the tail may differ in length (stutter) when real sequence follows it
+        self.assertTrue(clips_agree("A" * 20 + "GATTACAGCTTGACCGTTAGC", "A" * 26 + "GATTACAGCTTGACCGTTAGC"))
+        other = JUNCTION[:87].replace("G", "T")[::-1] + JUNCTION[87:]   # same flank, another clip
+        r = reads(("CLIP", "f1", JUNCTION, ANCHOR), ("CLIP", "f2", other[9:] + "TCTCCTGCC", second))
+        self.assertEqual(junction_support(r, CONS, LOC)["c1"][0], 1)
+
+    def test_two_plus_one(self):
+        self.assertTrue(fragments_ok(2, 1) and fragments_ok(1, 3))
+        self.assertFalse(fragments_ok(1, 1) or fragments_ok(4, 0))
 
     def test_failed_mate_is_unknown_not_a_second_molecule(self):
         # PD41048b_lo0090 chr8:144027970-144027956 LEFT: byte-identical junction reads; read 2 of one copy
@@ -88,9 +110,10 @@ class JunctionFragments(unittest.TestCase):
         cons = {(loc, "L"): junction[:23].lower() + junction[23:]}
         r = reads(("CLIP", "f1", junction, mate), ("CLIP", "f2", junction, junk))
         self.assertEqual(junction_support(r, cons, loc)["c1"][0], 1)
-        other = junction[:23] + junction[30:] + "ACGTTGC"            # a junction read starting 7 bp further in
-        r = reads(("CLIP", "f1", junction, mate), ("CLIP", "f2", other, junk))
-        self.assertEqual(junction_support(r, cons, loc)["c1"][0], 2)
+        # a second molecule starting 7 bp further in is a second molecule, but its 16-bp clip is poly-T
+        # plus 6 bases: no 12 informative bases to agree on, so the end still counts one fragment
+        r = reads(("CLIP", "f1", junction, mate), ("CLIP", "f2", junction[7:] + "ACGTTGC", junk))
+        self.assertEqual(junction_support(r, cons, loc)["c1"][0], 1)
 
     def test_mate_with_stutter_indel_is_the_same_mate(self):
         # PD41048b_lo0169 chr1:12648128-12648160 LEFT: read 2 of the two copies differs by an 8-bp (TTCC)n

@@ -55,6 +55,9 @@ pub struct Breakpoint {
     /// mate pass decides whether a discordant pair agrees on its insert (see `AgreePending`).
     /// Always None after `Discovery::resolve_disc_agree` and when the key is off.
     pub agree: Option<Box<AgreePending>>,
+    /// `partner_min_fragments`: a junction below the fragment floor, kept only as the partner
+    /// end of a junction that passes it (see `Discovery::partner_pairs`).
+    pub weak: bool,
 }
 
 impl Breakpoint {
@@ -96,6 +99,7 @@ impl Breakpoint {
             own: (-1, -1),
             n_frags_span_polya: 0,
             agree: None,
+            weak: false,
         }
     }
 }
@@ -215,6 +219,10 @@ pub fn low_complexity_mask(s: &[u8]) -> Vec<bool> {
 }
 
 /// bases of `s` outside low-complexity sequence (`low_complexity_mask`)
+/// `partner_min_fragments`: bases outside low-complexity sequence the PASSING end's clip must
+/// show (= cluster/somatic_table.py AGREE12_BP: a poly-A-only end is one fragment).
+pub const PARTNER_MIN_COMPLEX: usize = 12;
+
 pub fn complex_bp(s: &[u8]) -> usize {
     low_complexity_mask(s).iter().filter(|&&m| !m).count()
 }

@@ -71,6 +71,13 @@ dedup_coord_tolerance = 5
 # OFF since 2026-12-06 (Jeremy): a discordant pair is never a second fragment -- no read of it crosses
 # the junction. On the reviewed loci the agreeing pair let 216 FPs through for 41 TPs.
 disc_agree_second_fragment = false
+# 2 + 1 (Jeremy 2026-12-07): ONE end needs the floor of 2 independent fragments, the other end may
+# have 1. A clip cluster below the floor is kept only as the partner end of a junction that passed
+# it and whose clip shows >= 12 bases outside low complexity (a poly-A-only end counts as one
+# fragment however many reads it has); two such partner ends never pair, and one never takes a
+# poly-A-mate end or stands alone. cluster/somatic_table.py applies the same rule per colony and
+# additionally requires the fragments of the 2-fragment end to agree on 12 clip bases.
+partner_min_fragments = 1
 disc_agree_span = 500
 disc_agree_max_anchors = 16
 max_mates_per_breakpoint = 50
