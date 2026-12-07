@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Insertion review</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  #home { max-width: 980px; margin: 18px auto; padding: 0 16px; }
+  #home table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); }
+  #home th, #home td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line2); }
+  #home th { color: var(--muted); font-weight: 600; }
+  #home td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  #home .err { color: var(--bad); }
+  #home .loading { color: var(--warn); }
+  #home .ready { color: var(--ok); }
+</style>
+</head>
+<body>
+<header id="topbar"><div id="nav"><span class="brand">insertion review</span><span class="muted">patients</span></div><div id="status"></div></header>
+<main id="home">
+  <table>
+    <thead><tr><th>run</th><th>patient</th><th>assembly</th><th class="num">somatic loci</th><th>tiers</th><th class="num">reviewed</th><th>status</th><th></th></tr></thead>
+    <tbody id="rows"><tr><td colspan="8" class="muted">loading…</td></tr></tbody>
+  </table>
+  <p><button id="loadall">load all</button> · <a href="/somatic">secondary review</a> <span class="muted">— second sign-off of your first-pass TP LINE / ALU / SVA calls across every run (only TP + TP is a genuine true positive)</span></p>
+  <p class="muted">Only somatic insertions (the rows of each run's <span class="mono">&lt;P&gt;.somatic.xlsx</span>) are shown and cached; non-somatic loci are skipped.
+  A run opens on first use (or start the server with <span class="mono">--open all</span>): its cache (<span class="mono">&lt;results&gt;/.review/</span>) is built once, then reused.
+  Reviews are stored per run next to its results.</p>
+</main>
+<script type="module">
+const $rows = document.getElementById("rows");
+let want = null;   // key we are waiting to open
+const m = location.hash.match(/open=([^&]+)/);
+if (m) want = decodeURIComponent(m[1]);
+
+function cell(text, cls) { const td = document.createElement("td"); if (cls) td.className = cls; td.textContent = text ?? ""; return td; }
+
+async function open(key) {
+  want = key;
+  const r = await fetch(`/api/patients/${encodeURIComponent(key)}/open`, { method: "POST" });
+  const p = await r.json();
+  if (p.state === "ready") location.href = `/p/${encodeURIComponent(key)}/`;
+  else refresh();
+}
+
+async function refresh() {
+  let list;
+  try { list = await (await fetch("/api/patients", { cache: "no-store" })).json(); }
+  catch (e) { document.getElementById("status").textContent = `server unreachable: ${e}`; return setTimeout(refresh, 3000); }
+  $rows.replaceChildren(...list.map(p => {
+    const tr = document.createElement("tr");
+    const a = document.createElement("a");
+    a.href = `/p/${encodeURIComponent(p.key)}/`; a.textContent = p.key; a.className = "mono";
+    a.onclick = (e) => { if (p.state !== "ready") { e.preventDefault(); open(p.key); } };
+    const k = document.createElement("td"); k.append(a); tr.append(k);
+    const tiers = p.somatic ? Object.entries(p.somatic.tiers).map(([t, n]) => `${t} ${n}`).join(" · ") : "";
+    tr.append(cell(p.patient), cell(p.assembly), cell(p.n_loci?.toLocaleString(), "num"),
+              cell(tiers, "muted"), cell(p.reviewed, "num"));
+    const cache = p.cache === "ok" ? "" : p.cache === "stale" ? " · cache rebuilds on open" : " · cache built on open";
+    const st = p.state === "idle" ? (p.prepared ? "not loaded" + cache : "not prepared") : p.state === "loading" ? "loading…" : p.state;
+    tr.append(cell(p.error ? `error: ${p.error}` : st, p.error ? "err" : p.state));
+    const b = document.createElement("button"); b.textContent = p.state === "ready" ? "open" : "load";
+    b.disabled = p.state === "loading"; b.onclick = () => open(p.key);
+    const td = document.createElement("td"); td.append(b); tr.append(td);
+    return tr;
+  }));
+  const w = want && list.find(p => p.key === want);
+  if (w && w.state === "ready") { location.href = `/p/${encodeURIComponent(w.key)}/`; return; }
+  if (w && w.state === "idle") { open(w.key); return; }
+  if (list.some(p => p.state === "loading")) setTimeout(refresh, 1500);
+}
+document.getElementById("loadall").onclick = async () => {
+  const list = await (await fetch("/api/patients", { cache: "no-store" })).json();
+  for (const p of list) if (p.state === "idle" || p.state === "error")
+    await fetch(`/api/patients/${encodeURIComponent(p.key)}/open`, { method: "POST" });
+  refresh();
+};
+refresh();
+</script>
+</body>
+</html>
