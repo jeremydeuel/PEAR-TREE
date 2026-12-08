@@ -101,8 +101,8 @@ Hard rules (Jeremy, 2026-10-08) EXCLUDE a candidate (moved to the `excluded` she
                       >= 85 % one base, short interruptions allowed) whose 5' side aligns to the ALU_Y consensus
                       (>= 60 bp @ >= 75 %): read-through of a reference (or paralogous) Alu's poly-A, the clip
                       being that Alu's far side -- the RTE-clip exemption of the poly-A tract cap is NOT applied.
-                      Released when the colonies together have >= 11 independent fragments on an end
-                      (Jeremy, 2026-12-08; reviewed: 59 FP / 3 TP hit, the rescue keeps 1 TP + 2 FP; 0/220 vectors)
+                      No support-based rescue (Jeremy, 2026-12-08: the well-supported hits were FPs too;
+                      reviewed: 61 hit, 1 TP after re-review -- PD42191 9:138098950; 0/220 vectors)
   * unrelated partners annotate_v2 `partner_conflict`: both clips map UNIQUELY (one placement, MAPQ
                       >= 30, trustworthy clip, no Dfam hit) to loci that cannot be one inserted piece
                       (other contig / > 10 kb apart) -- two independent chimeras paired into a fake TSD
@@ -188,7 +188,6 @@ ALU_TAIL_SEED = 5            # ... grown from a pure run of >= this many bp near
 ALU_TAIL_TOL = 4             # ... with a breakpoint within this many bp of either tract end,
 ALU_TAIL_UP = 150            # ... and the reference this many bp 5' of the tract (in the tract's sense) ...
 ALU_TAIL_SPAN, ALU_TAIL_ID = 60, 0.75   # ... aligning over >= 60 bp at >= 75 % to the ALU_Y consensus
-ALU_TAIL_RESCUE = 11         # not excluded when the colonies together have >= this many independent fragments on an end
 
 
 # ------------------------------------------------------------------ input
@@ -1016,8 +1015,9 @@ def alu_tail(loc, genome, lib):
     A-tract, after a T-tract, reverse-complemented) is Alu body, i.e. the tract IS an Alu's poly-A (or its
     middle A-rich linker). Reads from this or a paralogous Alu run through the tract and clip into its far
     side, so the clip resembles an Alu and tract_tsd()'s RTE-clip exemption does not apply here. Reviewed
-    calls (refilter of peartree_documents_filtered, 2026-12-08): 59 FP and 3 TP hit, the rescue (ALU_TAIL_RESCUE)
-    releases 1 of the TPs (PD4781 9:16811228, 11 fragments) and 2 FPs; 0 of the 220 PD49229 vectors hit. The SINE context comes from the sequence, not RepeatMasker, so it
+    calls (refilter of peartree_documents_filtered, 2026-12-08): 61 hit, all FP on re-review but PD42191
+    9:138098950; 0 of the 220 PD49229 vectors. No fragment-count rescue: the calls it would have kept
+    (>= 11 pooled fragments on an end) were FPs on re-review (Jeremy, 2026-12-08). The SINE context comes from the sequence, not RepeatMasker, so it
     works in discovery coordinates on any assembly; old AluJ / AluS / FLAM copies align at 0.75-0.9."""
     p = parse_locus(loc)
     alu = next((s.rstrip("A") for n, s, _ in lib if n.split()[0] == "ALU_Y"), "")
@@ -1455,14 +1455,7 @@ def judge(f, ctx):
     if genome is not None and ctx.has_insertions and not k:
         at = alu_tail(loc, genome, ctx.rte_lib)
         if at:
-            # pooled over colonies: per colony a real call and the read-through band both top out at ~5
-            sup = junction_support(reads_by.get(loc, []), cons, loc).values()
-            pl, pr = sum(x[0] for x in sup), sum(x[1] for x in sup)
-            if max(pl, pr) >= ALU_TAIL_RESCUE:
-                notes.append(f"flag: {at}, not excluded: L{pl}/R{pr} independent fragments over all colonies "
-                             f"(>= {ALU_TAIL_RESCUE} on an end)")
-            else:
-                violations.append(at)
+            violations.append(at)
     pc = f.get("partner_conflict", "") or ""
     if pc and pc != "." and ecls not in RTE_CLASSES and tcall not in TPRT_CALLS:
         violations.append("unrelated partners: " + pc)
