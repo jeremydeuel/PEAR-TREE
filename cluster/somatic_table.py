@@ -97,6 +97,12 @@ Hard rules (Jeremy, 2026-10-08) EXCLUDE a candidate (moved to the `excluded` she
                       template switch / fold-back onto a nearby, usually inverted, copy -- nothing inserted
                       and no colony with >= 4 junction fragments on both ends (a real local SV)
                       (Jeremy, 2026-11-29; Pair28 16:20071770; reviewed: 139/1054 FPs, 0/923 TPs)
+  * Alu 3' end        (--genome) a breakpoint within 4 bp of an end of an A/T-rich reference tract (>= 12 bp,
+                      >= 85 % one base, short interruptions allowed) whose 5' side aligns to the ALU_Y consensus
+                      (>= 60 bp @ >= 75 %): read-through of a reference (or paralogous) Alu's poly-A, the clip
+                      being that Alu's far side -- the RTE-clip exemption of the poly-A tract cap is NOT applied.
+                      Released when the colonies together have >= 11 independent fragments on an end
+                      (Jeremy, 2026-12-08; reviewed: 59 FP / 3 TP hit, the rescue keeps 1 TP + 2 FP; 0/220 vectors)
   * unrelated partners annotate_v2 `partner_conflict`: both clips map UNIQUELY (one placement, MAPQ
                       >= 30, trustworthy clip, no Dfam hit) to loci that cannot be one inserted piece
                       (other contig / > 10 kb apart) -- two independent chimeras paired into a fake TSD
@@ -175,6 +181,14 @@ HET_EXEMPT_CLIP_BP = 50      # low-allele-fraction test: flagged, not capped, wh
 HET_EXEMPT_ALT = 5           # ... and the carriers pool >= this many alt reads
 RTE_K = 11                 # tract-rule exemption: seed k-mer for the clip vs the RTE consensus library
 RTE_CLIP_MIN, RTE_CLIP_COV, RTE_CLIP_ID = 25, 0.6, 0.85   # clip is RTE sequence: >= 25 bp, >= 60 % aligned at >= 85 %
+ALU_TAIL_MIN = 12            # Alu-tail rule: an A- (or T-) rich reference tract of at least this many bp ...
+ALU_TAIL_FRAC = 0.85         # ... at least this share one base, interruptions of <= ALU_TAIL_GAP bp allowed,
+ALU_TAIL_GAP = 2
+ALU_TAIL_SEED = 5            # ... grown from a pure run of >= this many bp near the site,
+ALU_TAIL_TOL = 4             # ... with a breakpoint within this many bp of either tract end,
+ALU_TAIL_UP = 150            # ... and the reference this many bp 5' of the tract (in the tract's sense) ...
+ALU_TAIL_SPAN, ALU_TAIL_ID = 60, 0.75   # ... aligning over >= 60 bp at >= 75 % to the ALU_Y consensus
+ALU_TAIL_RESCUE = 11         # not excluded when the colonies together have >= this many independent fragments on an end
 
 
 # ------------------------------------------------------------------ input
@@ -967,6 +981,73 @@ def tract_tsd(loc, cons, evid, genome, lib):
     return "flag", f"flag: one breakpoint on a {tract} end, no clip is RTE sequence (not capped)"
 
 
+def rich_tract(ref, lo, hi, base):
+    """(s, e) of the longest base-rich tract of ref near [lo, hi) (0-based, ref coordinates), or None: pure
+    runs of `base` >= ALU_TAIL_SEED bp within 30 bp of the site, merged with neighbouring runs across
+    interruptions of <= ALU_TAIL_GAP bp while >= ALU_TAIL_FRAC of the tract stays `base`. A reference Alu's
+    tail is rarely a clean homopolymer (A8GA12, TTTTTTGGTTTT...), which is what tract_tsd() misses."""
+    runs = [(m.start(), m.end()) for m in re.finditer(base + "+", ref)]
+    best = None
+    for i, (s, e) in enumerate(runs):
+        if e - s < ALU_TAIL_SEED or e < lo - 30 or s > hi + 30:
+            continue
+        a = b = i
+
+        def fits(na, nb):   # runs na..nb as one tract: every interruption short, base share kept
+            return (runs[na + 1][0] - runs[na][1] <= ALU_TAIL_GAP if na < a else
+                    runs[nb][0] - runs[nb - 1][1] <= ALU_TAIL_GAP) and \
+                ref.count(base, runs[na][0], runs[nb][1]) >= ALU_TAIL_FRAC * (runs[nb][1] - runs[na][0])
+        while True:
+            if b + 1 < len(runs) and fits(a, b + 1):
+                b += 1
+            elif a > 0 and fits(a - 1, b):
+                a -= 1
+            else:
+                break
+        s, e = runs[a][0], runs[b][1]
+        if best is None or e - s > best[1] - best[0]:
+            best = (s, e)
+    return best
+
+
+def alu_tail(loc, genome, lib):
+    """'' or why the call is read-through of a reference Alu's 3' end (2026-12-08): a breakpoint within
+    ALU_TAIL_TOL bp of an end of an A/T-rich tract >= ALU_TAIL_MIN bp whose 5' side (the 150 bp before an
+    A-tract, after a T-tract, reverse-complemented) is Alu body, i.e. the tract IS an Alu's poly-A (or its
+    middle A-rich linker). Reads from this or a paralogous Alu run through the tract and clip into its far
+    side, so the clip resembles an Alu and tract_tsd()'s RTE-clip exemption does not apply here. Reviewed
+    calls (refilter of peartree_documents_filtered, 2026-12-08): 59 FP and 3 TP hit, the rescue (ALU_TAIL_RESCUE)
+    releases 1 of the TPs (PD4781 9:16811228, 11 fragments) and 2 FPs; 0 of the 220 PD49229 vectors hit. The SINE context comes from the sequence, not RepeatMasker, so it
+    works in discovery coordinates on any assembly; old AluJ / AluS / FLAM copies align at 0.75-0.9."""
+    p = parse_locus(loc)
+    alu = next((s.rstrip("A") for n, s, _ in lib if n.split()[0] == "ALU_Y"), "")
+    if not p or genome is None or not alu:
+        return ""
+    c, a, b = p
+    lo, hi = min(a, b), max(a, b)
+    w = ALU_TAIL_UP + 60
+    start = max(0, lo - w)
+    ref = (genome.fetch(c, start, hi + w) or "").upper()
+    if not ref:
+        return ""
+    rlo, rhi = lo - start, hi - start
+    best = None
+    for base in "AT":
+        t = rich_tract(ref, rlo, rhi, base)
+        if t and t[1] - t[0] >= ALU_TAIL_MIN and (abs(rlo - t[0]) <= ALU_TAIL_TOL or abs(rhi - t[1]) <= ALU_TAIL_TOL):
+            if best is None or t[1] - t[0] > best[1] - best[0]:
+                best = (t[0], t[1], base)
+    if not best:
+        return ""
+    s, e, base = best
+    up = ref[max(0, s - ALU_TAIL_UP):s] if base == "A" else revcomp(ref[e:e + ALU_TAIL_UP])
+    _, span, ident = sw_local(up, alu)
+    if span < ALU_TAIL_SPAN or ident < ALU_TAIL_ID:
+        return ""
+    return (f"Alu 3' end read-through: breakpoint on the {base}-rich tract {c}:{s + start + 1}-{e + start} "
+            f"({e - s} bp) of a reference Alu ({span} bp @ {ident:.2f} to ALU_Y)")
+
+
 def clip_len(cons, evid, loc, side):
     """bp of inserted (lower-case) sequence in combine's consensus for one end, else the evidence
     table's clip_consensus"""
@@ -1371,6 +1452,17 @@ def judge(f, ctx):
                                  min(int(mf.group(1)), int(mf.group(2))) if mf else 0)
         if lr:
             violations.append(lr)
+    if genome is not None and ctx.has_insertions and not k:
+        at = alu_tail(loc, genome, ctx.rte_lib)
+        if at:
+            # pooled over colonies: per colony a real call and the read-through band both top out at ~5
+            sup = junction_support(reads_by.get(loc, []), cons, loc).values()
+            pl, pr = sum(x[0] for x in sup), sum(x[1] for x in sup)
+            if max(pl, pr) >= ALU_TAIL_RESCUE:
+                notes.append(f"flag: {at}, not excluded: L{pl}/R{pr} independent fragments over all colonies "
+                             f"(>= {ALU_TAIL_RESCUE} on an end)")
+            else:
+                violations.append(at)
     pc = f.get("partner_conflict", "") or ""
     if pc and pc != "." and ecls not in RTE_CLASSES and tcall not in TPRT_CALLS:
         violations.append("unrelated partners: " + pc)
