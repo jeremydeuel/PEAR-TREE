@@ -68,13 +68,13 @@ PD51123	multi-organ (26 sites; brain+spine+skin)	LCM WGS + bulk WGS	169 LCM + 22
 # Newick strings are IN the supplement (MOESM4, sheets fig2 + supp_fig8) and R scripts are at
 # github.com/HLee-Six/infant_Wilms. MOSTLY TUMOUR samples -- limited value as "normal organ".
 # "Sc-organoid" = single-cell-derived organoid WGS (literally single-cell-derived organ material).
-PD49348	kidney (Wilms tumour + normal)	bulk WGS + sc-organoid WGS	4 bulk + 9 sc-organoid	neonate	?	neonatal Wilms, FOXR2-mutant	LeeSix2025	?	EGAD00001009812	newick-in-supp
-PD54846	kidney (Wilms tumour)	bulk WGS + LCM WGS	4 bulk + 23 LCM	neonate	?	neonatal Wilms, FOXR2-mutant	LeeSix2025	?	EGAD00001009812	newick-in-supp
+PD49348	kidney (Wilms tumour + normal)	bulk WGS + sc-organoid WGS	4 bulk + 9 sc-organoid	neonate	?	neonatal Wilms, FOXR2-mutant	LeeSix2025	?	EGAD00001009812	YES (topology only; cluster/trees/leesix2025wilms)
+PD54846	kidney (Wilms tumour)	bulk WGS + LCM WGS	4 bulk + 23 LCM	neonate	?	neonatal Wilms, FOXR2-mutant	LeeSix2025	?	EGAD00001009812	YES (topology only; cluster/trees/leesix2025wilms)
 PD63760	kidney (Wilms tumour + normal)	bulk WGS + NanoSeq	4 bulk	4 months	?	Wilms, FOXR2-mutant	LeeSix2025	?	EGAD00001009812	NO
-PD37585	kidney (Wilms tumour + normal)	bulk WGS + sc-organoid WGS	3 bulk + 10 sc-organoid	6 months	?	Wilms, REST-mutant	LeeSix2025	?	EGAD00001009812	newick-in-supp
-PD52209	kidney (Wilms tumour)	bulk WGS + LCM WGS	2 bulk + 29 LCM	school age	?	Wilms	LeeSix2025	?	EGAD00001009812	newick-in-supp
-PD52230	kidney (Wilms tumour)	bulk WGS + LCM WGS	2 bulk + 30 LCM	school age	?	Wilms	LeeSix2025	?	EGAD00001009812	newick-in-supp
-PD26636	kidney (Wilms)	sc-organoid WGS	organoids	?	?	Wilms	LeeSix2025	?	EGAD00001009812	newick-in-supp
+PD37585	kidney (Wilms tumour + normal)	bulk WGS + sc-organoid WGS	3 bulk + 10 sc-organoid	6 months	?	Wilms, REST-mutant	LeeSix2025	?	EGAD00001009812	YES (topology only; cluster/trees/leesix2025wilms)
+PD52209	kidney (Wilms tumour)	bulk WGS + LCM WGS	2 bulk + 29 LCM	school age	?	Wilms	LeeSix2025	?	EGAD00001009812	YES (topology only; cluster/trees/leesix2025wilms)
+PD52230	kidney (Wilms tumour)	bulk WGS + LCM WGS	2 bulk + 30 LCM	school age	?	Wilms	LeeSix2025	?	EGAD00001009812	YES (topology only; cluster/trees/leesix2025wilms)
+PD26636	kidney (Wilms)	sc-organoid WGS	organoids	?	?	Wilms	LeeSix2025	?	EGAD00001009812	YES (topology only; cluster/trees/leesix2025wilms)
 #
 # ================================ EXCLUDED — DO NOT SEARCH THE FARM FOR THESE ==================
 #

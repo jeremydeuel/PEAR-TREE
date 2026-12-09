@@ -793,10 +793,17 @@ cmd_combine() {
 
     if [ "${COMBINE_IMPL:-python}" = rust ]; then
         # same config file python reads (src/config.py), dumped to JSON by $VENV's python
+        # peartree-combine refuses --threads above the CPUs this job may use; a node can hand an 8-slot
+        # job only 4 (node-10-1-4, 2026-12-06: O162 + Pair13 combine exit 1 after 1 s), so cap to nproc
+        local ci_threads="$CI_CORES" ncpu; ncpu="$(nproc 2>/dev/null || echo "$CI_CORES")"
+        if [ "$ncpu" -lt "$ci_threads" ]; then
+            log "combine_insertions: only $ncpu CPUs usable on $(hostname), not the $CI_CORES requested -> --threads $ncpu"
+            ci_threads="$ncpu"
+        fi
         log "combine_insertions: rust ($COMBINE_BIN)"
         PEARTREE_PYTHON="$VENV/bin/python" "$COMBINE_BIN" --step combine_insertions \
             --config "$PT_ROOT/src/config.py" \
-            --discovery_files "${files[@]}" --out "insertions/$PATIENT_ID" --threads "$CI_CORES"
+            --discovery_files "${files[@]}" --out "insertions/$PATIENT_ID" --threads "$ci_threads"
     else
         # -u: unbuffered, so the job log shows combine's progress while it runs (it can take hours)
         "$VENV/bin/python" -u "$PT_ROOT/src/main.py" --step combine_insertions \

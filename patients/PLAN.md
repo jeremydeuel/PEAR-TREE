@@ -29,7 +29,7 @@ Status by cohort (as of 2026-07-18):
 |---|---|---|
 | **118 / 155 patients — DONE** | tree-tip → BAM, per colony (13,508/13,510 rows WGS, 0 MISSING) | `cluster/populate_colonies_tsv.sh` (commit 2f7375d) + the 10 Chapman pairs |
 | **Liver (34) + AX001/PD43976 (2)** | **donor-level inventory** — tree tips anonymised, see below | `cluster/populate_donor_level.sh` + `cluster/donor_level.manifest.tsv` |
-| tonsil/PD42775 | left blank (no tree) | — |
+| tonsil/PD42775 | tree rebuilt 2026-11-29; colonies.tsv still placeholder | — |
 
 **The two populate scripts (both header/index-only nst_links reads; WGS picked by @RG DS;
 assembly per-BAM from @SQ; `mapped` = idxstats mapped reads; `readlen`=NA in default header
@@ -55,7 +55,7 @@ population of liver/AX001 would need the raw-data holders' private manifests (Ch
 **preserves any populated `colonies.tsv` across rebuilds** (snapshots non-placeholder ones before
 the wipe and restores them). So the order is: build → populate; reruns won't clobber filled data.
 
-## Trees still missing on disk (1 patient)
+## Trees still missing on disk (0 patients)
 
 Hunted 2026-07-17/18. **12 of 13 obtained**, all tip-count-verified against donor_trees.tsv:
 - **2** from the web — PD44887, PD44890 (Robinson 2022 MUTYH colon) → `cluster/trees/robinson2022mutyh/`.
@@ -67,16 +67,14 @@ Hunted 2026-07-17/18. **12 of 13 obtained**, all tip-count-verified against dono
   → `cluster/trees/williams2022mpn/`. It was absent from the Williams reanalysis GitHub repo and
   the local all_trees set, but present in that RDS.
 
-**Only 1 remains missing — left blank for now (Jeremy, 2026-07-18):**
-
-| organ | patient | tips | status / blocker |
-|---|---|---|---|
-| tonsil | PD42775 | 9 | Machado 2022 (10.1038/s41586-022-05072-7). No phylogeny objects in `machadoheather/lymphocyte_somatic_mutation`; not in the local all_trees set, not in the MPN RDS. |
-
-It still has a folder + placeholder `colonies.tsv` + `NO_TREE_ON_DISK.txt`.
-
-**Routes for the last 1:** (a) rebuild from the paper's per-donor mutation matrix with
-`ape::write.tree` (R is available); (b) email the authors; (c) check other local trees folders.
+**None remain missing (2026-11-29).** `tonsil/PD42775` (Machado 2022, 9 tips) was REBUILT from the
+paper's public per-colony mutation calls (`data/som2_indel_SNV_allDF_v2.txt.gz` in
+`machadoheather/lymphocyte_somatic_mutation`) by maximum parsimony -> `cluster/trees/machado2022/`.
+It is our reconstruction, not an author tree (the paper published none). The same run also built
+PD42473 (TX001, 39 tips) and PD42874+PD40315 (CB001 lymphocytes+HSPC, 31 tips); both now have
+`patients/` folders (`tonsil/PD42473`, `cord_blood/PD42874`) with placeholder `colonies.tsv`, and their
+tip counts are set in `donor_table.tsv` / `donor_trees.tsv` so a rebuild keeps them. All three `colonies.tsv`
+are still placeholders (needs the farm probe).
 
 > Note: `.../HNRNPA1/spar_2ndrev/human/all_trees/` is a near-complete 117-tree collection that
 > overlaps almost entirely with what we assembled under `cluster/trees/`. Worth treating as a
