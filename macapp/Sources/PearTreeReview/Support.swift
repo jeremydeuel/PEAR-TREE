@@ -34,32 +34,55 @@ enum P {
     static let tsd = NSColor.dyn(0xffe08a, 0x6b5512)
     static let tsdFg = NSColor.dyn(0x5c4400, 0xffe9a8)
     static let del = NSColor.dyn(0xffc9c9, 0x6e2a2a)
-    static let ins = NSColor.dyn(0x8b3fc7, 0xc58af9)
-    static let bp = NSColor.dyn(0xd6336c, 0xff6b9a)
-    static let hThis = NSColor.dyn(0xd6336c, 0xff6b9a)
-    static let hOther = NSColor.dyn(0x1098ad, 0x3bc9db)
-    static let hMate = NSColor.dyn(0x7950f2, 0x9775fa)
+    // ---- the one colour scheme of the app -------------------------------------------------------------
+    // sequence / allele:  L1, Alu, SVA (mouse L1Md, B1, B2) = shades of red · retroviral LTR / ERV = teal · poly-A/T = black · reference flank = grey ·
+    //                     unmapped = purple · maps elsewhere in the genome = green (unique dark, non-unique light)
+    // reads:              supporting the expected allele = shades of blue · contradicting it = red
+    static let elL1 = NSColor.dyn(0x7d1710, 0xb5342a)
+    static let elAlu = NSColor.dyn(0xd6453a, 0xe8695d)
+    static let elSVA = NSColor.dyn(0xf0a39b, 0xf6bdb6)
+    /// mouse SINEs: B1 (7SL-derived, the Alu analogue) takes the Alu red; B2 (tRNA-derived) its own red-orange
+    static let elB1 = elAlu
+    static let elB2 = NSColor.dyn(0xe0662a, 0xf08a55)
+    /// retroviral LTR / ERV models (ltr_models.fa: HIV-1 + lentiviral vector, HERV-K, mouse IAP / ETn / MMERVK10C / MuLV)
+    static let provirus = NSColor.dyn(0x0b7285, 0x22b8cf)
+    static let polyA = NSColor.dyn(0x000000, 0xd7dce2)
+    static let flank = NSColor.dyn(0x8a939c, 0x6c757d)
+    static let unmapped = NSColor.dyn(0x8b3fc7, 0xc58af9)
+    static let genomeUnique = NSColor.dyn(0x1e8a4c, 0x3fb26b)
+    static let genomeMulti = NSColor.dyn(0x93d6ab, 0x2b6e47)
+    static let rdClip = NSColor.dyn(0x1b4fa8, 0x7fb0ff)      // junction (clip) read
+    static let rdMate = NSColor.dyn(0x4f86e0, 0x4f86e0)      // mate
+    static let rdDisc = NSColor.dyn(0x8db6f2, 0x2f5fb0)      // discordant anchor
+    static let rdPolyA = NSColor.dyn(0x0b2f6b, 0xb9d2f7)     // poly-A read
+    static let rdSpan = NSColor.dyn(0xb9d2f7, 0x23467f)
+    static let contra = NSColor.dyn(0xc53030, 0xf06363)      // read (part) that contradicts the allele
+    /// insert (clip) bases in sequence text
+    static let ins = NSColor.dyn(0xa3261b, 0xf08379)
+    static let bp = NSColor.dyn(0x30363d, 0xc9d1d9)
+    static let hThis = rdClip
+    static let hOther = rdPolyA
+    static let hMate = rdMate
     static let hCmate = NSColor.dyn(0xa0a7b0, 0x6b7380)
+    static func readColor(_ role: String) -> NSColor {
+        switch role { case "CLIP": rdClip; case "MATE": rdMate; case "DISC": rdDisc; case "POLYA": rdPolyA; case "SPAN": rdSpan
+        default: role.hasPrefix("GT_") ? rdSpan : rdMate }
+    }
     static let tx = NSColor.dyn(0x1f3b57, 0xb9cde3)
     static let txUtr = NSColor.dyn(0x557a9e, 0x6f8eac)
     /// repeat / element colour keys (--c-*)
+    /// L1 / Alu / SVA in the reds; every other repeat class in a grey (they are reference context).
     static let rc: [String: NSColor] = [
-        "L1": .dyn(0x2f6fdb, 0x5b8ff0), "LINE": .dyn(0x7fa7e8, 0x3f5f93), "Alu": .dyn(0xe0662b, 0xf07b3f),
-        "SINE": .dyn(0xf0a97f, 0x9c5a37), "SVA": .dyn(0x2a9d6a, 0x3cc08a), "ERV": .dyn(0x9d4edd, 0xb47bf0),
-        "LTR": .dyn(0xc79ae8, 0x7a5a99), "DNA": .dyn(0xb8860b, 0xd4a72c), "simple": .dyn(0x8a939c, 0x6c757d),
-        "satellite": .dyn(0x5d6b78, 0x8796a5), "other": .dyn(0xb0b7bf, 0x4b535c),
-        "polyA": .dyn(0x000000, 0xd7dce2),
-        // retroviral LTR models (ltr_models.fa): vector provirus / HERV-K, kept apart from "ERV"
-        // (genome-elsewhere placements) and "LTR" (sequence near the site)
-        "provirus": .dyn(0x0b7285, 0x22b8cf),
+        "L1": elL1, "Alu": elAlu, "SVA": elSVA, "B1": elB1, "B2": elB2, "provirus": provirus,
+        "LINE": .dyn(0x5f666d, 0x9aa2ab), "SINE": .dyn(0x858c93, 0x7b838c), "ERV": .dyn(0x474d53, 0xb4bbc3),
+        "LTR": .dyn(0x9da3a9, 0x646c75), "DNA": .dyn(0x747b82, 0x8b939c), "simple": .dyn(0xb7bcc1, 0x545c65),
+        "satellite": .dyn(0x33383d, 0xc9d0d7), "other": .dyn(0xcdd1d5, 0x444b53),
+        "polyA": polyA,
     ]
     static func repeatColor(_ key: String) -> NSColor { rc[key] ?? rc["other"]! }
     /// util.js elementKey colour (L1 / Alu / SVA / ERV / other)
     static func elementColor(_ name: String?) -> NSColor { repeatColor(ReviewLogic.elementKey(name)) }
     /// reconstruct.js BASECOL
-    static let base: [Character: NSColor] = ["A": NSColor(hex: 0x2f9e44), "C": NSColor(hex: 0x1c7ed6),
-                                             "G": NSColor(hex: 0xe8890c), "T": NSColor(hex: 0xe03131),
-                                             "N": NSColor(hex: 0x868e96)]
 }
 
 extension Color {

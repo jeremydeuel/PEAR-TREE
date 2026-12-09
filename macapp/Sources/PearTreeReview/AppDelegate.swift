@@ -187,9 +187,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Paste", #selector(NSText.paste(_:)), "v"), item("Select All", #selector(NSText.selectAll(_:)), "a"),
         ])
         _ = sub("View", [
-            item("Locus", #selector(DocWindowController.setModeLocus(_:)), "1"),
-            item("Reconstruct", #selector(DocWindowController.setModeReconstruct(_:)), "2"),
-            item("Tree", #selector(DocWindowController.setModeTree(_:)), "3"),
+            item("Go to Reconstruction", #selector(DocWindowController.setModeReconstruct(_:)), "1"),
+            item("Go to Site and Clips", #selector(DocWindowController.setModeLocus(_:)), "2"),
+            item("Go to Tree", #selector(DocWindowController.setModeTree(_:)), "3"),
             .separator(),
             item("Next Locus", #selector(DocWindowController.nextLocus(_:)), "]"),
             item("Previous Locus", #selector(DocWindowController.prevLocus(_:)), "["),

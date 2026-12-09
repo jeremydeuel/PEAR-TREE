@@ -6,6 +6,7 @@
     <key>CFBundleDisplayName</key><string>PEAR-TREE Review</string>
     <key>CFBundleIdentifier</key><string>ch.deuel.peartree.review</string>
     <key>CFBundleExecutable</key><string>PearTreeReview</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
@@ -18,6 +19,7 @@
         <dict>
             <key>CFBundleTypeName</key><string>PEAR-TREE Review Document</string>
             <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>CFBundleTypeIconFile</key><string>DocIcon</string>
             <key>LSHandlerRank</key><string>Owner</string>
             <key>NSDocumentClass</key><string>PearTreeReview.TreeDocument</string>
             <key>LSItemContentTypes</key><array><string>ch.deuel.peartree.review-document</string></array>
@@ -28,6 +30,7 @@
         <dict>
             <key>UTTypeIdentifier</key><string>ch.deuel.peartree.review-document</string>
             <key>UTTypeDescription</key><string>PEAR-TREE Review Document</string>
+            <key>UTTypeIconFile</key><string>DocIcon</string>
             <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.database</string></array>
             <key>UTTypeTagSpecification</key>
             <dict><key>public.filename-extension</key><array><string>peartree</string></array></dict>

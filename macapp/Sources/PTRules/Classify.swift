@@ -17,6 +17,8 @@ public func elementClass(_ conclusion: String) -> String {
     if h.hasPrefix("proviral LTR") { return "PROVIRUS_LTR" }
     // the app's own HML-2 call (no pipeline counterpart); kept apart from the vector PROVIRUS_LTR
     if h.hasPrefix("HERV-K (HML-2) LTR") { return "HERVK_LTR" }
+    // and the app's own mouse-ERV call (IAP / ETn-MusD / MMERVK10C / MuLV)
+    if h.hasPrefix("mouse ERV LTR") { return "ERV_LTR" }
     if h.hasPrefix("SV_DELETION") { return "SV_DELETION" }
     if h.hasPrefix("SV_INVERSION") { return "SV_INVERSION" }
     if h.hasPrefix("SV_TRANSLOCATION") { return "SV_TRANSLOCATION" }

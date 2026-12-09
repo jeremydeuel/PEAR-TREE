@@ -82,7 +82,8 @@ final class GoldParityTests: XCTestCase {
             // list rows (default order) == gold loci.json
             let mine = g.store.summaries().map { s -> LocusSummary in var s = s; s.ord = nil; return s }
             XCTAssertEqual(mine.count, g.list.count, p)
-            for (a, b) in zip(mine, g.list) { XCTAssertEqual(a, b, "\(p) \(b.id)") }
+            // (the gold is the web app, which still asks for a second sign-off; this app no longer does)
+            for (a, b) in zip(mine, g.list) { var b = b; if b.review?.secondRequired != nil { b.review?.secondRequired = false }; XCTAssertEqual(a, b, "\(p) \(b.id)") }
             // meta
             var m = g.store.runMeta()
             m.key = g.meta.key
@@ -90,7 +91,11 @@ final class GoldParityTests: XCTestCase {
             // reviews.tsv
             let gold = try String(contentsOf: fixturesDir.appendingPathComponent("gold/\(p)/reviews.tsv"), encoding: .utf8)
             let tsv = g.store.exportReviewsTSV()
-            let gl = gold.split(separator: "\n", omittingEmptySubsequences: false)
+            let gl = gold.split(separator: "\n", omittingEmptySubsequences: false).enumerated().map { i, l -> Substring in
+                var f = l.split(separator: "\t", omittingEmptySubsequences: false)
+                if i > 0, f.count > 4 { f[4] = "" }                       // second_required: never, here
+                return Substring(f.joined(separator: "\t"))
+            }
             let ml = tsv.split(separator: "\n", omittingEmptySubsequences: false)
             XCTAssertEqual(ml.count, gl.count, p)
             for (a, b) in zip(ml, gl) where a != b { XCTFail("\(p) reviews.tsv\n swift: \(a)\n gold:  \(b)"); break }
@@ -99,6 +104,7 @@ final class GoldParityTests: XCTestCase {
                 let nb = g.store.neighbours(of: id)
                 XCTAssertEqual(nb.prev, d.prevId, id); XCTAssertEqual(nb.next, d.nextId, id)
                 XCTAssertEqual(nb.index, d.index, id); XCTAssertEqual(nb.total, d.total, id)
+                var d = d; if d.review?.secondRequired != nil { d.review?.secondRequired = false }
                 XCTAssertEqual(g.store.review(id) ?? .unreviewed, d.review, id)
                 XCTAssertEqual(g.store.annotation(id), d.annotationOverride, id)
                 var disp = try XCTUnwrap(try g.store.displayDetail(id))
@@ -179,29 +185,25 @@ final class ReviewSemanticsTests: XCTestCase {
         try? FileManager.default.removeItem(at: dir)
     }
 
-    func testSetReviewWithdrawsSecond() throws {
+    /// No second sign-off any more: a TP is final at once. A second review recorded earlier still counts when
+    /// it rejected the call, and goes when the verdict is set again with `clearSecond`.
+    func testNoSecondSignOff() throws {
         let id = "chr1:100-115"
         XCTAssertNil(store.review(id))
         try store.setReview(id, verdict: "TP", note: "first")
         var r = try XCTUnwrap(store.review(id))
-        XCTAssertEqual(r.final, "pending"); XCTAssertEqual(r.secondRequired, true)
+        XCTAssertEqual(r.final, "TP"); XCTAssertEqual(r.secondRequired, false)
         XCTAssertNotNil(r.updated?.range(of: #"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$"#, options: .regularExpression))
-        try store.setReview2(id, verdict: "TP", note: "second")
+        try store.setReview2(id, verdict: "FP", note: "second")              // a legacy rejection
         r = try XCTUnwrap(store.review(id))
-        XCTAssertEqual(r.final, "TP"); XCTAssertEqual(r.note2, "second"); XCTAssertNotNil(r.updated2)
-        try store.setReview(id, verdict: "TP", note: "edited note")          // same verdict: second stays
+        XCTAssertEqual(r.final, "FP"); XCTAssertEqual(r.note2, "second"); XCTAssertNotNil(r.updated2)
+        try store.setReview(id, verdict: "TP", note: "again", clearSecond: true)
         r = try XCTUnwrap(store.review(id))
-        XCTAssertEqual(r.verdict2, "TP"); XCTAssertEqual(r.note, "edited note")
-        try store.setReview(id, verdict: "FP", note: "")                    // changed: withdrawn, note2 kept
-        r = try XCTUnwrap(store.review(id))
-        XCTAssertEqual(r.verdict2, ""); XCTAssertNil(r.updated2); XCTAssertEqual(r.note2, "second")
-        XCTAssertEqual(r.final, "FP"); XCTAssertEqual(r.secondRequired, false)
+        XCTAssertEqual(r.verdict2, ""); XCTAssertNil(r.updated2); XCTAssertEqual(r.final, "TP")
+        try store.setReview(id, verdict: "FP", note: "")
+        XCTAssertEqual(store.review(id)?.final, "FP")
         XCTAssertThrowsError(try store.setReview2(id, verdict: "TP", note: ""))
         XCTAssertThrowsError(try store.setReview(id, verdict: "maybe", note: ""))
-        // non-RTE class: no second sign-off
-        try store.setReview("chr2:200-210", verdict: "TP", note: "")
-        XCTAssertEqual(store.review("chr2:200-210")?.final, "TP")
-        XCTAssertThrowsError(try store.setReview2("chr2:200-210", verdict: "TP", note: ""))
     }
 
     func testAnnotationOverrideAndStaleCheck() throws {
@@ -219,10 +221,10 @@ final class ReviewSemanticsTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.005)
         let b = try store.setAnnotation(id, class: "ALU", note: "", expected: .expect(a.updated))
         XCTAssertEqual(b.class, "ALU")
-        // reviewer class ALU makes a first TP need a second sign-off
+        // reviewer class ALU: a TP is final without a second sign-off
         try store.setReview(id, verdict: "TP", note: "")
-        XCTAssertEqual(store.review(id)?.final, "pending")
-        XCTAssertEqual(store.summaries(filter: LocusFilter(finalVerdicts: ["pending"])).map(\.id), [id])
+        XCTAssertEqual(store.review(id)?.final, "TP")
+        XCTAssertEqual(store.summaries(filter: LocusFilter(finalVerdicts: ["pending"])).map(\.id), [])
         XCTAssertThrowsError(try store.setAnnotation(id, class: String(repeating: "x", count: 101), note: ""))
         // clear
         let c = try store.setAnnotation(id, class: "", note: "")
@@ -314,7 +316,7 @@ final class ReviewSemanticsTests: XCTestCase {
         XCTAssertEqual(try store.importLegacyReviews(from: old), 1)
         let r = try XCTUnwrap(store.review("chr1:100-115"))
         XCTAssertEqual(r.verdict, "TP"); XCTAssertEqual(r.verdict2, ""); XCTAssertEqual(r.updated, "2026-01-01 00:00:00")
-        XCTAssertEqual(r.final, "pending")
+        XCTAssertEqual(r.final, "TP")
         try store.setReview("chr1:100-115", verdict: "FP", note: "new")
         XCTAssertEqual(try store.importLegacyReviews(from: old, overwrite: false), 0)
         XCTAssertEqual(store.review("chr1:100-115")?.verdict, "FP")

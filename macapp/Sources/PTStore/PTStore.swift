@@ -482,6 +482,14 @@ public final class DocumentStore: @unchecked Sendable {
     }
 
     /// All locus ids (including gap-filtered ones), xlsx order.
+    /// Balanced SVs whose two breakpoints are both loci of this document, in the same tips (PTModels.BalancedSV).
+    public func balancedSVPairs() -> [BalancedSVPair] {
+        BalancedSV.pairs(locusRows().map {
+            BalancedSVLocus(id: $0.id, contig: $0.contig, start: $0.start, end: $0.end, carriers: $0.carriers,
+                            conclusion: $0.conclusion, reConclusion: $0.reConclusion)
+        })
+    }
+
     public func locusIDs() -> [String] {
         sync {
             var out: [String] = []
@@ -717,9 +725,11 @@ public final class DocumentStore: @unchecked Sendable {
     /// Dataset.set_review: first-pass verdict ("TP" / "FP" / "unsure" / ""), updated = datetime('now').
     /// CHANGING the verdict withdraws a second sign-off (verdict2 -> '', updated2 -> NULL; note2 stays);
     /// re-saving the same verdict (a note edit) leaves it alone. Never touches ann_*.
-    public func setReview(_ id: String, verdict: String, note: String) throws {
+    /// `clearSecond`: also drop a second sign-off recorded earlier (a verdict set now is final by itself).
+    public func setReview(_ id: String, verdict: String, note: String, clearSecond: Bool = false) throws {
         guard ReviewLogic.verdicts.contains(verdict) else { throw PTError("bad verdict '\(verdict)'") }
         try immediate { db in
+            if clearSecond { try db.run("UPDATE reviews SET verdict2='', updated2=NULL WHERE locus=?", [id]) }
             try db.run("""
                 INSERT INTO reviews(locus, verdict, note, updated) VALUES (?,?,?,datetime('now'))
                 ON CONFLICT(locus) DO UPDATE SET
@@ -735,8 +745,8 @@ public final class DocumentStore: @unchecked Sendable {
     public func setReview2(_ id: String, verdict: String, note: String) throws {
         guard ReviewLogic.verdicts.contains(verdict) else { throw PTError("bad verdict '\(verdict)'") }
         try immediate { db in
-            guard let cur = review(id), cur.secondRequired == true else {
-                throw PTError("a second sign-off needs a first-pass TP on a LINE / ALU / SVA call")
+            guard let cur = review(id), cur.verdict == "TP" else {
+                throw PTError("a second sign-off needs a first-pass TP")
             }
             try db.run("UPDATE reviews SET verdict2=?, note2=?, updated2=datetime('now') WHERE locus=? AND verdict='TP'",
                        [verdict, note, id])

@@ -84,25 +84,20 @@ struct VerdictPill: View {
 }
 
 func verdictInfo(_ rv: Review) -> (text: String, bg: NSColor, fg: NSColor, dashed: NSColor?, tip: String) {
-    let sr = rv.secondRequired ?? false
-    let f = sr ? (rv.final ?? "pending") : rv.verdict
+    let f = (rv.final ?? "").isEmpty ? rv.verdict : rv.final!
     let text: String
     let tip: String
-    if !sr {
+    if f == rv.verdict {
         text = rv.verdict; tip = rv.note
-    } else {
-        text = ["TP": "TP ✓✓", "pending": "TP · 2nd?", "FP": "TP → FP", "unsure": "TP → unsure"][f] ?? f
-        let what = ["TP": "genuine TP: first review TP, second sign-off TP",
-                    "pending": "first review TP — awaiting the second sign-off",
-                    "FP": "first review TP, REJECTED (FP) at the second review",
-                    "unsure": "first review TP, unsure at the second review"][f] ?? ""
-        tip = [what, rv.note, (rv.note2 ?? "").isEmpty ? "" : "2nd: " + (rv.note2 ?? "")].filter { !$0.isEmpty }.joined(separator: "\n")
+    } else {     // a second review recorded before the second sign-off was removed
+        text = "\(rv.verdict) → \(f)"
+        tip = ["first review \(rv.verdict), \(f) at an earlier second review", rv.note,
+               (rv.note2 ?? "").isEmpty ? "" : "2nd: " + (rv.note2 ?? "")].filter { !$0.isEmpty }.joined(separator: "\n")
     }
     switch f {
     case "TP": return (text, P.ok, .white, nil, tip)
     case "FP": return (text, P.bad, .white, nil, tip)
     case "unsure": return (text, P.warn, .white, nil, tip)
-    case "pending": return (text, .clear, P.ok, P.ok, tip)
     default: return (text, P.line2, P.fg, nil, tip)
     }
 }
@@ -356,8 +351,10 @@ struct MapCell: View {
     var body: some View {
         if let m {
             HStack(spacing: 4) {
-                let c: NSColor = m.status == "unique" ? P.ok : (m.status == "multi" || m.status == "partial") ? P.warn : P.line2
-                Pill(text: m.status + (m.status == "multi" && m.nEqual > 1 ? " ×\(m.nEqual >= 20 ? "20+" : String(m.nEqual))" : ""), bg: c)
+                let c: NSColor = m.status == "unique" ? P.genomeUnique : (m.status == "multi" || m.status == "partial") ? P.genomeMulti
+                    : m.status == "unmapped" ? P.unmapped : P.line2
+                Pill(text: m.status + (m.status == "multi" && m.nEqual > 1 ? " ×\(m.nEqual >= 20 ? "20+" : String(m.nEqual))" : ""), bg: c,
+                     fg: c == P.genomeMulti || c == P.line2 ? P.fg : .white)
                 if let ct = m.contig, m.status != "multi" {
                     Text("\(F.span(ct, m.start, m.end)) \(F.strand(m.strand))").font(.system(size: 11, design: .monospaced))
                     Text(siteText(m)).font(.system(size: 11)).foregroundStyle(m.atSite == true ? Color.secondary : Color(P.bad))

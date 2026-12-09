@@ -37,6 +37,44 @@ struct GoldCase: Decodable {
     var reads: [[String]]?
 }
 
+/// The app's OWN insertion rules, which the pinned Python has no counterpart for: branch line ->
+/// (conclusion prefix, class). Where one of these fires, the gold's conclusion / class is the Python's
+/// answer for an insert IT could not identify, so byte equality is impossible by construction. Such a
+/// case is accepted only when the departure has exactly this shape (see `appOnlyRuleAccepted`):
+/// the app's conclusion and class are the rule's own, and the Python had identified nothing
+/// (`elementClass` artefact / unknown) and took its own fall-through branch.
+let APP_ONLY_RULES: [Int: (prefix: String, cls: String)] = [
+    1684: ("HERV-K (HML-2) LTR", "HERVK_LTR"),      // hervkConclusion()
+    1685: ("mouse ERV LTR", "ERV_LTR"),             // mouseErvConclusion()
+]
+/// the Python's own fall-through (`conclusionNoSite` end): the branch an app-only rule may replace
+let PY_FALLTHROUGH_LINE = 1707
+
+/// Cases accepted as app-only-rule departures, for the replay to report (the suites run serially).
+var appOnlyAccepted: [String] = []
+
+/// True when this case is an accepted app-only-rule departure (and nothing is appended to `bad`).
+/// False when the app took a Python branch, OR when it took an app-only branch that does not have the
+/// documented shape — in which case the reason is appended and the caller still compares normally.
+func appOnlyRuleAccepted(_ r: Classification, _ e: JSONValue, _ bad: inout [String]) -> Bool {
+    guard let line = r.noSiteBranchLine, let rule = APP_ONLY_RULES[line] else { return false }
+    let wantLine: Int? = { if case .number(let n)? = e["noSiteBranchLine"] { return Int(n) }; return nil }()
+    let wantElementClass: String? = { if case .string(let s)? = e["elementClass"] { return s }; return nil }()
+    var why: [String] = []
+    if !r.coreConclusion.hasPrefix(rule.prefix) { why.append("conclusion is not a \(rule.prefix) call") }
+    if r.elementClass != rule.cls { why.append("elementClass \(r.elementClass), expected \(rule.cls)") }
+    if r.cls != rule.cls { why.append("cls \(r.cls), expected \(rule.cls)") }
+    if wantLine != PY_FALLTHROUGH_LINE {
+        why.append("the Python took branch \(wantLine.map(String.init) ?? "nil"), not its fall-through \(PY_FALLTHROUGH_LINE)")
+    }
+    if !["artefact", "unknown"].contains(wantElementClass ?? "") {
+        why.append("the Python identified the insert as \(wantElementClass ?? "nil")")
+    }
+    if why.isEmpty { return true }
+    bad.append("app-only rule at line \(line) may not replace this call: \(why.joined(separator: "; "))")
+    return false
+}
+
 /// Replays one gold case; returns mismatch descriptions (empty = parity).
 func checkGold(_ c: GoldCase) -> [String] {
     var bad: [String] = []
@@ -58,13 +96,19 @@ func checkGold(_ c: GoldCase) -> [String] {
         let ev = c.evidence!
         let e = c.expect
         let r = classify(ev, config: cfg)
-        eq("conclusion", r.coreConclusion, e["conclusion"])
-        eq("elementClass", r.elementClass, e["elementClass"])
+        // an app-only rule (HERV-K / mouse ERV) fired where the Python identified nothing: the five
+        // call fields legitimately differ, and are checked for that shape instead of for equality
+        let appOnly = appOnlyRuleAccepted(r, e, &bad)
+        if appOnly { appOnlyAccepted.append("\(c.id) -> \(r.cls): \(r.coreConclusion)") }
+        if !appOnly {
+            eq("conclusion", r.coreConclusion, e["conclusion"])
+            eq("elementClass", r.elementClass, e["elementClass"])
+        }
         eq("gtCore", r.gtCore, e["gtCore"])
         eqB("hasLeftPolyA", r.hasLeftPolyA, e["hasLeftPolyA"])
         eqB("hasRightPolyA", r.hasRightPolyA, e["hasRightPolyA"])
         eq("partnerConflict", r.partnerConflict, e["partnerConflict"])
-        eqI("noSiteBranchLine", r.noSiteBranchLine, e["noSiteBranchLine"])
+        if !appOnly { eqI("noSiteBranchLine", r.noSiteBranchLine, e["noSiteBranchLine"]) }
         eqI("elementBranchLine", r.elementBranchLine, e["elementBranchLine"])
         let ins = InsertionRules(ev, cfg)
         eq("breakpointSv", ins.breakpointSvSubtype(), e["breakpointSv"])
@@ -86,7 +130,7 @@ func checkGold(_ c: GoldCase) -> [String] {
         for w in ev.discoveryGenome?.windows ?? [] where !rq.contains(RefQuery(contig: w.contig, start: w.start, end: w.end)) {
             bad.append("\(c.id) refQueries() misses \(w.contig):\(w.start)-\(w.end)")
         }
-        if e["cls"] != nil {
+        if e["cls"] != nil, !appOnly {
             eq("cls", r.cls, e["cls"])
             eq("locusConclusion", r.conclusion, e["locusConclusion"])
         }
@@ -135,6 +179,7 @@ final class GoldParityTests: XCTestCase {
 
     func replay(_ url: URL, file: StaticString = #filePath, line: UInt = #line) throws -> (Int, [String]) {
         let t0 = Date()
+        appOnlyAccepted = []
         let cases = try JSONDecoder().decode([GoldCase].self, from: Data(contentsOf: url))
         let t1 = Date()
         var bad: [String] = []
@@ -152,6 +197,11 @@ final class GoldParityTests: XCTestCase {
               + "decode \(String(format: "%.1f", t1.timeIntervalSince(t0))) s, classify \(ins.count) loci in \(String(format: "%.2f", dt)) s "
               + "(\(String(format: "%.0f", ins.isEmpty ? 0 : dt / Double(ins.count) * 1e6)) us/locus)")
         for b in bad.prefix(15) { print("  MISMATCH \(b)") }
+        // the app's own rules firing where the Python identified nothing: a departure, not a mismatch
+        if !appOnlyAccepted.isEmpty {
+            print("  \(appOnlyAccepted.count) app-only-rule departures accepted (see APP_ONLY_RULES):")
+            for a in appOnlyAccepted.prefix(10) { print("    \(a)") }
+        }
         XCTAssertEqual(bad.count, 0, "\(bad.count) mismatches in \(url.lastPathComponent); first: \(bad.first ?? "")", file: file, line: line)
         return (cases.count, bad)
     }

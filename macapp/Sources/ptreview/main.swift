@@ -3,12 +3,14 @@
 //   ptreview import <runDir|U.review.zip> <out.peartree> [--no-genome-map] [--threads N] [--rte-library DIR] [--no-legacy-reviews]
 //   ptreview info <doc>
 //   ptreview dump locus|reconstruct|tree|loci|evidence <doc> [id]   (no id: all loci) [--verdicts TP,pending,unsure,FP] [--pretty]
+//   ptreview dump svpairs <doc>     balanced SVs whose two breakpoints are both loci in the same tips (TSV)
 //   ptreview reclassify <doc> [--force]
 //   ptreview ltr-scan <doc> [--rte-library DIR]
 //   ptreview export-reviews <doc>
 import Foundation
 import PTBase
 import PTModels
+import PTAlign
 import PTStore
 import PTLocus
 import PTRules
@@ -27,6 +29,7 @@ usage:
   ptreview attach-tree <doc> <tree> | detach-tree <doc>
   ptreview info <doc>
   ptreview dump locus|reconstruct|tree|loci|evidence <doc> [id]   (no id: all loci) [--verdicts TP,pending,unsure,FP] [--pretty]
+  ptreview dump svpairs <doc>
   ptreview reclassify <doc> [--force]
   ptreview ltr-scan <doc> [--rte-library DIR]   (retroviral LTR models over the stored insert contigs)
   ptreview export-reviews <doc>
@@ -165,7 +168,11 @@ case "ltr-scan":
     let scanLib = option("--rte-library").map { URL(fileURLWithPath: $0) } ?? defaultRteLibrary()
     guard args.count == 1 else { fail("ltr-scan needs <doc>\n\(usage)") }
     let scanner: LtrScanner
-    do { scanner = try LtrScanner(libDir: scanLib) } catch { fail("\(error)") }
+    do {
+        let s = openDoc(args[0])
+        let sp = RteSpecies.of(assembly: s.meta("assembly") ?? "") ?? .human
+        scanner = try LtrScanner(libDir: scanLib, species: sp)
+    } catch { fail("\(error)") }
     if scanner.isEmpty { fail("no ltr_models.fa in \(scanLib.path)") }
     do {
         let s = openDoc(args[0])
@@ -229,6 +236,11 @@ case "dump":
         }
         struct Loci: Encodable { var total: Int; var rows: [LocusSummary] }
         emit(Loci(total: rows.count, rows: rows))
+    case "svpairs":   // balanced SVs proven by both breakpoints: kind, name, the two loci, span, tips (TSV)
+        for p in s.balancedSVPairs() {
+            print([p.kind.rawValue, p.name, p.a.id, p.b.id, p.span.map(String.init) ?? "", String(p.sharedCarriers.count),
+                   (p.onlyA + p.onlyB).isEmpty ? "" : "not at both: " + (p.onlyA + p.onlyB).joined(separator: ",")].joined(separator: "\t"))
+        }
     case "evidence":
         struct Out: Encodable {
             var id: String; var pipeline_class: String?; var pipeline_conclusion: String?

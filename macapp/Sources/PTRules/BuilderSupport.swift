@@ -34,7 +34,7 @@ extension RuleEvidence {
         func add(_ q: RefQuery) { if seen.insert(q).inserted { out.append(q) } }
         let r = InsertionRules(self, config)
         guard let (contig, s, e) = r.parseLocus() else { return [] }
-        if e < s { add(RefQuery(contig: contig, start: e, end: s)) }
+        if e < s && hs1Site == nil { add(RefQuery(contig: contig, start: e, end: s)) }
         let pad = config.svBalWindow
         var anchors: [(String, Int, String)] = []
         for m in leftMaps + rightMaps + gtLeftMaps + gtRightMaps {
@@ -42,7 +42,7 @@ extension RuleEvidence {
         }
         for m in leftLocalMaps + rightLocalMaps { if let q = m.mapq, q >= config.svBalMinMapq { anchors.append((m.contig, m.pos, m.strand)) } }
         for (c, p, st) in anchors {
-            guard let l = r.liftPartner(c, p, st) else { continue }
+            guard let l = r.balancedPartner(c, p, st) else { continue }
             add(RefQuery(contig: l.0, start: max(0, l.1 - pad), end: l.1 + pad))
         }
         return out

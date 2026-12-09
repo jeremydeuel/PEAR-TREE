@@ -226,3 +226,16 @@ identity ≥0.98 to the L1HS consensus; tier B: 0.95–0.98 with ≥2 independen
 and procedure: `docs/transduction_sources.html`, rendered from this directory by
 `tools/rte_library/make_doc.py`). Re-running `build.py` regenerates the library
 from scratch and therefore drops appended sources — re-apply them or add them to a seed list.
+
+## Retrovirus / ERV models (review app only; not part of the L1/Alu/SVA element choice)
+* `ltr_models.fa` — `LTR_HIV1` (complete HIV-1 LTR, HXB2 K03455.1 1-634), `LTR_LENTI_SIN` (the
+  self-inactivating vector LTR, i.e. only the U3 ends of that one), `LTR5_HS`/`LTR5A`/`LTR5B`
+  (HERV-K HML-2). Built / checked by `tools/rte_library/build_ltr_models.py`.
+* `ltr_models_mouse.fa` — the active, insertionally polymorphic mouse ERVs: IAP
+  (`IAPLTR1_Mm`, `IAPLTR1a_Mm`, `IAPLTR2_Mm`, `IAPEz_int`), ETn/MusD (`RLTRETN_Mm`, `ETnERV`,
+  `ETnERV2`, `ETnERV3`), MMERVK10C (`RLTR10C`, `MMERVK10C`) and MuLV (`RLTR4_Mm`, `MuLV_int`).
+* `mouse_consensus.fa` — the mouse TPRT elements: `L1MdTf_I`, `L1MdTf_II`, `L1MdA_I`, `L1MdGf_I`
+  (full length, stitched from Dfam's 5end+orf2+3end at their exact overlaps), `B1_Mus1`, `B1_Mus2`
+  (7SL-derived SINEs) and `B2_Mm1a`, `B2_Mm1t`, `B2_Mm2` (tRNA-derived SINEs).
+  Both mouse files: `tools/rte_library/build_mouse_models.py` (Dfam consensi, CC0; `--check` verifies
+  the committed files). Each record's description carries `species=` and `family=`.

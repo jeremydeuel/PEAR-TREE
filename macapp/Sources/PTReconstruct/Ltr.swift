@@ -26,16 +26,25 @@ struct LtrEntry {
 }
 
 func ltrLabel(family: String, name: String) -> String {
+    let internalPart = name.lowercased().hasSuffix("_int") || !name.uppercased().hasPrefix("LTR")
+        && ["ETNERV", "MMERVK10C"].contains(where: { name.uppercased().hasPrefix($0) })
     switch family {
     case "lentivirus": return name.uppercased().contains("SIN") ? "lentiviral vector LTR (self-inactivating)"
                                                                 : "lentiviral vector LTR"
+    case "HIV1": return "HIV-1 LTR (provirus)"
     case "HERVK": return "HERV-K (HML-2) LTR"
+    case "IAP": return internalPart ? "IAP provirus (internal)" : "IAP LTR"
+    case "ETn": return internalPart ? "ETn / MusD provirus (internal)" : "ETn / MusD LTR"
+    case "ERVK": return internalPart ? "MMERVK10C provirus (internal)" : "MMERVK10C LTR"
+    case "MuLV": return internalPart ? "MuLV provirus (internal)" : "MuLV LTR"
     default: return "retroviral LTR"
     }
 }
 
-func ltrEntries(_ lib: RteLibrary) -> [LtrEntry] {
-    lib.ltrModels.map {
+/// The models offered for a run: `species=any` (HIV-1, the lentiviral vector) always, plus the models
+/// of the run's own species (HERV-K for human, IAP / ETn / MMERVK10C / MuLV for mouse).
+func ltrEntries(_ lib: RteLibrary, species: RteSpecies = .human) -> [LtrEntry] {
+    lib.ltrModels.filter { $0.species.offered(to: species) }.map {
         LtrEntry(cons: ConsEntry(name: $0.name, family: "LTR:" + $0.family, ref: $0.ref, landmarks: []),
                  family: $0.family, label: ltrLabel(family: $0.family, name: $0.name))
     }
@@ -90,8 +99,12 @@ private func bestScore(_ c: (LtrEntry, [[ChainSeg]], Int, Double)) -> Int {
 /// `ptreview ltr-scan` so a document can be checked after the models change.
 public struct LtrScanner {
     let models: [LtrEntry]
-    public init(library: RteLibrary) { models = ltrEntries(library) }
-    public init(libDir: URL) throws { self.init(library: try RteLibrary(libDir: libDir)) }
+    public init(library: RteLibrary, species: RteSpecies = .human) {
+        models = ltrEntries(library, species: species)
+    }
+    public init(libDir: URL, species: RteSpecies = .human) throws {
+        self.init(library: try RteLibrary(libDir: libDir), species: species)
+    }
     public var isEmpty: Bool { models.isEmpty }
     public var names: [String] { models.map(\.name) }
 

@@ -1,5 +1,5 @@
-// Patient tree page (treeview.js): reviewed insertions on the branch above their carriers' MRCA, TP53 clades shaded.
-// Geometry comes ready-made from PTTree.TreeDrawing; this file only draws it (Core Graphics, zoomable scroll view).
+// Patient tree section: top-down tree (root on top), reviewed insertions on the branch above their carriers' MRCA,
+// TP53 clades shaded, the clade of the locus on screen highlighted.
 import SwiftUI
 import AppKit
 import PTModels
@@ -17,94 +17,122 @@ final class ClosureMenuItem: NSMenuItem {
     @objc private func run() { handler() }
 }
 
-/// Draws a PTTree.TreeDrawing (branches, tip labels, TP53 bands, scale bar) but lays the insertions out itself:
-/// markers stay inside their branch (evenly spaced; a branch that cannot hold them at the minimum spacing gets
-/// one "×N" badge whose click menu lists the loci), and insertion labels go into a column where every label has
-/// its own row (pushed apart, connector to its marker; the figure grows downwards when needed).
+/// The locus on screen, placed on the tree (whether or not it has a verdict).
+struct TreeFocus {
+    var id: String
+    var cls: String?
+    var carriers: [String]
+    var placement: Placement
+}
+
+/// The patient tree drawn top-down: root at the top, depth (SNVs or cladogram steps) downwards, one column per
+/// colony, tip names written vertically below. Reviewed insertions sit on the branch above their carriers'
+/// MRCA (a branch too short for them gets one "×N" badge, click = list). The clade of the locus on screen
+/// (`focus`) is highlighted in blue whether or not it is reviewed.
 final class TreePainter: Painter {
-    let dr: TreeDrawing
+    private let L: TreeLayout
+    private let view: TreeView
+    private let focus: TreeFocus?
     private struct Mk { var cx, cy: CGFloat; var d: TreeInsertion }
     private struct Badge { var x, y, w: CGFloat; var list: [TreeInsertion] }
-    private struct Lab { var text: String; var x, y, ly: CGFloat; var fromX: CGFloat; var tip: String; var id: String? }
     private var marks: [Mk] = []
     private var badges: [Badge] = []
-    private var labs: [Lab] = []
-    private var labelX: CGFloat = 0
-    private var tipX: CGFloat = 0
-    static let minSpacing: CGFloat = 9, labelLine: CGFloat = 12
+    private let colW: CGFloat, left: CGFloat = 52, top: CGFloat = 30, plotH: CGFloat
+    private let labH: CGFloat
+    private let showLabels: Bool
+    private let cladogram: Bool
+    /// depth drawn as log10(1 + SBS) (phylogram only)
+    private let logSBS: Bool
+    /// branch-length layout whatever the drawing mode: node id -> SBS at the branch start (x0) and end (x)
+    private let sbs: TreeLayout
+    private let carrierTips: Set<String>, tp53Tips: Set<String>, focusTips: Set<String>
+    static let minSpacing: CGFloat = 9
+    private let tipFont = NSFont.monospacedSystemFont(ofSize: 9.5, weight: .regular)
+    private let tipFontB = NSFont.monospacedSystemFont(ofSize: 9.5, weight: .bold)
 
-    init(_ dr: TreeDrawing, view: TreeView, labels: Bool, onOpen: @escaping (String) -> Void) {
-        self.dr = dr
-        super.init()
-        let L = dr.layout
+    private func X(_ row: Double) -> CGFloat { left + (CGFloat(row) + 0.5) * colW }
+    private func T(_ v: Double) -> Double { logSBS ? log10(1 + max(0, v)) : v }
+    private func Y(_ depth: Double) -> CGFloat {
+        let md = T(L.maxDepth)
+        return top + CGFloat(T(depth) / (md == 0 ? 1 : md)) * plotH
+    }
+    private var tipY: CGFloat { Y(L.maxDepth) }
+
+    init?(view: TreeView, width: CGFloat, cladogram: Bool, logSBS: Bool = false, focus: TreeFocus?,
+          onOpen: @escaping (String) -> Void) {
+        guard let root = view.tree else { return nil }
+        self.view = view; self.focus = focus; self.cladogram = cladogram
+        self.logSBS = logSBS && !cladogram
+        L = TreeLayout.compute(root, cladogram: cladogram)
+        sbs = cladogram ? TreeLayout.compute(root, cladogram: false) : L
+        let n = max(1, L.tips.count)
+        colW = min(16, max(1.2, (width - left - 14) / CGFloat(n)))
+        showLabels = colW >= 9
+        plotH = 340
         let ins = view.insertions ?? []
-        let plotW = dr.width - TreeDrawing.labW - (labels ? TreeDrawing.insLabW : 0) - 20
-        let md = L.maxDepth == 0 ? 1 : L.maxDepth
-        func X(_ v: Double) -> CGFloat { CGFloat(10 + (v / md) * plotW) }
-        func Y(_ v: Double) -> CGFloat { CGFloat(TreeDrawing.top + v * TreeDrawing.rowH) }
-        tipX = X(L.maxDepth)
-        labelX = tipX + CGFloat(TreeDrawing.labW)
-        let badgeFont = NSFont.monospacedSystemFont(ofSize: 10, weight: .bold)
+        carrierTips = Set(ins.flatMap(\.carriers))
+        tp53Tips = Set((view.tp53 ?? []).flatMap(\.tips))
+        focusTips = Set(focus?.carriers ?? [])
+        let lay = L, fTips = Set(focus?.carriers ?? []), allLabels = showLabels
+        let names = lay.tips.compactMap { lay.node($0)?.name }
+        let shown = allLabels ? names : fTips.count <= 3 ? names.filter { fTips.contains($0) } : []   // many carriers in narrow columns: names would pile up
+        let maxW = shown.map { ($0 as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: 9.5, weight: .bold)]).width }.max() ?? 0
+        labH = max(16, min(150, maxW + 12))
+        super.init()
+        size = CGSize(width: left + CGFloat(n) * colW + 14, height: top + plotH + labH + 8)
 
         var byNode: [Int: [TreeInsertion]] = [:]
-        for d in ins { if let n = d.node, L.node(n) != nil { byNode[n, default: []].append(d) } }
+        for d in ins { if let nid = d.node, L.node(nid) != nil { byNode[nid, default: []].append(d) } }
+        let badgeFont = NSFont.monospacedSystemFont(ofSize: 10, weight: .bold)
         for nid in byNode.keys.sorted() {
-            let list = byNode[nid]!, n = L.node(nid)!
-            let xa = X(n.x0), xb = X(n.x), y = Y(n.y)
-            let len = xb - xa
+            let list = byNode[nid]!, nd = L.node(nid)!
+            let ya = Y(nd.x0), yb = Y(nd.x), x = X(nd.y)
+            let len = yb - ya
             let capacity = max(len >= 6 ? 1 : 0, Int((len - 4) / Self.minSpacing))
             if list.count <= capacity {
                 for (j, d) in list.enumerated() {
-                    let f = CGFloat(j + 1) / CGFloat(list.count + 1)
-                    marks.append(Mk(cx: xa + len * f, cy: y, d: d))
+                    marks.append(Mk(cx: x, cy: ya + len * CGFloat(j + 1) / CGFloat(list.count + 1), d: d))
                 }
             } else {
                 let text = "×\(list.count)"
                 let w = (text as NSString).size(withAttributes: [.font: badgeFont]).width + 10
-                let cx = max(xa + len / 2, w / 2 + 2)
-                badges.append(Badge(x: cx - w / 2, y: y - 7, w: w, list: list))
+                badges.append(Badge(x: x - w / 2, y: max(ya + len / 2, top + 7) - 7, w: w, list: list))
             }
         }
 
-        // label column
-        if labels {
-            var items: [Lab] = marks.map { m in
-                Lab(text: "\(m.d.id)\(m.d.class.map { " · \($0)" } ?? "")", x: m.cx, y: m.cy, ly: m.cy, fromX: m.cx + 5,
-                    tip: TreeDrawing.markerTooltip(m.d), id: m.d.id)
-            }
-            items += badges.map { b in
-                Lab(text: "×\(b.list.count) insertions (\(Self.summary(b.list)))", x: b.x + b.w / 2, y: b.y + 7, ly: b.y + 7,
-                    fromX: b.x + b.w, tip: Self.listTip(b.list), id: nil)
-            }
-            items.sort { ($0.y, $0.x) < ($1.y, $1.x) }
-            var last = -CGFloat.infinity
-            for i in items.indices {
-                items[i].ly = max(items[i].y, last + Self.labelLine)
-                last = items[i].ly
-            }
-            labs = items
+        // hit regions (later = on top): tips, TP53 bands, focus, markers, badges
+        for t in L.tips.compactMap({ L.node($0) }) {
+            let nm = t.name ?? ""
+            let what = [focusTips.contains(nm) ? "carrier of \(focus?.id ?? "this locus")" : nil,
+                        tp53Tips.contains(nm) ? "TP53-mutant clade" : nil,
+                        carrierTips.contains(nm) ? "carries a reviewed insertion" : nil].compactMap { $0 }
+            regions.add(CGRect(x: X(t.y) - colW / 2, y: Y(t.x0), width: colW, height: tipY - Y(t.x0) + labH),
+                        tip: nm + "\n" + sbsLine(t.id, prefix: "SBS: tip branch") +
+                            (what.isEmpty ? "" : "\n" + what.joined(separator: " · ")), copy: [("Copy colony name", nm)])
         }
-        let lastY = labs.last.map { $0.ly + 14 } ?? 0
-        size = CGSize(width: dr.width, height: max(dr.height, lastY))
-
-        for b in dr.bands { regions.add(CGRect(x: b.x, y: b.y, width: b.width, height: b.height), tip: b.tooltip) }
-        let mono = NSFont.monospacedSystemFont(ofSize: 10, weight: .regular)
-        for l in labs {
-            let w = (l.text as NSString).size(withAttributes: [.font: mono]).width
-            if let id = l.id {
-                regions.add(CGRect(x: labelX, y: l.ly - 10, width: w, height: 13), tip: l.tip, action: { onOpen(id) },
-                            copy: [("Copy locus id", id)])
-            }
+        for t in view.tp53 ?? [] {
+            guard let nid = t.node, let nd = L.node(nid) else { continue }
+            let tipsTxt = "\(t.tips.count) colon\(t.tips.count == 1 ? "y" : "ies")"
+            regions.add(CGRect(x: X(nd.ymin) - colW / 2, y: Y(nd.x0) - 12, width: 60, height: 12),
+                        tip: "\(t.gene) \(t.change) (\(t.mutationId)) · \(tipsTxt) · \(t.cladeType)" + (t.nestedIn.isEmpty ? "" : " · nested in \(t.nestedIn)"))
+        }
+        if let f = focus, let nid = f.placement.node, let nd = L.node(nid) {
+            regions.add(CGRect(x: X(nd.y) - 7, y: Y(nd.x0), width: 14, height: max(6, Y(nd.x) - Y(nd.x0))),
+                        tip: focusTip(f) + "\n" + sbsLine(nid))
         }
         for m in marks {
             let id = m.d.id
-            regions.add(CGRect(x: m.cx - 6, y: m.cy - 6, width: 12, height: 12), tip: TreeDrawing.markerTooltip(m.d),
+            let tip = TreeDrawing.markerTooltip(m.d)
+            let line = m.d.node.map { sbsLine($0) } ?? ""
+            regions.add(CGRect(x: m.cx - 6, y: m.cy - 6, width: 12, height: 12),
+                        tip: line.isEmpty ? tip : tip.replacingOccurrences(of: "\nclick to open", with: "\n\(line)\nclick to open"),
                         action: { onOpen(id) }, copy: [("Copy locus id", id)])
         }
         for b in badges {
             let list = b.list
             let r = CGRect(x: b.x, y: b.y, width: b.w, height: 14)
-            regions.add(r, tip: Self.listTip(list) + "\nclick: choose a locus", action: { [weak self] in
+            let line = list.first?.node.map { sbsLine($0) } ?? ""
+            regions.add(r, tip: Self.listTip(list) + (line.isEmpty ? "" : "\n" + line) + "\nclick: choose a locus", action: { [weak self] in
                 guard let v = self?.hostView else { return }
                 let menu = NSMenu()
                 for d in list {
@@ -115,18 +143,27 @@ final class TreePainter: Painter {
                 menu.popUp(positioning: nil, at: CGPoint(x: r.minX, y: r.maxY + 2), in: v)
             }, copy: [("Copy locus ids", list.map(\.id).joined(separator: "\n"))])
         }
-        if labels {
-            for l in labs where l.id == nil {
-                let w = (l.text as NSString).size(withAttributes: [.font: mono]).width
-                regions.add(CGRect(x: labelX, y: l.ly - 10, width: w, height: 13), tip: l.tip)
-            }
-        }
+    }
+
+    /// "SBS on this branch: 1,234 → 1,456 (+222)": the insertion arose between these mutation counts.
+    private func sbsLine(_ nid: Int, prefix: String = "SBS on this branch") -> String {
+        guard let n = sbs.node(nid) else { return "" }
+        return "\(prefix): \(TreeDrawing.fmtInt(n.x0)) → \(TreeDrawing.fmtInt(n.x)) (+\(TreeDrawing.fmtInt(n.x - n.x0)))"
+    }
+
+    private func focusTip(_ f: TreeFocus) -> String {
+        let p = f.placement
+        var s = "\(f.id) · \(f.cls ?? "?") — the locus on screen\n\(f.carriers.count) carrier colon\(f.carriers.count == 1 ? "y" : "ies")"
+        if let n = p.cladeSize { s += " · clade of \(n)" }
+        if !p.monophyletic { s += " · NOT monophyletic (+\(p.extra?.count ?? 0) non-carrier tips in the clade)" }
+        if let m = p.missing, !m.isEmpty { s += "\n\(m.count) carrier(s) not in the tree" }
+        return s
     }
 
     static func summary(_ list: [TreeInsertion]) -> String {
         var n: [String: Int] = [:]
         for d in list { n[d.final.isEmpty ? d.verdict : d.final, default: 0] += 1 }
-        return ["TP", "pending", "unsure", "FP"].compactMap { k in n[k].map { "\($0) \(k)" } }.joined(separator: ", ")
+        return ["TP", "unsure", "FP"].compactMap { k in n[k].map { "\($0) \(k)" } }.joined(separator: ", ")
     }
     static func listTip(_ list: [TreeInsertion]) -> String {
         let lines = list.prefix(30).map { "\($0.id) · \($0.class ?? "?") · \($0.final)" }
@@ -134,50 +171,116 @@ final class TreePainter: Painter {
             (list.count > 30 ? "\n… \(list.count - 30) more" : "")
     }
 
-    private func markerColors(_ d: TreeInsertion) -> NSColor { P.repeatColor(ReviewLogic.elementKey(d.class)) }
-
     override func draw(_ g: Gfx, dirty: CGRect) {
         let mono = NSFont.monospacedSystemFont(ofSize: 10, weight: .regular)
         let monoB = NSFont.monospacedSystemFont(ofSize: 10, weight: .bold)
-        var used: [String: CGFloat] = [:]       // clades on the same node: labels side by side
-        for b in dr.bands {
-            let r = CGRect(x: b.x, y: b.y, width: b.width, height: b.height)
-            g.fill(r, P.bad.alpha(b.coding ? 0.12 : 0.06))
-            g.stroke(r, P.bad, 1, dash: b.coding ? nil : [4, 3])
-            let key = "\(Int(b.labelX)),\(Int(b.labelY))"
+        // narrow columns: only the carriers of this locus are named, so bands stop at the tips and leave the names clear
+        let bottom = showLabels ? tipY + labH : tipY + 3
+        // depth axis
+        g.line(left - 8, Y(0), left - 8, tipY, P.muted, 0.8)
+        if cladogram {
+            g.text("root", left - 12, Y(0) + 3, font: mono, color: P.muted, anchor: .right)
+            g.text("tips", left - 12, tipY + 3, font: mono, color: P.muted, anchor: .right)
+        } else if logSBS {
+            // 0, 1, 10, 100 … labelled; 2× and 5× minor ticks
+            var ticks: [(Double, Bool)] = [(0, true)]
+            var p = 1.0
+            while p <= L.maxDepth * 1.0000001 {
+                ticks.append((p, true))
+                for m in [2.0, 5.0] where p * m <= L.maxDepth { ticks.append((p * m, false)) }
+                p *= 10
+            }
+            var lastLabelY = -CGFloat.infinity
+            for (v, major) in ticks.sorted(by: { $0.0 < $1.0 }) {
+                g.line(left - (major ? 11 : 10), Y(v), left - 8, Y(v), P.muted, major ? 0.8 : 0.5)
+                if major && Y(v) - lastLabelY >= 11 {
+                    g.text(TreeDrawing.fmtInt(v), left - 13, Y(v) + 3.5, font: mono, color: P.muted, anchor: .right)
+                    lastLabelY = Y(v)
+                }
+            }
+            g.text("log SBS", 2, Y(0) - 12, font: mono, color: P.muted)
+        } else {
+            let step = TreeDrawing.niceScale(L.maxDepth / 6)
+            var v = 0.0
+            while v <= L.maxDepth + 1e-9 {
+                g.line(left - 11, Y(v), left - 8, Y(v), P.muted, 0.8)
+                g.text(TreeDrawing.fmtInt(v), left - 13, Y(v) + 3.5, font: mono, color: P.muted, anchor: .right)
+                v += step
+            }
+            g.text("SBS", left - 13, Y(0) - 12, font: mono, color: P.muted, anchor: .right)
+        }
+        // TP53 clades (red bands)
+        var used: [String: CGFloat] = [:]
+        for t in view.tp53 ?? [] {
+            guard let nid = t.node, let nd = L.node(nid) else { continue }
+            let r = CGRect(x: X(nd.ymin) - colW / 2, y: Y(nd.x0), width: X(nd.ymax) - X(nd.ymin) + colW, height: bottom - Y(nd.x0))
+            g.fill(r, P.bad.alpha(t.coding ? 0.10 : 0.05))
+            g.stroke(r, P.bad, 1, dash: t.coding ? nil : [4, 3])
+            let key = "\(Int(r.minX)),\(Int(r.minY))"
             let dx = used[key] ?? 0
-            let w = g.text(b.label, b.labelX + dx, b.labelY, font: monoB, color: P.bad)
+            let w = g.text("\(t.gene) \(t.change)", r.minX + 2 + dx, r.minY - 3, font: monoB, color: P.bad)
             used[key] = dx + w + 10
         }
+        // the clade of the locus on screen
+        var focusNode: TreeLayout.Node? = nil
+        if let f = focus, let nid = f.placement.node, let nd = L.node(nid) {
+            focusNode = nd
+            let r = CGRect(x: X(nd.ymin) - colW / 2 - 1, y: Y(nd.x0), width: X(nd.ymax) - X(nd.ymin) + colW + 2, height: bottom - Y(nd.x0))
+            g.fill(r, P.rdClip.alpha(0.13))
+            g.stroke(r, P.rdClip, 1.2, dash: f.placement.monophyletic ? nil : [4, 3])
+        }
+        // branches
         g.strokePath(P.fg, 1) { p in
-            for e in dr.edges { p.move(to: CGPoint(x: e.x1, y: e.y1)); p.addLine(to: CGPoint(x: e.x2, y: e.y2)) }
+            for nd in L.nodes {
+                p.move(to: CGPoint(x: X(nd.y), y: Y(nd.x0))); p.addLine(to: CGPoint(x: X(nd.y), y: Y(nd.x)))
+                if let f = nd.children.first, let l = nd.children.last, let fn = L.node(f), let ln = L.node(l) {
+                    p.move(to: CGPoint(x: X(fn.y), y: Y(nd.x))); p.addLine(to: CGPoint(x: X(ln.y), y: Y(nd.x)))
+                }
+            }
         }
-        for t in dr.tipLabels where t.y > dirty.minY - 12 && t.y - 12 < dirty.maxY {
-            g.text(t.name, t.x, t.y, font: t.isCarrier ? monoB : mono, color: t.isTP53 ? P.bad : t.isCarrier ? P.fg : P.muted)
+        if let nd = focusNode {      // the branch the insertion arose on
+            g.line(X(nd.y), Y(nd.x0), X(nd.y), Y(nd.x), P.rdClip, 3.5)
         }
-        // label column + leaders (under the markers)
-        for l in labs {
-            if tipX > l.fromX + 1 { g.line(l.fromX, l.y, tipX, l.y, P.line, 0.7, dash: [2, 2]) }
-            g.line(labelX - 14, l.y, labelX - 3, l.ly - 3.5, P.muted.alpha(0.6), 0.7)
-            g.text(l.text, labelX, l.ly, font: l.id == nil ? monoB : mono, color: l.id == nil ? P.muted : P.fg)
+        // tips
+        for t in L.tips.compactMap({ L.node($0) }) {
+            let nm = t.name ?? ""
+            let isF = focusTips.contains(nm)
+            if isF { g.ctx.setFillColor(P.rdClip.cgColor); g.ctx.fillEllipse(in: CGRect(x: X(t.y) - 2.5, y: Y(t.x) - 2.5, width: 5, height: 5)) }
+            guard showLabels || (isF && focusTips.count <= 3) else { continue }
+            g.ctx.saveGState()
+            g.ctx.translateBy(x: X(t.y) - 3.5, y: tipY + 6)
+            g.ctx.rotate(by: .pi / 2)
+            g.text(nm, 0, 0, font: isF || carrierTips.contains(nm) ? tipFontB : tipFont,
+                   color: isF ? P.rdClip : tp53Tips.contains(nm) ? P.bad : carrierTips.contains(nm) ? P.fg : P.muted)
+            g.ctx.restoreGState()
         }
         for m in marks { drawMarker(g, m.cx, m.cy, m.d) }
         for b in badges {
             let r = CGRect(x: b.x, y: b.y, width: b.w, height: 14)
             let path = CGPath(roundedRect: r, cornerWidth: 7, cornerHeight: 7, transform: nil)
             let main = Dictionary(grouping: b.list, by: { ReviewLogic.elementKey($0.class) }).max { $0.value.count < $1.value.count }?.key ?? "other"
+            let hasFocus = b.list.contains { $0.id == focus?.id }
             g.ctx.setFillColor(P.card.cgColor); g.ctx.addPath(path); g.ctx.fillPath()
-            g.ctx.setStrokeColor(P.repeatColor(main).cgColor); g.ctx.setLineWidth(1.5); g.ctx.addPath(path); g.ctx.strokePath()
-            g.text("×\(b.list.count)", r.midX, r.minY + 10.5, font: NSFont.monospacedSystemFont(ofSize: 10, weight: .bold), anchor: .center)
+            g.ctx.setStrokeColor((hasFocus ? P.rdClip : P.repeatColor(main)).cgColor); g.ctx.setLineWidth(hasFocus ? 2.5 : 1.5)
+            g.ctx.addPath(path); g.ctx.strokePath()
+            g.text("×\(b.list.count)", r.midX, r.minY + 10.5, font: monoB, anchor: .center)
         }
-        if let s = dr.scaleBar {
-            g.line(s.line.x1, s.line.y1, s.line.x2, s.line.y2, P.fg, 1.5)
-            g.text(s.text, s.textX, s.textY, font: mono, color: P.muted)
+        // the locus on screen when it has no marker of its own (not reviewed, or its verdict is not shown)
+        if let f = focus, let nd = focusNode, !marks.contains(where: { $0.d.id == f.id }),
+           !badges.contains(where: { $0.list.contains { $0.id == f.id } }) {
+            let c = CGPoint(x: X(nd.y), y: (Y(nd.x0) + Y(nd.x)) / 2)
+            let r = CGRect(x: c.x - 5.5, y: c.y - 5.5, width: 11, height: 11)
+            g.ctx.setFillColor(P.card.cgColor); g.ctx.fillEllipse(in: r)
+            g.ctx.setStrokeColor(P.rdClip.cgColor); g.ctx.setLineWidth(2.5); g.ctx.strokeEllipse(in: r)
         }
     }
 
     private func drawMarker(_ g: Gfx, _ cx: CGFloat, _ cy: CGFloat, _ d: TreeInsertion) {
-        let col = markerColors(d)
+        let col = P.repeatColor(ReviewLogic.elementKey(d.class))
+        if d.id == focus?.id {
+            g.ctx.setStrokeColor(P.rdClip.cgColor); g.ctx.setLineWidth(2.5)
+            g.ctx.strokeEllipse(in: CGRect(x: cx - 8, y: cy - 8, width: 16, height: 16))
+        }
         if d.final == "FP" {
             g.strokePath(col, 2.2) { p in
                 p.move(to: CGPoint(x: cx - 4, y: cy - 4)); p.addLine(to: CGPoint(x: cx + 4, y: cy + 4))
@@ -187,15 +290,24 @@ final class TreePainter: Painter {
         }
         let r: CGFloat = 4.5
         let rect = CGRect(x: cx - r, y: cy - r, width: 2 * r, height: 2 * r)
-        let alpha: CGFloat = d.final == "unsure" ? 0.35 : d.final == "pending" ? 0.15 : 1
-        g.ctx.setFillColor(col.alpha(alpha).cgColor); g.ctx.fillEllipse(in: rect)
+        g.ctx.setFillColor(col.alpha(d.final == "unsure" ? 0.35 : 1).cgColor); g.ctx.fillEllipse(in: rect)
         g.ctx.saveGState()
-        if d.final == "pending" { g.ctx.setStrokeColor(P.ok.cgColor); g.ctx.setLineWidth(1.5); g.ctx.setLineDash(phase: 0, lengths: [2, 1.5]) }
-        else if d.final == "unsure" { g.ctx.setStrokeColor(P.fg.cgColor); g.ctx.setLineWidth(1) }
+        if d.final == "unsure" { g.ctx.setStrokeColor(P.fg.cgColor); g.ctx.setLineWidth(1) }
         else { g.ctx.setStrokeColor(P.card.cgColor); g.ctx.setLineWidth(1.2) }
-        if !d.monophyletic { g.ctx.setStrokeColor(P.warn.cgColor); g.ctx.setLineWidth(2.5); g.ctx.setLineDash(phase: 0, lengths: []) }
+        if !d.monophyletic { g.ctx.setStrokeColor(P.fg.cgColor); g.ctx.setLineWidth(1.6); g.ctx.setLineDash(phase: 0, lengths: [2, 1.5]) }
         g.ctx.strokeEllipse(in: rect)
         g.ctx.restoreGState()
+    }
+}
+
+/// A scroll view inside the page's scroll view: wheel events it cannot use itself (nothing to scroll that way)
+/// go on to the page, so the page keeps scrolling when the pointer crosses the panel.
+final class PassThroughScrollView: NSScrollView {
+    override func scrollWheel(with e: NSEvent) {
+        let vertical = abs(e.scrollingDeltaY) >= abs(e.scrollingDeltaX)
+        let docH = (documentView?.frame.height ?? 0) * magnification, docW = (documentView?.frame.width ?? 0) * magnification
+        let can = vertical ? docH > contentSize.height + 1 : docW > contentSize.width + 1
+        if can || e.modifierFlags.contains(.command) { super.scrollWheel(with: e) } else { nextResponder?.scrollWheel(with: e) }
     }
 }
 
@@ -213,8 +325,9 @@ struct ZoomPainterHost: NSViewRepresentable {
     }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSScrollView {
-        let sv = NSScrollView()
+        let sv = PassThroughScrollView()
         sv.hasVerticalScroller = true; sv.hasHorizontalScroller = true
+        sv.autohidesScrollers = true
         sv.allowsMagnification = true; sv.minMagnification = 0.2; sv.maxMagnification = 8
         sv.drawsBackground = false
         let v = PainterView(painter: painter)
@@ -239,48 +352,60 @@ struct ZoomPainterHost: NSViewRepresentable {
 
 private struct InsRow: Identifiable { let id: String; let d: TreeInsertion }
 
-struct TreePage: View {
+/// The tree section of the single locus view.
+struct TreeSection: View {
     @Bindable var model: DocumentModel
+    let d: LocusDetail?
     let width: CGFloat
     @State private var showTP53 = false
 
+    private func focus(_ tv: TreeView) -> TreeFocus? {
+        guard let d, let root = tv.tree else { return nil }
+        var carriers = d.genotype.carriers
+        if carriers.isEmpty, let c = d.somatic?["carriers"]?.display, !c.isEmpty {
+            carriers = c.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+        guard !carriers.isEmpty else { return nil }
+        let cls = ReviewLogic.effectiveClass(reviewer: d.annotationOverride?.class,
+                                             pipeline: d.annotation["class"]?.display.nonEmpty ?? d.somatic?["element_class"]?.display.nonEmpty)
+        return TreeFocus(id: d.id, cls: cls, carriers: carriers, placement: IndexedTree(root).place(carriers))
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            controls
-            if let tv = model.treeView {
-                if let err = tv.error, tv.tree == nil {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(err).foregroundStyle(Color(P.bad))
-                        Text("Attach the patient's Newick tree file to place the reviewed insertions on it.").foregroundStyle(.secondary)
-                        Button("Choose Tree File…") { chooseTree() }.controlSize(.large)
-                    }
-                    .padding(20)
-                    Spacer()
-                } else if let dr = TreeDrawing.make(view: tv, width: Double(max(700, width - 40)), cladogram: model.cladogram,
-                                                    labels: model.effectiveTreeLabels) {
-                    let ins = tv.insertions ?? []
-                    HStack(spacing: 6) {
-                        Text("\(tv.patient) · \(tv.nTips ?? 0) colonies · tree: \(tv.treeFile.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "embedded")" +
-                             (model.treeFileInfo?.match.map { " (\($0.replacingOccurrences(of: "tips ", with: "")) tips are colonies of this run)" } ?? ""))
-                            .help(tv.treeFile ?? "")
-                        Button("change…") { chooseTree() }.buttonStyle(.link)
-                        Button("remove") { model.detachTree() }.buttonStyle(.link)
-                    }
-                    .font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 14)
-                    legend(ins, tv)
-                    VSplitView {
-                        ZoomPainterHost(painter: TreePainter(dr, view: tv, labels: model.effectiveTreeLabels) { [weak model] id in model?.open(id) },
-                                        zoom: $model.treeZoom)
-                            .frame(maxWidth: .infinity, minHeight: 200, maxHeight: .infinity)
-                        tables(ins, tv).frame(maxWidth: .infinity, minHeight: 120, idealHeight: 220, alignment: .topLeading)
-                    }
+        GroupHeader(n: "6", title: "Tree", color: P.bp,
+                    sub: "root at the top, colonies along the bottom; the clade carrying this insertion is blue").id("sec-tree")
+        if let tv = model.treeView {
+            if let err = tv.error, tv.tree == nil {
+                Card(title: "Patient tree") {
+                    Text(err).foregroundStyle(Color(P.bad))
+                    Text("Attach the patient's Newick tree file to place the insertions on it.").foregroundStyle(.secondary)
+                    Button("Choose Tree File…") { chooseTree() }
                 }
             } else {
-                ProgressView("loading tree…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                let f = focus(tv)
+                let ins = tv.insertions ?? []
+                Card(title: "\(tv.patient) · \(tv.nTips ?? 0) colonies", trailing: AnyView(HStack(spacing: 6) {
+                    Text("tree: \(tv.treeFile.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "embedded")" +
+                         (model.treeFileInfo?.match.map { " (\($0.replacingOccurrences(of: "tips ", with: "")) tips are colonies of this run)" } ?? ""))
+                        .help(tv.treeFile ?? "")
+                    Button("change…") { chooseTree() }.buttonStyle(.link)
+                    Button("remove") { model.detachTree() }.buttonStyle(.link)
+                }.font(.system(size: 11)).foregroundStyle(.secondary))) {
+                    controls
+                    legend(ins, tv, f)
+                    if let painter = TreePainter(view: tv, width: max(500, width - 56), cladogram: model.cladogram,
+                                                 logSBS: model.treeLogSBS, focus: f,
+                                                 onOpen: { [weak model] id in model?.open(id) }) {
+                        ZoomPainterHost(painter: painter, zoom: $model.treeZoom)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: min(900, painter.size.height * max(1, model.treeZoom) + 4))
+                    }
+                }
+                Card(title: "Reviewed insertions on the tree (\(ins.count))") { tables(ins, tv) }
             }
+        } else {
+            Card(title: "Patient tree") { ProgressView("loading tree…") }
         }
-        .padding(.top, 8)
-        .onAppear { if model.treeView == nil { model.buildTree() } }
     }
 
     private func chooseTree() {
@@ -290,44 +415,48 @@ struct TreePage: View {
     private var controls: some View {
         HStack(spacing: 12) {
             Text("show verdicts:").foregroundStyle(.secondary)
-            ForEach(["TP", "pending", "unsure", "FP"], id: \.self) { v in
+            ForEach(["TP", "unsure", "FP"], id: \.self) { v in
                 Toggle(isOn: Binding(get: { model.treeVerdicts.contains(v) },
                                      set: { on in if on { model.treeVerdicts.insert(v) } else { model.treeVerdicts.remove(v) } })) {
-                    let vi = verdictInfo(Review(verdict: v == "pending" ? "TP" : v, secondRequired: v == "pending" ? true : nil, final: v == "pending" ? "pending" : nil))
-                    Pill(text: ["TP": "TP (genuine)", "pending": "TP · 2nd pending", "unsure": "unsure", "FP": "FP"][v]!, bg: vi.bg, fg: vi.fg, dashed: vi.dashed)
+                    let vi = verdictInfo(Review(verdict: v))
+                    Pill(text: v, bg: vi.bg, fg: vi.fg, dashed: vi.dashed)
                 }
                 .toggleStyle(.checkbox)
             }
             Toggle("cladogram", isOn: $model.cladogram).toggleStyle(.checkbox)
-                .help("equal branch lengths (topology only); default = branch length in SNVs")
-            Toggle("insertion labels", isOn: Binding(get: { model.effectiveTreeLabels }, set: { model.treeLabelsChoice = $0 }))
-                .toggleStyle(.checkbox)
-                .help("default: on up to 25 insertions shown, off above (hover / click markers instead)")
+                .help("equal branch lengths (topology only); default = branch length in SBS")
+            Toggle("log SBS", isOn: $model.treeLogSBS).toggleStyle(.checkbox).disabled(model.cladogram)
+                .help("depth axis as log10(1 + SBS): spreads out the short early branches")
             Spacer()
             Button { model.treeZoom = max(0.2, model.treeZoom / 1.25) } label: { Image(systemName: "minus.magnifyingglass") }.help("zoom out (or pinch)")
             Text("\(Int((model.treeZoom * 100).rounded()))%").font(.system(size: 11, design: .monospaced)).frame(width: 40)
             Button { model.treeZoom = min(8, model.treeZoom * 1.25) } label: { Image(systemName: "plus.magnifyingglass") }.help("zoom in (or pinch)")
             Button("100%") { model.treeZoom = 1 }
         }
-        .padding(.horizontal, 14)
         .controlSize(.small)
     }
 
-    private func legend(_ ins: [TreeInsertion], _ tv: TreeView) -> some View {
+    private func legend(_ ins: [TreeInsertion], _ tv: TreeView, _ f: TreeFocus?) -> some View {
         let keys = Array(Set(ins.map { ReviewLogic.elementKey($0.class) })).sorted()
         return FlowLayout(spacing: 12) {
+            if let f {
+                Swatch(color: P.rdClip, label: f.placement.node == nil ? "this locus: carriers not in the tree"
+                       : "this locus: \(f.carriers.count) carrier(s), clade of \(f.placement.cladeSize ?? 0)" +
+                         (f.placement.monophyletic ? "" : " — not monophyletic (dashed)"))
+            } else if d != nil {
+                Muted("this locus has no carrier colonies to place")
+            }
             ForEach(keys, id: \.self) { k in Swatch(color: P.repeatColor(k), label: k) }
-            Muted("● TP  ◐ unsure (faint)  ◌ pending (dashed)  ✕ FP  ×N = N insertions on a short branch (click for the list)")
+            Muted("● TP  ◐ unsure (faint)  ✕ FP  ×N = N insertions on a short branch (click for the list) · dashed ring = carriers not monophyletic")
             if !(tv.tp53 ?? []).isEmpty { Swatch(color: P.bad.alpha(0.3), label: "TP53-mutant clade (dashed = non-coding)") }
-            Muted("marker sits on the branch above the carriers' MRCA; orange ring = carriers not monophyletic; click a marker to open the locus")
+            Muted("hover a column for the colony name, a marker for the SBS count (from → to) of its branch; click a marker to open that locus")
         }
-        .padding(.horizontal, 14)
     }
 
     @ViewBuilder private func tables(_ ins: [TreeInsertion], _ tv: TreeView) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if ins.isEmpty {
-                Muted("no reviewed insertions with the selected verdicts yet").padding(.horizontal, 14)
+                Muted("no reviewed insertions with the selected verdicts yet")
             } else {
                 Table(ins.map { InsRow(id: $0.id, d: $0) }) {
                     TableColumn("locus") { r in Text(r.d.id).font(.system(size: 11, design: .monospaced)) }.width(min: 140, ideal: 190)
@@ -359,6 +488,7 @@ struct TreePage: View {
                 } primaryAction: { ids in
                     if let id = ids.first { model.open(id) }
                 }
+                .frame(height: min(320, max(96, CGFloat(ins.count) * 24 + 50)))
             }
             if let tp = tv.tp53, !tp.isEmpty {
                 DisclosureGroup("TP53 variants (\(tp.count)) — source: \(tp[0].source)", isExpanded: $showTP53) {
@@ -373,9 +503,9 @@ struct TreePage: View {
                         }
                     }
                 }
-                .font(.system(size: 11.5)).padding(.horizontal, 14).padding(.bottom, 6)
+                .font(.system(size: 11.5))
             } else {
-                Muted("no TP53 variants recorded for this patient").padding(.horizontal, 14)
+                Muted("no TP53 variants recorded for this patient")
             }
         }
     }

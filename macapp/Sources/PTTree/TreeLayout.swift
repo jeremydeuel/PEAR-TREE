@@ -222,15 +222,11 @@ public struct TreeDrawing: Sendable {
     /// util.js verdictPill: (css class, text, tooltip) of a review.
     public static func verdictPill(verdict: String, final: String?, secondRequired: Bool, note: String,
                                    note2: String) -> (cls: String, text: String, tip: String) {
-        if !secondRequired { return ("v-\(verdict)", verdict, note) }
-        let f = final ?? "pending"
-        let text = ["TP": "TP ✓✓", "pending": "TP · 2nd?", "FP": "TP → FP", "unsure": "TP → unsure"][f] ?? f
-        let what = ["TP": "genuine TP: first review TP, second sign-off TP",
-                    "pending": "first review TP — awaiting the second sign-off",
-                    "FP": "first review TP, REJECTED (FP) at the second review",
-                    "unsure": "first review TP, unsure at the second review"][f] ?? ""
-        let tip = [what, note, note2.isEmpty ? "" : "2nd: " + note2].filter { !$0.isEmpty }.joined(separator: "\n")
-        return ("v-\(f)", text, tip)
+        let f = (final ?? "").isEmpty ? verdict : final!
+        if f == verdict { return ("v-\(verdict)", verdict, note) }
+        let tip = ["first review \(verdict), \(f) at an earlier second review", note,
+                   note2.isEmpty ? "" : "2nd: " + note2].filter { !$0.isEmpty }.joined(separator: "\n")
+        return ("v-\(f)", "\(verdict) → \(f)", tip)
     }
 
     /// The marker tooltip of treeview.js.

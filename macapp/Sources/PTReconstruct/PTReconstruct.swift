@@ -83,7 +83,9 @@ public enum Reconstructor {
     public static func prepare(detail L: LocusDetail, raw: ReconstructionRawInput, library: RteLibrary,
                                context: ReconstructionContext, parallel: Bool = true,
                                ltrOverlay: Bool = true) -> ReconstructionJob {
-        let cons = consensusEntries(library)
+        // which species' libraries to offer: the run's discovery assembly decides (unrecognised = human)
+        let species = RteSpecies.of(assembly: L.discovery.assembly) ?? .human
+        let cons = consensusEntries(library, species: species)
         var out = Reconstruction(id: L.id, patient: L.patient, lift: L.lift, discovery: L.discovery,
                                  annotationClass: L.annotation["class"]?.string, families: cons.map(\.name))
         var job = ReconstructionJob(genomeQueries: [], partial: out, kind: raw.kind, gap: raw.gap)
@@ -94,8 +96,9 @@ public enum Reconstructor {
         }
         let minus = lift.strand == "-"
         let smap: [String: String] = minus ? ["L": "R", "R": "L"] : ["L": "L", "R": "R"]
-        let up = bytes(context.fetch(contig: c, start: max(0, he - FLANK), end: he))
-        let down = bytes(context.fetch(contig: c, start: hs, end: hs + FLANK))
+        var up = bytes(context.fetch(contig: c, start: max(0, he - FLANK), end: he))
+        var down = bytes(context.fetch(contig: c, start: hs, end: hs + FLANK))
+        var upTrim = 0, downTrim = 0      // junction microhomology: far-flank bases the allele lacks (see Closer)
         var clips: [String: Bytes] = [:]
         for x in L.clips { clips[x.side] = bytes(x.seq) }
 
@@ -130,8 +133,10 @@ public enum Reconstructor {
         var rIns: Bytes = [], lIns: Bytes = []
         var closed: String? = nil
         var cR: ContigInfo? = nil, cL: ContigInfo? = nil
+        var rOver = 0, lOver = 0
         if let (Cg, nsup, at, rthr) = jobR {
-            rIns = at != nil ? sl(Cg, SEED_FLANK, at) : sl(Cg, SEED_FLANK, nil)
+            if let at, at < SEED_FLANK { rOver = SEED_FLANK - at }
+            rIns = at != nil ? (rOver > 0 ? [] : sl(Cg, SEED_FLANK, at)) : sl(Cg, SEED_FLANK, nil)
             cR = ContigInfo(clipLen: clipR.count, len: rIns.count, extended: rIns.count - (clipR.count - rt), trimmed: rt,
                             reads: nsup, closed: at != nil, readthrough: rthr.map { rtOut($0, at: $0.at - SEED_FLANK) })
             if at != nil { closed = "R" }
@@ -139,7 +144,8 @@ public enum Reconstructor {
         if let (C0, nsup, at, rthr) = jobL {
             let Cg = revcomp(C0)
             let cut = Cg.count - SEED_FLANK
-            if let at { lIns = sl(Cg, Cg.count - at, cut) } else { lIns = sl(Cg, nil, cut) }
+            if let at, at < SEED_FLANK { lOver = SEED_FLANK - at; lIns = [] }
+            else if let at { lIns = sl(Cg, Cg.count - at, cut) } else { lIns = sl(Cg, nil, cut) }
             let li = lIns.count
             cL = ContigInfo(clipLen: clipL.count, len: li, extended: li - (clipL.count - lt), trimmed: lt,
                             reads: nsup, closed: at != nil,
@@ -157,11 +163,41 @@ public enum Reconstructor {
         }
         if closed == "R" {
             merged = rIns; how = "R contig reached the downstream flank"
+            if rOver > 0 {
+                downTrim = rOver; down = Array(down[rOver...])
+                how! += " \(rOver) bp in (junction microhomology; that flank is drawn \(rOver) bp shorter)"
+            }
         } else if closed == "L" {
             merged = lIns; how = "L contig reached the upstream flank"
+            if lOver > 0 {
+                upTrim = lOver; up = Array(up[..<(up.count - lOver)])
+                how! += " \(lOver) bp in (junction microhomology; that flank is drawn \(lOver) bp shorter)"
+            }
         } else {
-            merged = mergeInserts(rIns, lIns)
-            how = merged != nil ? "R and L contigs overlap" : nil
+            // a contig that read through into the far flank behind a homopolymer (Closer missed it): drop the flank copy
+            var through: (side: String, n: Int)? = nil
+            if let cut = flankReadThrough(rIns, down) {
+                through = ("R", rIns.count - cut); rIns = Array(rIns[..<cut])
+            } else if let cut = flankReadThrough(revcomp(lIns), revcomp(up)) {
+                through = ("L", lIns.count - cut); lIns = Array(lIns[(lIns.count - cut)...])
+            }
+            // after a read-through the R contig's run is a smear of the tail, its interruptions and the flank's
+            // first bases: join at the run and take it from the L contig BEFORE the generic merges, which would
+            // keep the R version
+            var throughHow: String? = nil
+            if let t = through {
+                let far = t.side == "R" ? "downstream" : "upstream"
+                let note = "the \(t.side) contig read on into the \(far) flank (\(t.n) bp dropped: the flank's first bases follow a homopolymer and are dephased in those reads)"
+                if t.side == "R", lIns.isEmpty { merged = rIns; throughHow = note }
+                else if t.side == "L", rIns.isEmpty { merged = lIns; throughHow = note }
+                else if t.side == "R", let (m, lead) = joinAtRun(rIns, lIns) {
+                    merged = m
+                    throughHow = note + "; the run and what follows it are taken from the L contig"
+                        + (lead > 0 ? " (\(lead) bp before its run dropped: the element end, dephased after the run)" : "")
+                }
+            }
+            if merged == nil { merged = mergeInserts(rIns, lIns) }
+            how = throughHow ?? (merged != nil ? "R and L contigs overlap" : nil)
             if merged == nil {
                 merged = joinHomopolymer(rIns, lIns)
                 how = merged != nil ? "R and L contigs meet inside the poly-A/T (its length is a lower bound: no read spans it)" : nil
@@ -216,7 +252,7 @@ public enum Reconstructor {
         // always beats the LTR's SINE-R share, so element calls do not move.
         var ltrChains: [[ChainSeg]] = pieces.map { _ in [] }
         if ltrOverlay {
-            let models = ltrEntries(library)
+            let models = ltrEntries(library, species: species)
             if !models.isEmpty {
                 let elemAligned = chains.reduce(0) { $0 + $1.reduce(0) { $0 + $1.qEnd - $1.qStart } }
                 if let full = ltrOverlayChains(pieces, explained: masks, models: models),
@@ -264,8 +300,8 @@ public enum Reconstructor {
         var model = up
         prov.append(ProvSpan(start: 0, end: up.count, kind: "flank"))
         var upSeg = ReconSegment(type: "flank", start: 0, end: up.count)
-        upSeg.side = "up"; upSeg.hs1 = HS1Span(contig: c, start: he - up.count, end: he)
-        upSeg.label = "upstream flank hs1 \(c):\(comma(he - up.count))-\(comma(he))"
+        upSeg.side = "up"; upSeg.hs1 = HS1Span(contig: c, start: he - upTrim - up.count, end: he - upTrim)
+        upSeg.label = "upstream flank hs1 \(c):\(comma(he - upTrim - up.count))-\(comma(he - upTrim))"
         segs.append((upSeg, nil))
         var pieceOff: [Int] = []
         let mstrand = mainStrand(chains, ent)
@@ -289,8 +325,8 @@ public enum Reconstructor {
         model += down
         prov.append(ProvSpan(start: model.count - down.count, end: model.count, kind: "flank"))
         var downSeg = ReconSegment(type: "flank", start: model.count - down.count, end: model.count)
-        downSeg.side = "down"; downSeg.hs1 = HS1Span(contig: c, start: hs, end: hs + down.count)
-        downSeg.label = "downstream flank hs1 \(c):\(comma(hs))-\(comma(hs + down.count))"
+        downSeg.side = "down"; downSeg.hs1 = HS1Span(contig: c, start: hs + downTrim, end: hs + downTrim + down.count)
+        downSeg.label = "downstream flank hs1 \(c):\(comma(hs + downTrim))-\(comma(hs + downTrim + down.count))"
 
         // ---- 4. segments of the observed pieces
         let local0 = max(0, hs - LOCAL_BP)
@@ -322,7 +358,9 @@ public enum Reconstructor {
                 segs.append((s, nil))
                 ivs.append((sg.qStart, sg.qEnd))
             }
-            for (a, b) in uncovered(p.count, ivs, 8) {
+            // every base of an observed piece gets a segment: a short leftover (the 7 bp between a poly-A and the flank in
+            // AX001 chr5:116770335-116770341) used to be dropped below 8 bp and was drawn as a blank in the allele
+            for (a, b) in uncovered(p.count, ivs, 1) {
                 let sub = Array(p[a..<b])
                 var row = ReconSegment(type: "unmatched", start: off + a, end: off + b)
                 row.seq = str(sub)
@@ -354,10 +392,17 @@ public enum Reconstructor {
         }
 
         // ---- 5. reads on the model (twice: polish inferred bases between)
-        var placed = placeAll(rseqs, model, parallel: parallel)
+        // a clip read belongs on its own junction (see anchoredAlignment)
+        let anchors: [ClipAnchor?] = rows.map { r in
+            guard r.role == "CLIP" else { return nil }
+            let side = smap[r.side] ?? r.side
+            return side == "R" ? ClipAnchor(side: "R", junction: insertSpan[0])
+                : side == "L" ? ClipAnchor(side: "L", junction: insertSpan[1]) : nil
+        }
+        var placed = placeAll(rseqs, model, parallel: parallel, anchors: anchors)
         let polished: Int
         (model, polished) = polishModel(model, prov, placed)
-        if polished > 0 { placed = placeAll(rseqs, model, parallel: parallel) }
+        if polished > 0 { placed = placeAll(rseqs, model, parallel: parallel, anchors: anchors) }
         for i in 0..<seg.count {
             if seg[i].type == "element" && !(seg[i].observed ?? false), let ent { realignFill(&seg[i], model, ent) }
             if seg[i].type == "element" && seg[i].aln != nil {
@@ -366,7 +411,7 @@ public enum Reconstructor {
             }
         }
         out.model = ReconModel(seq: str(model), len: model.count, prov: prov, insert: insertSpan, flank: FLANK,
-                               polished: polished, tsd: tsd(raw, insertSpan, up.count))
+                               polished: polished, tsd: tsd(raw, insertSpan, up.count, trim: upTrim + downTrim))
         out.segments = seg
         var reads: [ReconRead] = []
         reads.reserveCapacity(rows.count)
@@ -411,6 +456,7 @@ public enum Reconstructor {
         }
         out.events = events(out.segments!, entName: job.entName, entLen: job.entLen, strand: job.mainStrand,
                             kind: job.kind, gap: job.gap, contigs: out.contigs!, ltr: job.ltr)
+        if let m = out.model { refineSiteEvents(&out.events!, model: m, kind: job.kind, gap: job.gap) }
         return out
     }
 
@@ -544,8 +590,11 @@ public enum Reconstructor {
     }
 
     /// _tsd
-    static func tsd(_ raw: ReconstructionRawInput, _ insertSpan: [Int], _ upLen: Int) -> ReconTSD {
-        let g = raw.gap ?? 0
+    static func tsd(_ raw: ReconstructionRawInput, _ insertSpan: [Int], _ upLen: Int, trim: Int = 0) -> ReconTSD {
+        // trim: flank bases dropped for junction microhomology -> the duplicated unit is shorter, a deletion longer
+        var g = raw.gap ?? 0
+        if raw.kind == "TSD" && g != 0 { g = max(0, abs(g) - trim); if g == 0 { return ReconTSD(kind: "BLUNT", len: 0) } }
+        else if raw.kind == "DELETION" && g != 0 { g = abs(g) + trim }
         if raw.kind == "TSD" && g != 0 {
             return ReconTSD(kind: "TSD", len: abs(g), up: [upLen - abs(g), upLen],
                             down: [insertSpan[1], insertSpan[1] + abs(g)])

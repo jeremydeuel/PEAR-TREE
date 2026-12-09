@@ -28,30 +28,32 @@ public enum ReviewLogic {
         return nil
     }
 
-    /// util.js elementKey (colour key): L1 / Alu / SVA / ERV / other.
+    /// util.js elementKey (colour key): L1 / Alu / SVA / B1 / B2 / ERV / other.
+    /// Mouse names map to the same keys: L1Md* -> L1 (`hasPrefix("L1")`), B1_* / B2_* their own,
+    /// IAP / ETn / MuLV / MMERVK10C -> ERV with the LTR models.
     public static func elementKey(_ name: String?) -> String {
         let n = (name ?? "").uppercased()
         if n.hasPrefix("L1") || n.contains("LINE") { return "L1" }
         if n.hasPrefix("ALU") { return "Alu" }
         if n.hasPrefix("SVA") { return "SVA" }
-        if n.contains("ERV") || n.contains("LTR") { return "ERV" }
+        if n.hasPrefix("B1_") { return "B1" }
+        if n.hasPrefix("B2_") { return "B2" }
+        if n.contains("ERV") || n.contains("LTR") || n.hasPrefix("IAP") || n.hasPrefix("MULV")
+            || n.hasPrefix("ETN") { return "ERV" }
         return "other"
     }
 
-    /// data.second_required: a first TP on a LINE / ALU / SVA call (cls = effective class).
-    public static func secondRequired(verdict: String?, cls: String?) -> Bool {
-        verdict == "TP" && rteFamily(cls) != nil
-    }
+    /// The second sign-off for LINE / ALU / SVA calls is no longer part of the review: one verdict is final.
+    /// (The web app's data.second_required was: a first TP on a LINE / ALU / SVA call.)
+    public static func secondRequired(verdict: String?, cls: String?) -> Bool { false }
 
-    /// data.final_verdict: '' / 'FP' / 'unsure' / 'TP' / 'pending'.
+    /// '' / 'FP' / 'unsure' / 'TP'. One verdict decides. A second sign-off RECORDED before it was removed
+    /// that rejected a first TP (FP / unsure on a LINE / ALU / SVA call) still counts, so those loci do not
+    /// silently turn into true positives; setting the verdict again (DocumentStore.setReview with
+    /// `clearSecond`) drops it.
     public static func finalVerdict(verdict: String?, verdict2: String?, cls: String?) -> String {
-        if !secondRequired(verdict: verdict, cls: cls) { return verdict ?? "" }
-        switch verdict2 ?? "" {
-        case "TP": return "TP"
-        case "FP": return "FP"
-        case "unsure": return "unsure"
-        default: return "pending"
-        }
+        if verdict == "TP", rteFamily(cls) != nil, let v2 = verdict2, v2 == "FP" || v2 == "unsure" { return v2 }
+        return verdict ?? ""
     }
 
     /// Effective class = reviewer class when non-empty, else the pipeline class (Python `ann_class or cls`).

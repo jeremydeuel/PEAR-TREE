@@ -132,19 +132,18 @@ final class DocWindowController: NSWindowController, NSWindowDelegate {
         guard let m = model else { return false }
         let k = e.charactersIgnoringModifiers ?? ""
         switch e.keyCode {
-        case 123: if m.mode != .tree { m.go(-1); return true }; return false   // ←
-        case 124: if m.mode != .tree { m.go(1); return true }; return false    // →
+        case 123: m.go(-1); return true   // ←
+        case 124: m.go(1); return true    // →
         default: break
         }
         switch k {
         case "?": m.showHelp.toggle(); return true
-        case "t": m.mode = m.mode == .tree ? .locus : .tree; return true
+        case "t": m.jump(.tree); return true
         case "l": m.focusListToken += 1; return true
         case "s": m.cycleTier(); return true
         case "g": m.collapseGenes.toggle(); return true
         default: break
         }
-        if m.mode == .tree { return false }
         switch k {
         case "j": m.go(1)
         case "k": m.go(-1)
@@ -153,17 +152,17 @@ final class DocWindowController: NSWindowController, NSWindowDelegate {
         case "3": m.setVerdict("unsure", advance: true)
         case "0": m.setVerdict("")
         case "n": m.focusNoteToken += 1
-        case "r":
-            if m.mode == .reconstruct { m.mode = .locus } else if m.detail?.somatic != nil { m.mode = .reconstruct } else { NSSound.beep() }
+        case "r": m.jump(.reconstruct)
+        case "c": m.jump(.locus)
         default: return false
         }
         return true
     }
 
     // menu actions (first responder chain reaches the window controller)
-    @objc func setModeLocus(_ s: Any?) { model?.mode = .locus }
-    @objc func setModeReconstruct(_ s: Any?) { model?.mode = .reconstruct }
-    @objc func setModeTree(_ s: Any?) { model?.mode = .tree }
+    @objc func setModeLocus(_ s: Any?) { model?.jump(.locus) }
+    @objc func setModeReconstruct(_ s: Any?) { model?.jump(.reconstruct) }
+    @objc func setModeTree(_ s: Any?) { model?.jump(.tree) }
     @objc func nextLocus(_ s: Any?) { model?.go(1) }
     @objc func prevLocus(_ s: Any?) { model?.go(-1) }
     @objc func showKeys(_ s: Any?) { model?.showHelp = true }

@@ -1,8 +1,21 @@
+def hervk_desc(name):
+    """Description of an HML-2 LTR entry (regenerated when only the HIV entry is rebuilt)."""
+    rmsk = {"LTR5_HS": "LTR5_Hs"}.get(name, name)
+    window, max_div, n = SUBFAMILIES[rmsk]
+    return ("species=human family=HERVK HERV-K (HML-2) LTR: majority-rule consensus of %d full-length "
+            "hs1 %s copies (<= %.0f%% divergence, mafft --auto)" % (n, rmsk, max_div))
+
+
 #!/usr/bin/env python3
 """Build resources/rte_library/ltr_models.fa — the LTR models the review app segments
 provirus insertions against (NOT part of the TPRT element choice; see macapp/SPEC.md).
 
-Two kinds of entry:
+Three kinds of entry:
+
+  LTR_HIV1                  the complete HIV-1 LTR (U3 454 + R 96 + U5 84 = 634 bp), HXB2 / K03455
+      positions 1-634, fetched from NCBI. This is the model a WILD-TYPE provirus integration needs:
+      LTR_LENTI_SIN is U3-deleted, so it explains only ~20 bp of a full U3 junction and the rest of
+      the LTR is drawn as unmatched.
 
   LTR5_HS / LTR5A / LTR5B   HERV-K (HML-2) LTRs: majority-rule consensus (mafft --auto,
       build.py's `mafft_consensus`) of the youngest full-length rmsk copies in the review
@@ -24,6 +37,7 @@ Usage (Jeremy's layout):
 import argparse
 import gzip
 import os
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -38,6 +52,23 @@ SUBFAMILIES = {
     "LTR5_Hs": ((900, 1010), 8.0, 40),
     "LTR5A": ((900, 1010), 12.0, 20),
     "LTR5B": ((900, 1010), 10.0, 40),
+}
+
+# The complete HIV-1 LTR: HXB2 (K03455.1) 1-634 = U3 1-454, R 455-550, U5 551-634.
+HIV1 = ("LTR_HIV1", "K03455.1", 1, 634)
+EFETCH = ("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&id=%s"
+          "&rettype=fasta&retmode=text&seq_start=%d&seq_stop=%d")
+
+# model name -> description written into the FASTA. `species=` and `family=` are read by the app
+# (PTAlign.LtrModel): species "any" models are offered whatever the run's assembly is.
+DESC = {
+    "LTR_LENTI_SIN":
+        "species=any family=lentivirus self-inactivating (U3-deleted) lentiviral vector LTR; modal "
+        "reconstructed insert of the PROVIRUS_LTR loci of PD49226+PD49227 (217/688 junction contigs); "
+        "carries the annotate_v2 HIV-1 LTR probes at U3 0, R 54, U5 173-234",
+    "LTR_HIV1":
+        "species=any family=HIV1 complete HIV-1 LTR (U3 1-454, R 455-550, U5 551-634), HXB2 K03455.1 "
+        "1-634: the wild-type provirus terminus, of which LTR_LENTI_SIN keeps only the U3 ends",
 }
 
 # PTRules.InsertionRules LTR probes -> expected offset in LTR_LENTI_SIN
@@ -65,6 +96,20 @@ def copies(rmsk, name, window, max_div):
     return out
 
 
+def hiv_ltr():
+    """The HIV-1 LTR from NCBI, checked against the PTRules probes (curl: the Mac python has no CA bundle)."""
+    name, acc, start, stop = HIV1
+    body = subprocess.run(["curl", "-sSfL", EFETCH % (acc, start, stop)],
+                          check=True, capture_output=True, text=True).stdout
+    seq = "".join(l.strip() for l in body.split("\n")[1:]).upper()
+    assert len(seq) == 634, len(seq)
+    for probe, off in [("TGGAAGGGCTAATTCACTCCCAA", 0), ("GGTCTCTCTGGTTAGACCAGAT", 454)]:
+        assert seq.find(probe) == off, "%s at %d, expected %d" % (probe, seq.find(probe), off)
+    u5 = "TGTGACTCTGGTAACTAGAGATCCCTCAGACCCTTTTAGTCAGTGTGGAAAATCTCTAGCA"
+    assert seq.endswith(u5), "U5 3' terminus not at the LTR end"
+    return name, seq
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--twobit", required=True)
@@ -74,6 +119,8 @@ def main():
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--check-lenti", action="store_true",
                     help="only verify the committed LTR_LENTI_SIN entry against the probes")
+    ap.add_argument("--hiv-only", action="store_true",
+                    help="keep the committed entries' sequences, (re)fetch LTR_HIV1 and rewrite --out")
     a = ap.parse_args()
 
     if a.check_lenti:
@@ -82,6 +129,18 @@ def main():
             assert seq.find(p) == off, "probe %s at %d, expected %d" % (p, seq.find(p), off)
         assert len(seq) == 234 and seq.endswith("CA"), len(seq)
         print("LTR_LENTI_SIN ok: %d bp, all %d probes at their offsets" % (len(seq), len(LENTI_PROBES)))
+        return
+
+    if a.hiv_only:
+        have = [(n, s.upper()) for n, _, s in read_fasta(a.out)]
+        name, seq = hiv_ltr()
+        kept = [(n, s) for n, s in have if n != name]
+        with open(a.out, "w") as fh:
+            for n, s in kept:
+                write_fasta(fh, n, s, DESC.get(n) or hervk_desc(n))
+                if n == "LTR_LENTI_SIN":
+                    write_fasta(fh, name, seq, DESC[name])
+        print("%s: %d bp written to %s" % (name, len(seq), a.out))
         return
 
     tb = TwoBit(a.twobit)
@@ -99,16 +158,16 @@ def main():
             g = tb.seq(chrom, start, end).upper()
             seqs.append(("%s_%s_%d" % (name, chrom, start + 1), g if strand == "+" else revcomp(g)))
         cons, nseq, _ = mafft_consensus(seqs, a.work, name, threads=a.threads)
-        entries.append((name.upper().replace("LTR5_HS", "LTR5_HS"), cons,
-                        "HERV-K (HML-2) LTR: majority-rule consensus of %d full-length hs1 %s copies "
-                        "(<= %.0f%% divergence, mafft --auto)" % (nseq, name, max_div)))
+        entries.append((name.upper(), cons,
+                        "species=human family=HERVK HERV-K (HML-2) LTR: majority-rule consensus of %d "
+                        "full-length hs1 %s copies (<= %.0f%% divergence, mafft --auto)"
+                        % (nseq, name, max_div)))
         print("%s: %d copies -> %d bp" % (name, nseq, len(cons)), file=sys.stderr)
 
+    hiv_name, hiv_seq = hiv_ltr()
     with open(a.out, "w") as fh:
-        write_fasta(fh, "LTR_LENTI_SIN", lenti,
-                    "self-inactivating (U3-deleted) lentiviral vector LTR; modal reconstructed insert of the "
-                    "PROVIRUS_LTR loci of PD49226+PD49227 (217/688 junction contigs); carries the annotate_v2 "
-                    "HIV-1 LTR probes at U3 0, R 54, U5 173-234")
+        write_fasta(fh, "LTR_LENTI_SIN", lenti, DESC["LTR_LENTI_SIN"])
+        write_fasta(fh, hiv_name, hiv_seq, DESC[hiv_name])
         for name, cons, desc in entries:
             write_fasta(fh, name, cons, desc)
 

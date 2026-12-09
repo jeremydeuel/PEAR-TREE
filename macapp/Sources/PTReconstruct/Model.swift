@@ -82,9 +82,14 @@ func ops(_ a: Alignment) -> [AlignOp] {
 }
 
 /// place: best placement of one read on the model (+ split part for a long unaligned end).
-func place(_ seq: Bytes, _ model: EncodedRef) -> ReadPlacement? {
+/// `anchor` (CLIP reads): the read's own junction. A free placement that misses it is replaced by one pinned there.
+func place(_ seq: Bytes, _ model: EncodedRef, anchor: ClipAnchor? = nil) -> ReadPlacement? {
     let pq = PreparedQuery(bytes: seq)
-    guard let a = best(pq, model, BOTH), a.qEnd - a.qStart >= 20 else { return nil }
+    var a = best(pq, model, BOTH)
+    if let x = a, x.qEnd - x.qStart < 20 { a = nil }
+    if let anchor, !atOwnJunction(a, anchor), let pinned = anchoredAlignment(seq, model.seq, anchor),
+       a == nil || a!.identity < ANCHOR_KEEP_FREE_ID || pinned.identity >= a!.identity - 0.02 { a = pinned }
+    guard let a else { return nil }
     var d = ReadPlacement(start: a.rStart, end: a.rEnd, strand: a.strand.rawValue, qStart: a.qStart, qEnd: a.qEnd,
                           qlen: a.qlen, identity: pyRound(a.identity, 4), mismatches: a.mismatches, gaps: a.gaps,
                           score: a.score, ops: ops(a), aln: AlignmentText(q: a.qAln, m: a.match, r: a.rAln))
@@ -99,6 +104,137 @@ func place(_ seq: Bytes, _ model: EncodedRef) -> ReadPlacement? {
     }
     maskPostHomopolymer(&d)
     return d
+}
+
+// MARK: - junction-anchored placement of clip reads
+//
+// A CLIP read was found by the pipeline as flank sequence ending (side R) or starting (side L) exactly at its
+// junction. Free local alignment loses that: in a tandem repeat a shifted register scores as well or better (PD4781
+// 21:47419885-47419892: the R clips landed 66-132 bp upstream), and a clip that is itself reference sequence nearby
+// pulls the whole read there (PD48402 chr7:3954506-3954527: the L clips are the flank 270 bp upstream, a repeat
+// contraction, and were drawn 330+ bp from the junction they prove). Either way the junction looked uncovered.
+
+/// The junction a CLIP read belongs to: `side` "R" = upstream flank then insert (junction = insert start),
+/// "L" = insert then downstream flank (junction = insert end). Allele coordinates, read allele-forward.
+struct ClipAnchor: Equatable, Sendable {
+    var side: String
+    var junction: Int
+}
+
+let ANCHOR_MIN = 15          // flank-side bases an anchored read must hold
+let ANCHOR_SEED = 12         // flank bases at the junction searched in the read (<= 1 mismatch)
+let ANCHOR_MIN_ID = 0.85     // identity of the flank side
+/// A free placement at least this identical is kept unless the pinned one is as good: the read then really is that
+/// sequence (PD4781 19:55967384-55967413: clips matching the hs1 flank 100 % one repeat period away, 89 % when pinned --
+/// hs1 carries a different copy number than the assembly the call was made on).
+let ANCHOR_KEEP_FREE_ID = 0.9
+
+/// Does a placement already put the read's flank side on its own junction?
+func atOwnJunction(_ a: Alignment?, _ c: ClipAnchor) -> Bool {
+    guard let a, a.strand == .plus else { return false }
+    let j = c.junction
+    return c.side == "R" ? (a.rStart <= j - ANCHOR_MIN && a.rEnd >= j - 3) : (a.rStart <= j + 3 && a.rEnd >= j + ANCHOR_MIN)
+}
+
+/// One arm of a pinned alignment: q[0...] against r[0...] from a fixed origin, free end (best-scoring cell).
+struct Extension {
+    var score = 0, qLen = 0, rLen = 0
+    var qAln: Bytes = [], rAln: Bytes = []
+    var same = 0, mismatches = 0, gaps = 0
+    var identity: Double { let n = qAln.count; return n > 0 ? Double(same) / Double(n) : 0 }
+}
+
+/// Affine-gap extension (align.DEFAULT_PARAMS) of q along r, both starting at the origin.
+func extend(_ q: Bytes, _ r: Bytes, _ p: AlignParams = .default) -> Extension {
+    let n = q.count, m = r.count
+    if n == 0 || m == 0 { return Extension() }
+    let w = m + 1, NEG = Int.min / 4
+    let go = Int(p.gapOpen), ge = Int(p.gapExtend)
+    var H = [Int](repeating: NEG, count: (n + 1) * w), E = H, F = H      // E: gap in the read, F: gap in the model
+    H[0] = 0
+    for j in 1...m { E[j] = go + ge * (j - 1); H[j] = E[j] }
+    var bi = 0, bj = 0, bv = 0
+    for i in 1...n {
+        F[i * w] = go + ge * (i - 1); H[i * w] = F[i * w]
+        let x = upperByte(q[i - 1])
+        for j in 1...m {
+            let y = upperByte(r[j - 1])
+            let s = (x == C.N || y == C.N) ? Int(p.nScore) : (x == y ? Int(p.match) : Int(p.mismatch))
+            let k = i * w + j
+            E[k] = max(H[k - 1] + go, E[k - 1] + ge)
+            F[k] = max(H[k - w] + go, F[k - w] + ge)
+            H[k] = max(H[k - w - 1] + s, E[k], F[k])
+            if H[k] > bv { bv = H[k]; bi = i; bj = j }
+        }
+    }
+    var out = Extension(score: bv, qLen: bi, rLen: bj)
+    var i = bi, j = bj, state = 0                                        // 0 = H, 1 = E, 2 = F
+    var qa: Bytes = [], ra: Bytes = []
+    while i > 0 || j > 0 {
+        let k = i * w + j
+        if state == 0 {
+            if i > 0, j > 0 {
+                let x = upperByte(q[i - 1]), y = upperByte(r[j - 1])
+                let s = (x == C.N || y == C.N) ? Int(p.nScore) : (x == y ? Int(p.match) : Int(p.mismatch))
+                if H[k] == H[k - w - 1] + s {
+                    qa.append(q[i - 1]); ra.append(r[j - 1])
+                    if x == y { out.same += 1 } else if x != C.N && y != C.N { out.mismatches += 1 }
+                    i -= 1; j -= 1
+                    continue
+                }
+            }
+            state = (j > 0 && H[k] == E[k]) ? 1 : 2
+        } else if state == 1 {
+            qa.append(C.dash); ra.append(r[j - 1]); out.gaps += 1
+            if j == 1 || E[k] == H[k - 1] + go { state = 0 }
+            j -= 1
+        } else {
+            qa.append(q[i - 1]); ra.append(C.dash); out.gaps += 1
+            if i == 1 || F[k] == H[k - w] + go { state = 0 }
+            i -= 1
+        }
+    }
+    out.qAln = qa.reversed(); out.rAln = ra.reversed()
+    return out
+}
+
+/// The read aligned through its own junction: the flank side pinned to end (R) / start (L) exactly there, both arms
+/// extended as far as they score. nil when the read does not hold the flank's junction bases or its flank side is
+/// short or poor -- the caller then keeps the free placement.
+func anchoredAlignment(_ seq: Bytes, _ model: Bytes, _ c: ClipAnchor) -> Alignment? {
+    let j = c.junction, n = seq.count, isR = c.side == "R"
+    guard n >= ANCHOR_MIN, isR ? (j >= ANCHOR_SEED && j <= model.count) : (j >= 0 && j + ANCHOR_SEED <= model.count)
+    else { return nil }
+    let seed = isR ? Array(model[(j - ANCHOR_SEED)..<j]) : Array(model[j..<(j + ANCHOR_SEED)])
+    if seed.contains(where: { upperByte($0) == C.N }) { return nil }
+    var bestHit: (total: Int, k: Int, l: Extension, r: Extension)? = nil
+    // k = read offset of the junction
+    let ks = isR ? Array(ANCHOR_SEED...n) : Array(0...(n - ANCHOR_SEED))
+    for k in ks {
+        let s0 = isR ? k - ANCHOR_SEED : k
+        var mm = 0
+        for t in 0..<ANCHOR_SEED where upperByte(seq[s0 + t]) != upperByte(seed[t]) { mm += 1; if mm > 1 { break } }
+        if mm > 1 { continue }
+        let pad = 20
+        let l = extend(Bytes(seq[..<k].reversed()), Bytes(model[max(0, j - k - pad)..<j].reversed()))
+        let r = extend(Bytes(seq[k...]), Bytes(model[j..<min(model.count, j + (n - k) + pad)]))
+        let flank = isR ? l : r
+        guard flank.qLen >= ANCHOR_MIN, flank.identity >= ANCHOR_MIN_ID else { continue }
+        let total = l.score + r.score
+        if bestHit == nil || total > bestHit!.total { bestHit = (total, k, l, r) }
+    }
+    guard let h = bestHit else { return nil }
+    let qa = Bytes(h.l.qAln.reversed()) + h.r.qAln, ra = Bytes(h.l.rAln.reversed()) + h.r.rAln
+    var m = Bytes(); m.reserveCapacity(qa.count)
+    for t in 0..<qa.count {
+        m.append(qa[t] == C.dash || ra[t] == C.dash ? UInt8(ascii: " ")
+                 : (upperByte(qa[t]) == upperByte(ra[t]) ? UInt8(ascii: "|") : UInt8(ascii: ".")))
+    }
+    let same = h.l.same + h.r.same
+    return Alignment(score: h.total, qStart: h.k - h.l.qLen, qEnd: h.k + h.r.qLen, rStart: j - h.l.rLen,
+                     rEnd: j + h.r.rLen, strand: .plus, cigar: "", qAln: str(qa), match: str(m), rAln: str(ra),
+                     identity: qa.isEmpty ? 0 : Double(same) / Double(qa.count), mismatches: h.l.mismatches + h.r.mismatches,
+                     gaps: h.l.gaps + h.r.gaps, qlen: n)
 }
 
 /// Bases read after a long homopolymer are Illumina dephasing noise (AX001 chr9:19365708-19365719: mates that read
@@ -156,13 +292,14 @@ func maskPostHomopolymer(_ d: inout ReadPlacement, minRun: Int = 20) {
 }
 
 /// _place_all (the Python maps over a thread pool; results are per read, order kept).
-func placeAll(_ reads: [Bytes], _ model: Bytes, parallel: Bool) -> [ReadPlacement?] {
+func placeAll(_ reads: [Bytes], _ model: Bytes, parallel: Bool, anchors: [ClipAnchor?]? = nil) -> [ReadPlacement?] {
     let mc = EncodedRef(bytes: upper(model))
-    if !parallel || reads.count < 8 { return reads.map { place($0, mc) } }
+    let an: (Int) -> ClipAnchor? = { i in anchors.flatMap { i < $0.count ? $0[i] : nil } }
+    if !parallel || reads.count < 8 { return reads.enumerated().map { place($1, mc, anchor: an($0)) } }
     var out = [ReadPlacement?](repeating: nil, count: reads.count)
     out.withUnsafeMutableBufferPointer { buf in
         let p = buf.baseAddress!
-        DispatchQueue.concurrentPerform(iterations: reads.count) { i in p[i] = place(reads[i], mc) }
+        DispatchQueue.concurrentPerform(iterations: reads.count) { i in p[i] = place(reads[i], mc, anchor: an(i)) }
     }
     return out
 }

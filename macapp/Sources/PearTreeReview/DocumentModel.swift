@@ -8,20 +8,23 @@ import PTStore
 import PTTree
 import PTLocus
 
+/// The sections of the single locus view (one scrolling page): jump targets of the toolbar / keys / menu.
 enum Mode: String, CaseIterable, Identifiable {
-    case locus, reconstruct, tree
+    case reconstruct, locus, tree
     var id: String { rawValue }
-    var title: String { switch self { case .locus: "Locus"; case .reconstruct: "Reconstruct"; case .tree: "Tree" } }
+    var title: String { switch self { case .reconstruct: "Reconstruction"; case .locus: "Site & clips"; case .tree: "Tree" } }
+    /// scroll anchor of the section
+    var anchor: String { switch self { case .reconstruct: "sec-recon"; case .locus: "grp-site"; case .tree: "sec-tree" } }
 }
 
-/// The list's verdict filter (final verdicts; "pending" = first-pass TP awaiting the second sign-off).
+/// The list's verdict filter.
 enum VerdictFilter: String, CaseIterable, Identifiable {
-    case all, unreviewed, reviewed, tp, pending, fp, unsure
+    case all, unreviewed, reviewed, tp, fp, unsure
     var id: String { rawValue }
     var title: String {
         switch self {
         case .all: "any verdict"; case .unreviewed: "not reviewed"; case .reviewed: "reviewed"
-        case .tp: "TP (final)"; case .pending: "pending second sign-off"; case .fp: "FP (final)"; case .unsure: "unsure (final)"
+        case .tp: "TP"; case .fp: "FP"; case .unsure: "unsure"
         }
     }
 }
@@ -57,20 +60,18 @@ final class DocumentModel {
     var moreFiltersActive: Bool { tprtCall != nil || minCarriers != nil }
     var sort: LocusSort = .order { didSet { if sort != oldValue { refreshList(recomputeNav: true) } } }
     private(set) var summaries: [LocusSummary] = []
+    /// Balanced SVs whose two breakpoints are both loci of this document, in the same tips (PTModels.BalancedSV):
+    /// the list keeps the two rows together and the locus page draws the rearrangement they prove.
+    private(set) var svPairs: [BalancedSVPair] = []
+    @ObservationIgnored private var svPairOf: [String: BalancedSVPair] = [:]
+    func svPair(for id: String) -> BalancedSVPair? { svPairOf[id] }
     var selectedID: String? {
         didSet { if selectedID != oldValue, selectedID != nil { load() } }
     }
 
     // ---- detail
-    var mode: Mode = .locus {
-        didSet {
-            guard mode != oldValue else { return }
-            if mode == .reconstruct, recon?.id != selectedID { load() }
-            if mode == .tree { buildTree() }
-            if mode != .reconstruct { recon = nil }      // keep memory small: only the visible view's data
-            onModeChange?(mode)
-        }
-    }
+    /// Scroll the single view to a section.
+    func jump(_ m: Mode) { scrollTarget = m.anchor; onModeChange?(m) }
     private(set) var detail: LocusDetail?
     private(set) var row: LocusRow?
     private(set) var recon: Reconstruction?
@@ -83,9 +84,7 @@ final class DocumentModel {
 
     // ---- review drafts
     var noteDraft = ""
-    var note2Draft = ""
     var reviewMsg = ""
-    var review2Msg = ""
     var annChoice = ""          // "" = pipeline class, OTHER = free text
     var annFree = ""
     var annNote = ""
@@ -94,11 +93,15 @@ final class DocumentModel {
     static let OTHER = "__other__"
 
     // ---- tree
-    var treeVerdicts: Set<String> = Set((UserDefaults.standard.string(forKey: "treeVerdicts") ?? "TP,pending").split(separator: ",").map(String.init)) {
+    var treeVerdicts: Set<String> = Set((UserDefaults.standard.string(forKey: "treeVerdicts") ?? "TP").split(separator: ",").map(String.init)) {
         didSet { UserDefaults.standard.set(treeVerdicts.sorted().joined(separator: ","), forKey: "treeVerdicts"); buildTree() }
     }
     var cladogram = UserDefaults.standard.bool(forKey: "treeClado") {
         didSet { UserDefaults.standard.set(cladogram, forKey: "treeClado") }
+    }
+    /// Depth axis as log10(1 + SBS) (ignored in cladogram mode).
+    var treeLogSBS = UserDefaults.standard.bool(forKey: "treeLogSBS") {
+        didSet { UserDefaults.standard.set(treeLogSBS, forKey: "treeLogSBS") }
     }
     /// Insertion labels: nil = automatic (on up to 25 insertions shown); an explicit choice is remembered.
     var treeLabelsChoice: Bool? = UserDefaults.standard.object(forKey: "treeLabelsChoice") as? Bool {
@@ -141,7 +144,9 @@ final class DocumentModel {
         assembly = store.assembly
         meta = store.runMeta()
         annotationClasses = store.annotationClasses()
+        recomputeSVPairs()
         refreshList(recomputeNav: false)
+        buildTree()
     }
 
     deinit { dlog("DocumentModel deinit") }
@@ -157,25 +162,46 @@ final class DocumentModel {
         case .unreviewed: f.reviewed = "no"
         case .reviewed: f.reviewed = "yes"
         case .tp: f.finalVerdicts = ["TP"]
-        case .pending: f.finalVerdicts = ["pending"]
         case .fp: f.finalVerdicts = ["FP"]
         case .unsure: f.finalVerdicts = ["unsure"]
         }
         return f
     }
 
-    /// Keys 1/2/3/0 act on the second sign-off (the web app's `?queue=somatic`).
-    var secondMode: Bool { verdictFilter == .pending && detail?.review?.secondRequired == true }
-
     var tiers: [String] { (meta.somatic?.tiers.keys.sorted() ?? []).filter { $0 != "null" } }
 
     func refreshList(recomputeNav: Bool) {
         guard let store else { return }
-        summaries = store.summaries(filter: filter, sort: sort)
-        if recomputeNav, let id = selectedID {
-            let nb = store.neighbours(of: id, filter: filter, sort: sort)
-            navPrev = nb.prev; navNext = nb.next
+        var rows = store.summaries(filter: filter, sort: sort)
+        if !svPairs.isEmpty {
+            // the two breakpoints of one balanced SV sit together, at the place of the first one in the sort
+            let by = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            rows = BalancedSV.grouped(rows.map(\.id), pairs: svPairs).compactMap { by[$0] }
         }
+        summaries = rows
+        if recomputeNav, let id = selectedID {
+            if let nb = listNeighbours(id) { navPrev = nb.prev; navNext = nb.next }
+            else { let nb = store.neighbours(of: id, filter: filter, sort: sort); navPrev = nb.prev; navNext = nb.next }
+        }
+    }
+
+    /// (prev, next, index) of `id` in the list as shown (grouped), nil when a filter hides it.
+    private func listNeighbours(_ id: String) -> (prev: String?, next: String?, index: Int)? {
+        guard let i = summaries.firstIndex(where: { $0.id == id }) else { return nil }
+        return (i > 0 ? summaries[i - 1].id : nil, i + 1 < summaries.count ? summaries[i + 1].id : nil, i)
+    }
+
+    /// Pair up the balanced-SV breakpoints (on open and after a re-classification).
+    func recomputeSVPairs() {
+        guard let store else { return }
+        svPairs = store.balancedSVPairs()
+        svPairOf = [:]
+        for p in svPairs { svPairOf[p.a.id] = p; svPairOf[p.b.id] = p }
+    }
+
+    /// List row of a locus, whatever the list filter.
+    func summary(_ id: String) -> LocusSummary? {
+        summaries.first { $0.id == id } ?? store?.summaries().first { $0.id == id }
     }
 
     func resetFilters() {
@@ -210,7 +236,7 @@ final class DocumentModel {
         let g = gen.next()
         loading = true
         loadError = nil
-        let wantRecon = mode == .reconstruct
+        let wantRecon = true
         let f = filter, s = sort
         let box = UncheckedBox(value: store)
         let t0 = Date()
@@ -242,11 +268,16 @@ final class DocumentModel {
         loading = false
         loadError = error
         let changed = d?.id != detail?.id
+        var d = d
+        navPrev = d?.prevId; navNext = d?.nextId
+        if let id = d?.id, let nb = listNeighbours(id) {      // the list as shown (balanced-SV pairs grouped)
+            navPrev = nb.prev; navNext = nb.next
+            d?.prevId = nb.prev; d?.nextId = nb.next; d?.index = nb.index
+        }
         detail = d
         self.row = row
         recon = wantRecon ? r : nil
         reconMissing = wantRecon && r == nil
-        navPrev = d?.prevId; navNext = d?.nextId
         if changed { selectedRead = nil }
         syncDrafts()
     }
@@ -255,7 +286,7 @@ final class DocumentModel {
     private func prefetch(_ id: String?, gen g: Int) {
         guard let id, let store else { return }
         let box = UncheckedBox(value: store)
-        let wantRecon = mode == .reconstruct
+        let wantRecon = true
         let genRef = gen
         queue.async {
             guard genRef.isCurrent(g) else { return }
@@ -269,9 +300,7 @@ final class DocumentModel {
     private func syncDrafts() {
         let rv = detail?.review ?? .unreviewed
         noteDraft = rv.note
-        note2Draft = rv.note2 ?? ""
-        reviewMsg = rv.verdict.isEmpty ? "not reviewed" : "saved: \(rv.verdict)"
-        review2Msg = secondMode ? "keys 1 / 2 / 3 / 0 set the second sign-off" : ""
+        reviewMsg = rv.verdict.isEmpty ? "not reviewed" : "saved: \(rv.final ?? rv.verdict)"
         let ov = detail?.annotationOverride ?? .empty
         if ov.class.isEmpty { annChoice = ""; annFree = "" }
         else if annotationClasses.contains(ov.class) { annChoice = ov.class; annFree = "" }
@@ -291,32 +320,20 @@ final class DocumentModel {
     /// From the tree: open a locus (dropping list filters that would hide it).
     func open(_ id: String) {
         if !summaries.contains(where: { $0.id == id }) { resetFilters() }
-        mode = .locus
         selectedID = id
     }
 
     // MARK: - reviews
 
-    func setVerdict(_ v: String, advance: Bool = false, second: Bool? = nil) {
+    /// One verdict is final (a second review recorded earlier is dropped when the verdict is set again).
+    func setVerdict(_ v: String, advance: Bool = false) {
         guard let store, let id = detail?.id else { return }
-        let useSecond = second ?? secondMode
         do {
-            if useSecond {
-                guard detail?.review?.secondRequired == true else { return }
-                try store.setReview2(id, verdict: v, note: note2Draft)
-                review2Msg = v.isEmpty ? "second sign-off cleared" : "second sign-off saved: \(v)"
-            } else {
-                let had2 = detail?.review?.verdict2 ?? ""
-                try store.setReview(id, verdict: v, note: noteDraft)
-                reviewMsg = v.isEmpty ? "verdict cleared" : "saved: \(v)"
-                let now = store.review(id)
-                if !had2.isEmpty && (now?.verdict2 ?? "").isEmpty {
-                    review2Msg = "first verdict changed: second sign-off (\(had2)) withdrawn"
-                }
-            }
+            try store.setReview(id, verdict: v, note: noteDraft, clearSecond: true)
+            reviewMsg = v.isEmpty ? "verdict cleared" : "saved: \(v)"
             status = "review saved for \(id)"
         } catch {
-            if useSecond { review2Msg = "save FAILED: \(error)" } else { reviewMsg = "save FAILED: \(error)" }
+            reviewMsg = "save FAILED: \(error)"
             status = "review save failed"
             return
         }
@@ -327,21 +344,15 @@ final class DocumentModel {
     }
 
     /// Note edits (field commit / focus lost): re-save the current verdict with the new note.
-    func saveNote(second: Bool) {
+    func saveNote() {
         guard let store, let id = detail?.id else { return }
         let rv = detail?.review ?? .unreviewed
         do {
-            if second {
-                guard rv.secondRequired == true, note2Draft != (rv.note2 ?? "") else { return }
-                try store.setReview2(id, verdict: rv.verdict2 ?? "", note: note2Draft)
-                review2Msg = "note saved"
-            } else {
-                guard noteDraft != rv.note else { return }
-                try store.setReview(id, verdict: rv.verdict, note: noteDraft)
-                reviewMsg = "note saved"
-            }
+            guard noteDraft != rv.note else { return }
+            try store.setReview(id, verdict: rv.verdict, note: noteDraft)
+            reviewMsg = "note saved"
         } catch {
-            if second { review2Msg = "save FAILED: \(error)" } else { reviewMsg = "save FAILED: \(error)" }
+            reviewMsg = "save FAILED: \(error)"
         }
         refreshReview(keepDrafts: true)
     }
@@ -352,16 +363,15 @@ final class DocumentModel {
         detail?.annotationOverride = store.annotation(id)
         if !keepDrafts {
             noteDraft = detail?.review?.note ?? ""
-            note2Draft = detail?.review?.note2 ?? ""
         }
         refreshList(recomputeNav: false)
-        if mode == .tree { buildTree() }
+        buildTree()
     }
 
-    func saveAnnotation(clear: Bool = false) {
+    /// Reviewer class from the class menu: `class` "" = back to the pipeline class (the note is kept unless `clear`).
+    func saveAnnotation(clear: Bool = false, class picked: String) {
         guard let store, let id = detail?.id else { return }
-        let cls = clear ? "" : (annChoice == Self.OTHER ? annFree.trimmingCharacters(in: .whitespaces) : annChoice)
-        if !clear && annChoice == Self.OTHER && cls.isEmpty { annMsg = "type a class first"; annMsgIsError = true; return }
+        let cls = clear ? "" : picked.trimmingCharacters(in: .whitespaces)
         let note = clear ? "" : annNote
         do {
             let cur = try store.setAnnotation(id, class: cls, note: note,
@@ -407,7 +417,8 @@ final class DocumentModel {
                     dlog("reclassification failed: \(e)")
                     self.reclassText = "re-classification failed: \(e)"
                 }
-                self.refreshList(recomputeNav: false)
+                self.recomputeSVPairs()
+                self.refreshList(recomputeNav: true)
                 if let id = self.detail?.id { self.row = self.store?.locusRow(id) }
             }
         }
@@ -416,11 +427,11 @@ final class DocumentModel {
     // MARK: - tree
 
     func buildTree() {
-        guard let store, mode == .tree else { return }
+        guard let store else { return }
         let g = treeGen.next()
         treeLoading = true
         let box = UncheckedBox(value: store)
-        let verdicts = ["TP", "pending", "unsure", "FP"].filter { treeVerdicts.contains($0) }
+        let verdicts = ["TP", "unsure", "FP"].filter { treeVerdicts.contains($0) }
         let patient = self.patient
         queue.async { [weak self] in
             _ = self
@@ -439,7 +450,6 @@ final class DocumentModel {
                 guard let self, self.treeGen.isCurrent(g) else { return }
                 self.treeView = box2.value
                 self.treeLoading = false
-                self.status = "\(box2.value.insertions?.count ?? 0) insertion(s) on the tree"
             }
         }
     }
@@ -461,7 +471,8 @@ final class DocumentModel {
             let msg = "\(url.lastPathComponent): \(r.matched) of \(r.tips) tips are colonies of this run"
             status = msg
             treeView = nil
-            if mode == .tree { buildTree() } else { mode = .tree }
+            buildTree()
+            jump(.tree)
             return msg
         } catch {
             status = "tree not attached: \(error)"

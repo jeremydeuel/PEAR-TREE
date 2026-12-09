@@ -189,9 +189,11 @@ public enum Rte {
     /// rte.family_of
     public static func familyOf(_ name: String) -> String {
         let u = name.uppercased()
-        if u.hasPrefix("L1") { return "L1" }
+        if u.hasPrefix("L1") { return "L1" }       // human L1HS/L1PA*, mouse L1Md*
         if u.hasPrefix("ALU") { return "Alu" }
         if u.hasPrefix("SVA") { return "SVA" }
+        if u.hasPrefix("B1_") { return "B1" }     // mouse 7SL-derived SINE (the Alu analogue)
+        if u.hasPrefix("B2_") { return "B2" }     // mouse tRNA-derived SINE
         return "other"
     }
 
@@ -260,20 +262,50 @@ public enum Rte {
 
 // MARK: - Library
 
-/// One entry of `ltr_models.fa` (see tools/rte_library/build_ltr_models.py).
-/// `family`: "lentivirus" for the vector LTR (`LTR_LENTI*`), "HERVK" for the HML-2 LTRs (`LTR5*`).
+/// The species a library sequence belongs to. `any`: offered whatever the run's assembly is (an
+/// exogenous retrovirus / a vector provirus is not part of any host genome).
+public enum RteSpecies: String, Sendable, CaseIterable {
+    case human, mouse, any
+    /// The species of a run's discovery assembly ("GRCh38" / "GRCm39" / ...); nil when unrecognised.
+    public static func of(assembly: String) -> RteSpecies? {
+        let a = assembly.lowercased()
+        if a.hasPrefix("grch") || a.hasPrefix("hg") || a.hasPrefix("hs") || a.contains("sapiens") { return .human }
+        if a.hasPrefix("grcm") || a.hasPrefix("mm") || a.contains("musculus") { return .mouse }
+        return nil
+    }
+    /// Is a sequence of `self` offered for a run of `runSpecies`? (`any` always is.)
+    public func offered(to runSpecies: RteSpecies) -> Bool { self == .any || self == runSpecies }
+}
+
+/// One entry of an `ltr_models*.fa` file (tools/rte_library/build_ltr_models.py and
+/// build_mouse_models.py): a retrovirus / ERV model, which integrates as a provirus and therefore has
+/// LTR termini instead of the poly-A + TSD hallmark of a TPRT element.
+/// `family` / `species` come from `family=` / `species=` tokens in the FASTA description.
 public struct LtrModel: Sendable {
     public let name: String
     public let family: String
+    public let species: RteSpecies
     public let desc: String
     public let ref: EncodedRef
     public var len: Int { ref.count }
-    public init(name: String, family: String, desc: String, ref: EncodedRef) {
-        self.name = name; self.family = family; self.desc = desc; self.ref = ref
+    public init(name: String, family: String, species: RteSpecies, desc: String, ref: EncodedRef) {
+        self.name = name; self.family = family; self.species = species; self.desc = desc; self.ref = ref
     }
-    /// family of a model name (the file carries no family column)
-    public static func familyOf(_ name: String) -> String {
-        name.uppercased().hasPrefix("LTR_LENTI") ? "lentivirus" : "HERVK"
+    /// `key=value` token of a FASTA description, nil when absent.
+    public static func tag(_ key: String, _ desc: String) -> String? {
+        for f in desc.split(whereSeparator: { $0 == " " || $0 == "\t" }) where f.hasPrefix(key + "=") {
+            let v = f.dropFirst(key.count + 1)
+            if !v.isEmpty { return String(v) }
+        }
+        return nil
+    }
+    /// family of a model, from the description's `family=` or (older files) its name
+    public static func familyOf(_ name: String, desc: String = "") -> String {
+        if let f = tag("family", desc) { return f }
+        let u = name.uppercased()
+        if u.hasPrefix("LTR_LENTI") { return "lentivirus" }
+        if u.hasPrefix("LTR_HIV") { return "HIV1" }
+        return "HERVK"
     }
 }
 
@@ -286,10 +318,15 @@ public final class RteLibrary: @unchecked Sendable {
     public let landmarks: [String: [RteLandmark]]
     /// active.tsv rows by id
     public let active: [String: [String: String]]
-    /// `ltr_models.fa`: retroviral LTR models (lentiviral vector / HERV-K HML-2). Deliberately NOT in
+    /// `ltr_models*.fa`: retrovirus / ERV models (HIV-1 and the lentiviral vector, HERV-K HML-2, and
+    /// from ltr_models_mouse.fa the mouse IAP / ETn / MMERVK10C / MuLV). Deliberately NOT in
     /// `entries`: they take no part in the RTE (L1/Alu/SVA) classification, only in the insert
-    /// reconstruction and the LTR terminus rules. Empty when the file is absent.
+    /// reconstruction and the LTR terminus rules. Empty when no such file is present.
     public let ltrModels: [LtrModel]
+    /// `mouse_consensus.fa`: the mouse TPRT consensi (L1Md* / B1_* / B2_*), kept out of `entries` for
+    /// the same reason — the RTE classification is the human pipeline's. Used by the reconstruction's
+    /// element choice when the run is a mouse run. Empty when the file is absent.
+    public let mouseConsensus: [RteEntry]
 
     // k-mer index (CSR): sorted unique k-mers, offsets into ids
     private let kKeys: [UInt32]
@@ -367,14 +404,27 @@ public final class RteLibrary: @unchecked Sendable {
         entries = ents
 
         var ltrs: [LtrModel] = []
-        let ltrURL = libDir.appendingPathComponent("ltr_models.fa")
-        if FileManager.default.fileExists(atPath: ltrURL.path) {
-            for (name, desc, seq) in try RteLibrary.readFasta(ltrURL) {
-                ltrs.append(LtrModel(name: name, family: LtrModel.familyOf(name), desc: desc,
-                                     ref: EncodedRef(bytes: Align.upper(Array(seq.utf8)))))
+        for file in ["ltr_models.fa", "ltr_models_mouse.fa"] {
+            let url = libDir.appendingPathComponent(file)
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            for (name, desc, seq) in try RteLibrary.readFasta(url) {
+                let sp = LtrModel.tag("species", desc).flatMap { RteSpecies(rawValue: $0) } ?? .human
+                ltrs.append(LtrModel(name: name, family: LtrModel.familyOf(name, desc: desc), species: sp,
+                                     desc: desc, ref: EncodedRef(bytes: Align.upper(Array(seq.utf8)))))
             }
         }
         ltrModels = ltrs
+
+        var mouse: [RteEntry] = []
+        let mouseURL = libDir.appendingPathComponent("mouse_consensus.fa")
+        if FileManager.default.fileExists(atPath: mouseURL.path) {
+            for (name, _, seq) in try RteLibrary.readFasta(mouseURL) {
+                mouse.append(RteEntry(library: "mouse_consensus", name: name, subfamily: name,
+                                      family: Rte.familyOf(name), active: false, info: [:],
+                                      ref: EncodedRef(bytes: Align.upper(Array(seq.utf8)))))
+            }
+        }
+        mouseConsensus = mouse
 
         // k-mer index: (kmer << 16 | id) sorted
         precondition(ents.count < 65536)

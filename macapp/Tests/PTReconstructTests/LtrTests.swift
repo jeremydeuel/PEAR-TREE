@@ -39,7 +39,8 @@ final class PTReconstructLtrTests: XCTestCase {
     func library() throws -> RteLibrary { try RteLibrary(libDir: libDir) }
 
     /// Builds one locus whose insert is `insert` with a 6 bp TSD, plus reads tiling the allele.
-    private func synth(_ insert: String, tsd: Int = 6, readLen: Int = 151, step: Int = 25)
+    private func synth(_ insert: String, tsd: Int = 6, readLen: Int = 151, step: Int = 25,
+                       assembly: String = "hs1")
         -> (LocusDetail, ReconstructionRawInput, SynthContext) {
         var rng = RNG()
         let up = rng.bases(3000), down = rng.bases(3000)
@@ -60,7 +61,7 @@ final class PTReconstructLtrTests: XCTestCase {
         // clips: the insert as seen from each junction (hs1-site-forward, upper case)
         let clips = [Clip(side: "R", discoverySide: "R", label: "R", seq: insert, source: "combined"),
                      Clip(side: "L", discoverySide: "L", label: "L", seq: insert, source: "combined")]
-        let disc = Discovery(assembly: "hs1", contig: "chrS", start: site, end: site + tsd, gap: tsd,
+        let disc = Discovery(assembly: assembly, contig: "chrS", start: site, end: site + tsd, gap: tsd,
                             kind: "TSD", oneSidedToken: nil, tokenOn: nil)
         let detail = LocusDetail(id: "chrS:\(site)-\(site + tsd)", patient: "SYN", discovery: disc,
                                  lift: Lift(ok: true, contig: "chrS", start: site, end: site + tsd,
@@ -74,8 +75,8 @@ final class PTReconstructLtrTests: XCTestCase {
         return (detail, ReconstructionRawInput(reads: reads, gap: tsd, kind: "TSD"), SynthContext(chrom: chrom))
     }
 
-    private func run(_ insert: String, ltrOverlay: Bool = true) throws -> Reconstruction {
-        let (detail, raw, ctx) = synth(insert)
+    private func run(_ insert: String, ltrOverlay: Bool = true, assembly: String = "hs1") throws -> Reconstruction {
+        let (detail, raw, ctx) = synth(insert, assembly: assembly)
         let lib = try library()
         let job = Reconstructor.prepare(detail: detail, raw: raw, library: lib, context: ctx, parallel: false,
                                         ltrOverlay: ltrOverlay)
@@ -167,5 +168,107 @@ final class PTReconstructLtrTests: XCTestCase {
             let off = try run(seq, ltrOverlay: false)
             XCTAssertEqual(try PTJSON.encode(r), try PTJSON.encode(off), "\(name): overlay altered the result")
         }
+    }
+
+    // MARK: HIV-1 (wild-type provirus)
+
+    /// The complete HIV-1 LTR is in the library, and the SIN vector model is only its U3 ends: without
+    /// LTR_HIV1 a wild-type provirus junction is mostly unmatched, which is the bug this fixes.
+    func testHiv1LtrIsInTheLibraryAndTheSinModelIsNotEnough() throws {
+        let lib = try library()
+        let hiv = try XCTUnwrap(lib.ltrModels.first { $0.name == "LTR_HIV1" }, "no LTR_HIV1 in ltr_models.fa")
+        XCTAssertEqual(hiv.family, "HIV1")
+        XCTAssertEqual(hiv.species, .any, "an exogenous retrovirus belongs to no host genome")
+        XCTAssertEqual(hiv.len, 634)                                      // U3 454 + R 96 + U5 84
+        let full = try XCTUnwrap(Self.models["LTR_HIV1"])
+        let sin = try XCTUnwrap(Self.models["LTR_LENTI_SIN"])
+        // both LTRs start at the same U3 terminus (the rules' U3 probe), but the vector is a construct
+        // from a different HIV-1 background, so only the terminus itself is shared base for base
+        XCTAssertTrue(full.hasPrefix(String(sin.prefix(23))), "the SIN model is not the HIV-1 U3 terminus")
+        // and the vector's U3 is deleted: the full LTR's R region sits 454 bp in, the vector's 54 bp in
+        XCTAssertTrue(full.dropFirst(400).contains("GGTCTCTCTGGTTAGACCAGAT"))
+        XCTAssertTrue(sin.prefix(100).contains("GGTCTCTCTGGTTAGACCAGAT"))
+        let entries = ltrEntries(lib)
+        let sinEntry = try XCTUnwrap(entries.first { $0.name == "LTR_LENTI_SIN" })
+        let bySin = chain(Array(full.utf8), sinEntry.cons).filter { $0.identity >= LTR_MIN_ID }
+            .reduce(0) { $0 + $1.qEnd - $1.qStart }
+        XCTAssertLessThan(bySin, 300, "the SIN model explains \(bySin) of 634 bp — LTR_HIV1 would be redundant")
+    }
+
+    /// A wild-type HIV-1 provirus junction: the insert is segmented as the HIV-1 LTR, not left unmatched.
+    func testHiv1ProvirusInsertion() throws {
+        let r = try run(try XCTUnwrap(Self.models["LTR_HIV1"]))
+        let ltr = try XCTUnwrap(r.ltr, "no LTR model over a full-length HIV-1 LTR insert")
+        XCTAssertEqual(ltr.name, "LTR_HIV1")
+        XCTAssertEqual(ltr.family, "HIV1")
+        XCTAssertEqual(ltr.label, "HIV-1 LTR (provirus)")
+        XCTAssertGreaterThan(ltr.aligned, 600)
+        XCTAssertNil(r.element, "a provirus must not be called a TPRT element")
+        let unmatched = (r.segments ?? []).filter { $0.type == "unmatched" }.reduce(0) { $0 + $1.end - $1.start }
+        XCTAssertLessThan(unmatched, 30, "insert still unmatched: \(unmatched) bp")
+        XCTAssertTrue((r.events ?? []).contains { $0.type == "ltr" && $0.text.contains("HIV-1 LTR") })
+    }
+
+    // MARK: mouse
+
+    func testSpeciesOfAssembly() {
+        for a in ["GRCh38", "GRCh37", "hs1", "hg19", "hg38"] { XCTAssertEqual(RteSpecies.of(assembly: a), .human, a) }
+        for a in ["GRCm39", "GRCm38", "mm10", "mm39"] { XCTAssertEqual(RteSpecies.of(assembly: a), .mouse, a) }
+        XCTAssertNil(RteSpecies.of(assembly: "T2T-chimp"))
+    }
+
+    /// The mouse libraries are loaded, kept apart from the human ones, and offered by species.
+    func testMouseLibrariesAreSeparate() throws {
+        let lib = try library()
+        let mouse = lib.mouseConsensus.map(\.name)
+        for n in ["L1MdTf_I", "L1MdA_I", "L1MdGf_I", "B1_Mus1", "B2_Mm1a"] {
+            XCTAssertTrue(mouse.contains(n), "no \(n) in mouse_consensus.fa; got \(mouse)")
+        }
+        // the mouse consensi are not in the human RTE library and vice versa
+        XCTAssertFalse(lib.entries.contains { $0.name.hasPrefix("L1Md") || $0.name.hasPrefix("B2_") })
+        let human = consensusEntries(lib, species: .human).map(\.name)
+        let mouseCons = consensusEntries(lib, species: .mouse).map(\.name)
+        XCTAssertTrue(human.contains("L1HS") && !human.contains("L1MdTf_I"))
+        XCTAssertTrue(mouseCons.contains("L1MdTf_I") && !mouseCons.contains("L1HS"))
+        // families: mouse L1Md -> L1, B1/B2 their own
+        XCTAssertEqual(consensusEntries(lib, species: .mouse).first { $0.name == "L1MdTf_I" }?.family, "L1")
+        XCTAssertEqual(consensusEntries(lib, species: .mouse).first { $0.name == "B1_Mus1" }?.family, "B1")
+        XCTAssertEqual(consensusEntries(lib, species: .mouse).first { $0.name == "B2_Mm1a" }?.family, "B2")
+        // ERV models: the mouse ones only for a mouse run, HIV / vector for both
+        let forHuman = Set(ltrEntries(lib, species: .human).map(\.name))
+        let forMouse = Set(ltrEntries(lib, species: .mouse).map(\.name))
+        XCTAssertTrue(forHuman.contains("LTR5_HS") && !forHuman.contains("IAPLTR1_Mm"))
+        XCTAssertTrue(forMouse.contains("IAPLTR1_Mm") && !forMouse.contains("LTR5_HS"))
+        for s in [forHuman, forMouse] { XCTAssertTrue(s.contains("LTR_HIV1") && s.contains("LTR_LENTI_SIN")) }
+    }
+
+    /// A mouse L1 / B1 / B2 insertion in a GRCm39 run is called as that element (with its poly-A tail),
+    /// and an IAP provirus junction is segmented as the IAP LTR.
+    func testMouseElementAndErvInsertions() throws {
+        let lib = try library()
+        for name in ["L1MdTf_I", "B1_Mus1", "B2_Mm1a"] {
+            let cons = try XCTUnwrap(consensusEntries(lib, species: .mouse).first { $0.name == name })
+            // the 3' end of the element plus its poly-A: what a 5'-truncated insertion looks like
+            let tail = String(decoding: cons.ref.seq.suffix(600), as: UTF8.self) + String(repeating: "A", count: 30)
+            let r = try run(tail, assembly: "GRCm39")
+            XCTAssertEqual(r.element?.name, name, "\(name): element call was \(r.element?.name ?? "none")")
+            XCTAssertNil(r.ltr, "\(name): unexpected LTR overlay \(r.ltr?.name ?? "")")
+        }
+        let iap = try XCTUnwrap(lib.ltrModels.first { $0.name == "IAPLTR1_Mm" })
+        let r = try run(String(decoding: iap.ref.seq, as: UTF8.self), assembly: "mm39")
+        let ltr = try XCTUnwrap(r.ltr, "no LTR model over an IAP LTR insert")
+        XCTAssertEqual(ltr.family, "IAP")
+        XCTAssertEqual(ltr.label, "IAP LTR")
+        XCTAssertNil(r.element)
+    }
+
+    /// A human run never sees the mouse models: a human AluY insertion is unchanged by their presence.
+    func testMouseModelsDoNotTouchAHumanRun() throws {
+        let lib = try library()
+        let cons = try XCTUnwrap(consensusEntries(lib).first { $0.name == "ALU_Y" })
+        let seq = String(decoding: cons.ref.seq, as: UTF8.self) + String(repeating: "A", count: 30)
+        let r = try run(seq)
+        XCTAssertEqual(r.element?.name, "ALU_Y")
+        XCTAssertNil(r.ltr)
     }
 }
