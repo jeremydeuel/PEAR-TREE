@@ -30,6 +30,9 @@
 #   bash <checkout>/cluster/hsc_chain.sh --rearm <chain.tsv>
 #       retrofit gates onto an already-submitted chain: every unit whose cleanup is still pending
 #       gets a gate, and each next unit's stage array is bmod'ed onto ended(previous gate).
+#   bash <checkout>/cluster/hsc_chain.sh --lanes <N> <chain.tsv> [<chain.tsv> ...]   (tables in chain order)
+#       split a live chain into N parallel lanes (direct-BAM runs only; HSC_CHAIN_DRY=1 to preview):
+#       not-yet-started units go round-robin onto N lanes, each waiting on its lane predecessor's gate.
 # A step you resubmit by hand must be appended to jobids.tsv under the SAME phase name (sdr, ci,
 # gtr, cg; cg2 etc. also accepted): the gate and --rearm use the LAST job id per phase.
 # Writes the table to $HSC_ROOT/chain.<timestamp>.tsv.
@@ -133,6 +136,48 @@ if [ "${1:-}" = --rearm ]; then
         if [ -n "$g" ] && [ "$(stat_of "$g")" = PEND ]; then note "$U: gate $g already armed"; else g="$(submit_gate "$U")"; fi
         prev="$g"
     done < "$T"
+    exit 0
+fi
+
+# --- split a live chain into N parallel lanes ------------------------------------------------
+# Units whose stage array has not started yet are dealt round-robin onto N lanes; each one's stage
+# array is bmod'ed onto ended(gate of the previous unit IN ITS LANE). The last N units that already
+# started seed the lanes; a lane with no seed starts its first unit at once (bmod -wn).
+# Only sensible when BAMs are read in place (PT_DIRECT_BAM): staged runs would put N patients'
+# BAMs on Lustre at once.
+if [ "${1:-}" = --lanes ]; then
+    N="${2:?--lanes <N> <chain.tsv>...}"; shift 2; [ "$#" -gt 0 ] || die "--lanes <N> <chain.tsv>..."
+    for T in "$@"; do [ -s "$T" ] || die "no chain table $T"; done
+    case "$N" in ''|*[!0-9]*|0) die "--lanes needs a positive number, got '$N'" ;; esac
+    dry="${HSC_CHAIN_DRY:-0}"; [ "$dry" = 1 ] && note "DRY RUN: nothing is changed (HSC_CHAIN_DRY=0 to apply)"
+    started=(); pending=()
+    while IFS=$'\t' read -r U _; do
+        [ "$U" = unit ] && continue
+        J="$HSC_ROOT/$U/jobids.tsv"; [ -s "$J" ] || continue
+        case "$(stat_of "$(jid_of "$J" cu)")" in PEND|RUN) ;; *) continue ;; esac     # finished or dead: not live
+        g="$(jid_of "$J" gate)"
+        [ -n "$g" ] && [ "$(stat_of "$g")" = PEND ] || die "$U: no pending gate job -- run --rearm on its chain table first"
+        case "$(stat_of "$(jid_of "$J" sd)")" in PEND|PSUSP) pending+=("$U") ;; *) started+=("$U") ;; esac
+    done < <(cat "$@")
+    note "live units: ${#started[@]} started (${started[*]:-none}), ${#pending[@]} waiting"
+    tails=()
+    for ((k = 0; k < N; k++)); do tails+=(""); done
+    s0=$(( ${#started[@]} > N ? ${#started[@]} - N : 0 )); k=0
+    for ((i = s0; i < ${#started[@]}; i++)); do
+        tails[$k]="$(jid_of "$HSC_ROOT/${started[$i]}/jobids.tsv" gate)"; k=$((k + 1))
+    done
+    i=0
+    for U in "${pending[@]}"; do
+        J="$HSC_ROOT/$U/jobids.tsv"; sd="$(jid_of "$J" sd)"; lane=$(( i % N )); t="${tails[$lane]}"
+        if [ -n "$t" ]; then
+            note "lane $((lane + 1)): $U stage array $sd waits on $(next_wait "$t")"
+            [ "$dry" = 1 ] || bmod -w "$(next_wait "$t")" "$sd" < /dev/null >&2 || die "$U: bmod -w on $sd failed"
+        else
+            note "lane $((lane + 1)): $U stage array $sd starts now (dependency removed)"
+            [ "$dry" = 1 ] || bmod -wn "$sd" < /dev/null >&2 || die "$U: bmod -wn on $sd failed"
+        fi
+        tails[$lane]="$(jid_of "$J" gate)"; i=$((i + 1))
+    done
     exit 0
 fi
 
