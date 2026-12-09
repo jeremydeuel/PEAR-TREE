@@ -26,7 +26,7 @@ final class DebugDriver {
 
     func configure(_ args: [String]) {
         var i = 1
-        let valued: Set<String> = ["--attach-tree", "--tree-verdicts", "--locus", "--mode", "--scroll-to", "--window-size", "--appearance", "--snapshot",
+        let valued: Set<String> = ["--attach-tree", "--tree-verdicts", "--locus", "--mode", "--read", "--scroll-to", "--window-size", "--appearance", "--snapshot",
                                    "--snapshot-delay", "--quit-after", "--show-tree-after"]
         while i < args.count {
             let a = args[i]
@@ -60,9 +60,14 @@ final class DebugDriver {
             if let t = self.opts["--attach-tree"] { dlog("attach tree: " + m.attachTree(URL(fileURLWithPath: t))) }
             if self.flags.contains("--print-window-id") { dlog("window id \(w.windowNumber)") }
             if let tv = self.opts["--tree-verdicts"] { m.treeVerdicts = Set(tv.split(separator: ",").map(String.init)) }
-            if let mode = self.opts["--mode"].flatMap(Mode.init(rawValue:)) { m.mode = mode }
             if let id = self.opts["--locus"] { m.select(id) }
-            else if m.selectedID == nil, m.mode != .tree, let first = m.summaries.first { m.select(first.id) }
+            else if m.selectedID == nil, let first = m.summaries.first { m.select(first.id) }
+            if let mode = self.opts["--mode"].flatMap(Mode.init(rawValue:)) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { m.jump(mode) }
+            }
+            if let r = self.opts["--read"].flatMap({ Int($0) }) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { m.selectedRead = r }
+            }
             if let t = self.opts["--scroll-to"] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { m.scrollTarget = t }
             }

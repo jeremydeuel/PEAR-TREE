@@ -4,8 +4,16 @@ import Foundation
 import PTModels
 
 func events(_ segs: [ReconSegment], entName: String?, entLen: Int, strand: String?, kind: String, gap: Int?,
-            contigs: ReconContigs) -> [ReconEvent] {
+            contigs: ReconContigs, ltr: ReconLtr? = nil) -> [ReconEvent] {
     var ev: [ReconEvent] = []
+    // the LTR overlay first: for a provirus it is the identity of the insert, and the `no_element`
+    // event below (no TPRT element) is then only the absence of a retrotransposon
+    if let l = ltr {
+        let orient = l.strand.map { " \($0) strand" } ?? ""
+        ev.append(ReconEvent(type: "ltr",
+                             text: "\(l.label): \(l.name) \(l.aligned) bp of \(l.len) aligned (\(pct0(l.identity)))\(orient)",
+                             len: l.aligned))
+    }
     for s2 in segs where s2.type == "element" && (s2.secondary ?? false) {
         ev.append(ReconEvent(type: "second_element",
                              text: "second element: \(s2.element!) \(s2.consStart! + 1)-\(s2.consEnd!) (\(s2.strand!), \(pct0(s2.identity!))) at model \(s2.start)-\(s2.end)",
@@ -98,7 +106,13 @@ func events(_ segs: [ReconSegment], entName: String?, entLen: Int, strand: Strin
         for u in three {
             let beyond = strand == "+" ? u.start >= last : u.end <= last
             let betweenPa = pa.contains { abs($0.end - u.start) <= 3 || abs(u.end - $0.start) <= 3 }
-            if beyond && (betweenPa || u.type != "unmatched") {
+            if u.type == "unmatched" && u.end - u.start < 15 {
+                // too short to be placed or to be a transduction: an interrupted tail end, or TSD-boundary bases
+                let at = betweenPa ? "next to the poly-A/T" : "at model \(u.start)-\(u.end)"
+                ev.append(ReconEvent(type: "short_unmatched",
+                                     text: "\(u.end - u.start) bp \(at) match neither the element nor the poly-A (\(u.seq ?? "")): too short to place",
+                                     pos: u.start, len: u.end - u.start))
+            } else if beyond && (betweenPa || u.type != "unmatched") {
                 var whereTxt = ""
                 if let gm = u.genomeMap, let gc = gm.contig {
                     whereTxt = " — maps \(gm.status) to \(gc):\(comma(gm.start!))-\(comma(gm.end!)) (\(gm.strand!))"
@@ -120,4 +134,53 @@ func events(_ segs: [ReconSegment], entName: String?, entLen: Int, strand: Strin
         ev.append(ReconEvent(type: "unresolved", text: "R and L contigs do not overlap: the middle of the insert is inferred from the consensus (or unknown) — see the hatched region"))
     }
     return ev
+}
+
+/// The site events as the MODEL has them, not as discovery's gap says. `events` words the site from the discovery
+/// gap alone; that is wrong once the contig closed inside the clip (see Closer):
+///   * nothing inserted + a duplicated unit  -> the allele is a tandem duplication, and inside a repeat tract a
+///     repeat expansion (the clip positions sit at the two ends of the tract, so the "gap" is the tract, not a TSD);
+///   * junction microhomology                -> the duplicated unit is shorter / the deletion longer than the gap.
+func refineSiteEvents(_ ev: inout [ReconEvent], model: ReconModel, kind: String, gap: Int?) {
+    let raw = abs(gap ?? 0)
+    guard raw != 0, model.insert.count == 2,
+          let i = ev.firstIndex(where: { $0.type == "tsd" || $0.type == "deletion_site" }) else { return }
+    let t = model.tsd
+    let empty = model.insert[0] == model.insert[1]
+    let note = t.len != raw ? " (discovery gap \(raw) bp; \(abs(raw - t.len)) bp of it is junction microhomology)" : ""
+    if kind == "DELETION" {
+        if t.len != raw { ev[i].text = "target-site deletion \(t.len) bp" + note }
+        return
+    }
+    guard kind == "TSD" else { return }
+    if t.kind != "TSD" || t.len == 0 {
+        if t.len != raw { ev[i].text = "no target-site duplication: the \(raw)-bp discovery gap is all junction microhomology" }
+        return
+    }
+    if !empty {
+        if t.len != raw { ev[i].text = "target-site duplication \(t.len) bp" + note }
+        return
+    }
+    // nothing inserted: flank + flank, the unit model[j - g ..< j] present twice
+    let m = upper(bytes(model.seq)), j = model.insert[0], g = t.len
+    guard j - g >= 0, j + g <= m.count else { return }
+    let unit = Array(m[(j - g)..<j])
+    var p = g                                   // smallest period of the duplicated unit
+    for q in 1..<max(1, g) where (0..<(g - q)).allSatisfy({ unit[$0] == unit[$0 + q] }) { p = q; break }
+    var lo = j, hi = j                          // the period-p tract around the junction, in the allele
+    while lo > 0 && lo - 1 + p < m.count && m[lo - 1] == m[lo - 1 + p] { lo -= 1 }
+    while hi < m.count && hi - p >= 0 && m[hi] == m[hi - p] { hi += 1 }
+    let alleleTract = hi - lo, refTract = alleleTract - g
+    var txt = "tandem duplication of \(g) bp (\(str(unit))), nothing else inserted"
+    if refTract >= 2 * p && p < g || refTract >= 3 * p {
+        let motif = str(Array(unit[..<p]))
+        let units = g % p == 0 ? "+\(g / p) × \(motif)" : "+\(g) bp"
+        txt = "repeat expansion, nothing else inserted: \(units) in a (\(motif))n tract "
+            + "(\(refTract) bp in the reference, \(alleleTract) bp on this allele)"
+    }
+    if t.len != raw { txt += "; the \(raw)-bp discovery gap is the two clip positions \(raw) bp apart in that sequence, not a target-site duplication" }
+    ev[i] = ReconEvent(type: "duplication", text: txt, pos: j, len: g)
+    if let k = ev.firstIndex(where: { $0.type == "no_element" }) {
+        ev[k].text = "no inserted sequence: the two flanks join directly"
+    }
 }

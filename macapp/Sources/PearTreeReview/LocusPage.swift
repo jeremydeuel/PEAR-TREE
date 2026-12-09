@@ -4,52 +4,37 @@ import SwiftUI
 import PTBase
 import PTModels
 
-struct LocusPage: View {
+/// Site / context, the two clips and the tables: sections of the single locus view (no scroll view of their own).
+struct LocusSections: View {
     @Bindable var model: DocumentModel
     let d: LocusDetail
     let width: CGFloat
 
     var body: some View {
         let w = max(420, width - 40)
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    GroupHeader(n: "1", title: "Insertion site / context", color: P.accent,
-                                sub: "400 bp site (hs1 +) and the 40 kb genomic neighbourhood").id("grp-site")
-                    SiteCard(d: d)
-                    Window40kCard(d: d, width: w - 24, collapse: model.collapseGenes)
-                    GroupHeader(n: "2", title: "Right clip · R · 5′ junction", color: P.hThis,
-                                sub: "upstream flank → insert: junction reads, genome hit, RTE fit, discordant pairs + mates anchored on this side").id("grp-R")
-                    clipOr("R", w)
-                    DiscordantCard(d: d, side: "R", width: w).id("disc-R")
-                    GroupHeader(n: "3", title: "Left clip · L · 3′ junction", color: P.hOther,
-                                sub: "insert → downstream flank: junction reads, genome hit, RTE fit, discordant pairs + mates anchored on this side").id("grp-L")
-                    clipOr("L", w)
-                    DiscordantCard(d: d, side: "L", width: w).id("disc-L")
-                    GroupHeader(n: "4", title: "Other information", color: P.muted,
-                                sub: "somatic table row, pipeline annotation columns").id("grp-other")
-                    SomaticCard(d: d)
-                    ForEach(d.clips.filter { $0.side != "R" && $0.side != "L" }, id: \.side) { c in
-                        ClipCard(model: model, d: d, clip: c, width: w)
-                    }
-                    if d.discordantPairs.contains(where: { $0.side != "R" && $0.side != "L" }) ||
-                        d.clipMates.contains(where: { $0.side != "R" && $0.side != "L" }) {
-                        DiscordantCard(d: d, side: nil, width: w)
-                    }
-                    AnnotationCard(d: d)
-                }
-                .padding(.horizontal, 14).padding(.vertical, 10)
-            }
-            .onChange(of: model.scrollTarget) { _, t in
-                if let t { dlog("scroll to \(t)"); proxy.scrollTo(t, anchor: .top); model.scrollTarget = nil }
-            }
-            .onAppear {
-                if let t = model.scrollTarget {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { proxy.scrollTo(t, anchor: .top); model.scrollTarget = nil }
-                }
-            }
-            .onChange(of: d.id) { _, _ in proxy.scrollTo("grp-site", anchor: .top) }
+        GroupHeader(n: "2", title: "Insertion site / context", color: P.bp,
+                    sub: "400 bp site (hs1 +) and the 40 kb genomic neighbourhood").id("grp-site")
+        SiteCard(d: d)
+        Window40kCard(d: d, width: w - 24, collapse: model.collapseGenes)
+        GroupHeader(n: "3", title: "Right clip · R · 5′ junction", color: P.bp,
+                    sub: "upstream flank → insert: junction reads, genome hit, RTE fit, discordant pairs + mates anchored on this side").id("grp-R")
+        clipOr("R", w)
+        DiscordantCard(d: d, side: "R", width: w).id("disc-R")
+        GroupHeader(n: "4", title: "Left clip · L · 3′ junction", color: P.bp,
+                    sub: "insert → downstream flank: junction reads, genome hit, RTE fit, discordant pairs + mates anchored on this side").id("grp-L")
+        clipOr("L", w)
+        DiscordantCard(d: d, side: "L", width: w).id("disc-L")
+        GroupHeader(n: "5", title: "Other information", color: P.bp,
+                    sub: "somatic table row, pipeline annotation columns").id("grp-other")
+        SomaticCard(d: d)
+        ForEach(d.clips.filter { $0.side != "R" && $0.side != "L" }, id: \.side) { c in
+            ClipCard(model: model, d: d, clip: c, width: w)
         }
+        if d.discordantPairs.contains(where: { $0.side != "R" && $0.side != "L" }) ||
+            d.clipMates.contains(where: { $0.side != "R" && $0.side != "L" }) {
+            DiscordantCard(d: d, side: nil, width: w)
+        }
+        AnnotationCard(d: d)
     }
 
     @ViewBuilder private func clipOr(_ side: String, _ w: CGFloat) -> some View {
@@ -97,6 +82,7 @@ private struct SiteCard: View {
                     Muted("coordinates 0-based; ›/‹ = repeat strand; right-click to copy")
                 }
                 AlleleLine(d: d, v: v)
+                ENCleavageLine(d: d, v: v)
             }
         } else {
             Card(title: "Insertion site (400 bp)") { NA(text: "no site sequence (lift failed?)") }
@@ -152,6 +138,67 @@ private struct AlleleLine: View {
             if tsd { let k = min(gap, down.count); out += part(String(down.prefix(k)), color: P.tsdFg, bg: P.tsd, bold: true); out += part(String(down.dropFirst(k))) }
             else { out += part(down) }
         } else { out += part("(no L junction)", color: P.muted) }
+        return out
+    }
+}
+
+/// L1 ORF2p endonuclease cleavage site (pre-insertion reference, element-sense strand) against the canonical
+/// TT|AAAA. Orientation from the poly-A side of the insert, else the RTE fit strand; unknown = both candidates.
+private struct ENCleavageLine: View {
+    let d: LocusDetail
+    let v: View400
+    var body: some View {
+        let rows = candidates()
+        if !rows.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                Muted("ORF2p endonuclease cleavage site (reference, element-sense strand 5′→3′; | = first-strand nick, canonical TT|AAAA)")
+                ForEach(rows, id: \.c.strand) { r in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(motif(r.c)).textSelection(.enabled)
+                        Text("\(r.c.nMatch)/6").font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Color(r.c.nMatch >= 5 ? P.ok : (r.c.nMatch >= 4 || r.c.degenerate ? P.warn : P.bad)))
+                        if r.c.degenerate && r.c.nMatch < 6 { Pill(text: "fits YY|RRRR", bg: P.line2) }
+                        Muted("element on hs1 \(r.c.strand == "-" ? "−" : "+") (\(r.basis)) · nick at \(F.int(r.c.nick))")
+                    }
+                }
+            }
+            .padding(.top, 4)
+            .help("TPRT: ORF2p nicks the bottom strand where the insert's 3′ (poly-A) end meets the flank; with a TSD the duplicated bases start right after the |. Shown reverse-complemented for an element on hs1 −.")
+        }
+    }
+
+    private func candidates() -> [(c: ENCleavage, basis: String)] {
+        let jr = v.junctions.first { $0.side == "R" }, jl = v.junctions.first { $0.side == "L" }
+        let end = jr?.flankEnd ?? d.lift.end, start = jl?.flankStart ?? d.lift.start
+        let seq = Array(v.seq)
+        func cand(_ strand: String) -> ENCleavage? {
+            guard let nick = strand == "-" ? end : start else { return nil }
+            return ENCleavage.at(strand: strand, nick: nick, seq: seq, seqStart: v.start)
+        }
+        let rSeq = d.clip("R")?.seq ?? jr?.insertHead, lSeq = d.clip("L")?.seq ?? jl?.insertTail
+        if let o = ENCleavage.orientationFromPolyA(rClip: rSeq, lClip: lSeq) {
+            return cand(o).map { [($0, o == "-" ? "poly-T at the R junction" : "poly-A at the L junction")] } ?? []
+        }
+        let fits = Set(["R", "L"].compactMap { d.clip($0)?.rte?.strand }.filter { $0 == "+" || $0 == "-" })
+        if fits.count == 1, let o = fits.first {
+            return cand(o).map { [($0, "RTE fit strand")] } ?? []
+        }
+        return ["+", "-"].compactMap { o in cand(o).map { ($0, "orientation unknown") } }
+    }
+
+    private func motif(_ c: ENCleavage) -> AttributedString {
+        var out = AttributedString()
+        for (i, ch) in c.observed.enumerated() {
+            if i == ENCleavage.nickOffset {
+                var bar = AttributedString("|")
+                bar.font = .system(size: 12.5, weight: .bold, design: .monospaced); bar.foregroundColor = Color(P.bp)
+                out += bar
+            }
+            var a = AttributedString(String(ch))
+            a.font = .system(size: 12.5, weight: c.match[i] ? .bold : .regular, design: .monospaced)
+            a.foregroundColor = Color(c.match[i] ? P.ok : P.bad)
+            out += a
+        }
         return out
     }
 }
@@ -229,7 +276,7 @@ private struct HitLine: View {
                 CopyButton { F.plain(gh.contig, gh.start, gh.end) }
                 Text("MAPQ \(gh.mapq) · AS \(gh.as.map(String.init) ?? "–") · XS \(gh.xs.map(String.init) ?? "none")").font(.system(size: 12))
                 if let m = gh.multi {
-                    Pill(text: m, bg: m == "unique" ? P.ok : m.contains("XS==AS") ? P.bad : P.warn,
+                    Pill(text: m, bg: m == "unique" ? P.genomeUnique : P.genomeMulti, fg: m == "unique" ? .white : P.fg,
                          help: "bowtie2 -k 1000 --local, primary hit only (insertionsonly.bam).\nNo hit counts exist: unique = no XS tag; multi (XS==AS) = equally good secondary; multi (XS<AS) = worse secondary.")
                 }
                 if let c = gh.cigar { Text(c).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary) }
@@ -237,7 +284,7 @@ private struct HitLine: View {
             }
         } else {
             HStack {
-                Pill(text: "unmapped", bg: P.bad)
+                Pill(text: "unmapped", bg: P.unmapped)
                 Muted("no genome-wide hit for this clip in insertionsonly.bam")
             }
         }
@@ -279,7 +326,7 @@ private struct WindowSection: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text("20 kb around hit · \(F.span(w.contig, w.start, w.end))").font(.system(size: 12, weight: .semibold))
-                    if w.siteInWindow { Pill(text: "insertion site inside window", bg: P.warn) }
+                    if w.siteInWindow { Pill(text: "insertion site inside window", bg: P.muted) }
                 }
                 FlowLayout(spacing: 12) {
                     Swatch(color: P.hThis, label: "this clip (\(side)) ×\(n("this"))")
@@ -367,9 +414,9 @@ private struct ScoreBar: View {
     var body: some View {
         let mx = Double(max(best, second ?? 0, 1))
         VStack(alignment: .leading, spacing: 2) {
-            bar(Double(best), mx, P.ok, "best")
+            bar(Double(best), mx, P.bp, "best")
             if let s = second {
-                bar(Double(s), mx, P.warn, "2nd best")
+                bar(Double(s), mx, P.flank, "2nd best")
                 Muted("Δ = \(best - s) (\(F.pct(1 - Double(s) / mx, 0)) margin)")
             } else { Muted("no second-best alignment in window") }
         }
@@ -433,7 +480,7 @@ struct RtePanel: View {
                 HStack(spacing: 6) {
                     ClassPill(cls: r.subfamily ?? "?")
                     Text(r.name).font(.system(size: 12, weight: .bold, design: .monospaced)).textSelection(.enabled)
-                    if r.active { Pill(text: "active", bg: P.ok, help: "in active.tsv (curated active / hot L1 source)") }
+                    if r.active { Pill(text: "active", bg: P.bp, help: "in active.tsv (curated active / hot L1 source)") }
                     else { Pill(text: "not flagged active") }
                     Muted("library: \(r.library)")
                 }
@@ -446,7 +493,7 @@ struct RtePanel: View {
                 }
                 HStack(spacing: 8) {
                     Text(r.strand == "-" ? "⟵" : "⟶").font(.system(size: 28, weight: .bold))
-                        .foregroundStyle(Color(r.strand == "-" ? P.hThis : P.ok))
+                        .foregroundStyle(Color(P.fg))
                     VStack(alignment: .leading) {
                         Text("strand \(F.strand(r.strand)) vs hs1 +").font(.system(size: 12, weight: .bold))
                         Muted(strandExplain(r.strand))
@@ -515,7 +562,7 @@ private struct PartnerFit: View {
                 HStack(spacing: 4) {
                     Text("vs shuffled clip").font(.system(size: 11)).foregroundStyle(.secondary)
                     Text("p = \(F.num(p.pShuffle, 3))\(chance ? " — no better than chance" : "")")
-                        .foregroundStyle(Color(chance ? P.bad : P.ok)).fontWeight(.semibold)
+                        .foregroundStyle(Color(chance ? P.bad : P.fg)).fontWeight(.semibold)
                         .help("fraction of \(p.nShuffle.map(String.init) ?? "?") composition-preserving shuffles of this clip that fit the element at least as well (either strand)")
                 }
             }
@@ -591,11 +638,11 @@ private struct MapSummary: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 4) {
                         Muted("\(what) genome-wide:")
-                        if n["away", default: 0] > 0 { Pill(text: "\(n["away"]!) unique elsewhere", bg: P.ok) }
+                        if n["away", default: 0] > 0 { Pill(text: "\(n["away"]!) unique elsewhere", bg: P.genomeUnique) }
                         if n["site", default: 0] > 0 { Pill(text: "\(n["site"]!) unique at site") }
-                        if n["multi", default: 0] > 0 { Pill(text: "\(n["multi"]!) multi", bg: P.warn) }
-                        if n["partial", default: 0] > 0 { Pill(text: "\(n["partial"]!) partial", bg: P.warn) }
-                        if n["unmapped", default: 0] > 0 { Pill(text: "\(n["unmapped"]!) unmapped") }
+                        if n["multi", default: 0] > 0 { Pill(text: "\(n["multi"]!) multi", bg: P.genomeMulti, fg: P.fg) }
+                        if n["partial", default: 0] > 0 { Pill(text: "\(n["partial"]!) partial", bg: P.genomeMulti, fg: P.fg) }
+                        if n["unmapped", default: 0] > 0 { Pill(text: "\(n["unmapped"]!) unmapped", bg: P.unmapped) }
                     }
                     if !cl.isEmpty {
                         FlowLayout(spacing: 10) {

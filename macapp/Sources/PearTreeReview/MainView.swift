@@ -24,11 +24,12 @@ struct MainView: View {
                     .disabled(model.selectedID == nil && model.detail == nil)
             }
             ToolbarItem(placement: .principal) {
-                Picker("Mode", selection: $model.mode) {
-                    ForEach(Mode.allCases) { Text($0.title).tag($0) }
+                HStack(spacing: 2) {
+                    ForEach(Mode.allCases) { m in
+                        Button(m.title) { model.jump(m) }
+                    }
                 }
-                .pickerStyle(.segmented).frame(width: 260)
-                .help("Locus page · insert Reconstruction (r) · Tree (t)")
+                .help("jump to a section of the page: Reconstruction (r) · Site & clips (c) · Tree (t)")
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 if model.loading { ProgressView().controlSize(.small) }
@@ -69,7 +70,7 @@ struct SidebarView: View {
                     Picker("verdict", selection: $model.verdictFilter) {
                         ForEach(VerdictFilter.allCases) { Text($0.title).tag($0) }
                     }.labelsHidden()
-                    .help("final verdict; \"pending second sign-off\" = first-pass TP on a LINE / ALU / SVA call awaiting its second review (keys 1/2/3/0 then set the second sign-off)")
+                    .help("verdict of the review")
                     MoreFiltersButton(model: model)
                     Menu {
                         Picker("Sort", selection: $model.sort) {
@@ -91,17 +92,13 @@ struct SidebarView: View {
                     Text("\(model.summaries.count) / \(model.meta.nLoci)").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 .font(.system(size: 11.5))
-                if model.verdictFilter == .pending {
-                    Text("second sign-off queue: keys 1 / 2 / 3 / 0 set the SECOND review")
-                        .font(.system(size: 11, weight: .semibold)).foregroundStyle(Color(P.accent))
-                }
             }
             .controlSize(.small)
             .padding(10)
             Divider()
             List(selection: $model.selectedID) {
                 ForEach(model.summaries) { s in
-                    LocusRowView(s: s).tag(s.id)
+                    LocusRowView(s: s, pair: model.svPair(for: s.id)).tag(s.id)
                 }
             }
             .listStyle(.sidebar)
@@ -119,6 +116,8 @@ struct SidebarView: View {
 
 struct LocusRowView: View {
     let s: LocusSummary
+    /// the balanced SV this row is one breakpoint of (its partner row is the neighbour)
+    var pair: BalancedSVPair? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 5) {
@@ -137,60 +136,105 @@ struct LocusRowView: View {
                         .help("re-classified as \(s.reClass ?? "") (pipeline: \(s.class ?? "?"))\n\(s.reConclusion ?? "")")
                 }
             }
+            if let pair, let o = pair.partner(of: s.id) {
+                Text("⇄ \(pair.name) · breakpoint \(pair.a.id == s.id ? "1" : "2") of 2 · with \(o.id)")
+                    .font(.system(size: 10.5, weight: .medium)).foregroundStyle(Color(P.genomeUnique)).lineLimit(1)
+                    .help("\(pair.kind.title): this locus and \(o.id) are the two breakpoints of ONE rearrangement in the same "
+                          + "\(pair.sharedCarriers.count == 1 ? "colony" : "\(pair.sharedCarriers.count) colonies")")
+            }
         }
         .padding(.vertical, 2)
+        .overlay(alignment: .leading) {
+            if pair != nil { Rectangle().fill(Color(P.genomeUnique)).frame(width: 3).offset(x: -7) }
+        }
     }
 }
 
 // MARK: - detail
 
+/// One scrolling page per locus: header (fixed), then reconstruction, insertion site / context, the two
+/// clips, the tables and the patient tree.
 struct DetailView: View {
     @Bindable var model: DocumentModel
     var body: some View {
         GeometryReader { geo in
             Group {
-                switch model.mode {
-                case .tree:
-                    TreePage(model: model, width: geo.size.width)
-                case .locus, .reconstruct:
-                    if let d = model.detail {
-                        VStack(spacing: 0) {
-                            HeaderView(model: model, d: d)
-                            Divider()
-                            ZStack(alignment: .top) {
-                                if model.mode == .locus {
-                                    LocusPage(model: model, d: d, width: geo.size.width)
-                                } else if let r = model.recon, r.id == d.id {
-                                    ReconstructPage(model: model, R: r, width: geo.size.width)
-                                } else if model.reconMissing {
-                                    VStack { Text("No insert reconstruction stored for \(d.id) (somatic loci only).").foregroundStyle(.secondary).padding(30); Spacer() }
-                                } else {
-                                    Color.clear
-                                }
-                                if model.loading {
-                                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text("loading \(model.selectedID ?? "")…") }
-                                        .padding(.horizontal, 14).padding(.vertical, 8)
-                                        .background(RoundedRectangle(cornerRadius: 6).fill(.regularMaterial))
-                                        .padding(.top, 30)
-                                }
+                if let d = model.detail {
+                    VStack(spacing: 0) {
+                        HeaderView(model: model, d: d)
+                        Divider()
+                        ZStack(alignment: .top) {
+                            page(d, geo.size.width)
+                            if model.loading {
+                                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("loading \(model.selectedID ?? "")…") }
+                                    .padding(.horizontal, 14).padding(.vertical, 8)
+                                    .background(RoundedRectangle(cornerRadius: 6).fill(.regularMaterial))
+                                    .padding(.top, 30)
                             }
-                            .opacity(model.loading ? 0.7 : 1)
                         }
-                    } else if let e = model.loadError {
-                        VStack(alignment: .leading) { Text("Error").font(.headline).foregroundStyle(Color(P.bad)); Text(e) }.padding(30)
-                    } else if model.loading {
-                        ProgressView("loading \(model.selectedID ?? "")…").frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        VStack(spacing: 8) {
+                        .opacity(model.loading ? 0.7 : 1)
+                    }
+                } else if let e = model.loadError {
+                    VStack(alignment: .leading) { Text("Error").font(.headline).foregroundStyle(Color(P.bad)); Text(e) }.padding(30)
+                } else if model.loading {
+                    ProgressView("loading \(model.selectedID ?? "")…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
                             Text("\(model.patient) · \(model.assembly) · \(model.meta.nLoci) somatic loci").font(.title3)
-                            Text("Select a locus in the list (j / k step through it, t = tree, ? = keys).").foregroundStyle(.secondary)
-                        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                            Text("Select a locus in the list (j / k step through it, ? = keys).").foregroundStyle(.secondary)
+                            ForEach(model.svPairs) { p in
+                                BalancedSVCard(model: model, pair: p, current: nil, width: geo.size.width)
+                            }
+                            TreeSection(model: model, d: nil, width: geo.size.width)
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 10)
                     }
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func page(_ d: LocusDetail, _ width: CGFloat) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    GroupHeader(n: "1", title: "Reconstruction", color: P.bp,
+                                sub: "the inserted allele rebuilt from the junction reads, and every read placed on it").id("sec-recon")
+                    if let pair = model.svPair(for: d.id) {
+                        BalancedSVCard(model: model, pair: pair, current: d.id, width: width)
+                    } else if let rc = model.row?.reClass, rc == "SV_TRANSLOCATION" || rc == "SV_INVERSION" {
+                        Card(title: rc == "SV_TRANSLOCATION" ? "Balanced translocation breakpoint" : "Balanced inversion breakpoint") {
+                            Text(model.row?.reConclusion ?? "").font(.system(size: 12)).textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Muted("The R and L clips are the two sides of ONE breakpoint on the partner: nothing is inserted here. "
+                                  + "The model below still draws them as the two ends of a single insert with an unresolved middle; "
+                                  + "read it as two junctions (this flank → partner, partner → this flank).")
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    if let r = model.recon, r.id == d.id {
+                        ReconstructSections(model: model, R: r, width: width, rmsk: (d.view40k?.rmsk ?? []) + (d.view400?.rmsk ?? []))
+                    } else if model.reconMissing {
+                        Card(title: "Reconstruction") { NA(text: "no insert reconstruction stored for \(d.id) (somatic loci only)") }
+                    }
+                    LocusSections(model: model, d: d, width: width)
+                    TreeSection(model: model, d: d, width: width)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+            }
+            .onChange(of: model.scrollTarget) { _, t in
+                if let t { dlog("scroll to \(t)"); withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(t, anchor: .top) }; model.scrollTarget = nil }
+            }
+            .onAppear {
+                if let t = model.scrollTarget {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { proxy.scrollTo(t, anchor: .top); model.scrollTarget = nil }
+                }
+            }
+            .onChange(of: d.id) { _, _ in proxy.scrollTo("sec-recon", anchor: .top) }
+        }
     }
 }
 
@@ -200,10 +244,10 @@ struct HelpView: View {
     var close: () -> Void
     static let keys: [(String, String)] = [
         ("j / →", "next locus (in the current list filter)"), ("k / ←", "previous locus"),
-        ("1 / 2 / 3", "verdict TP / FP / unsure (list filtered to \"pending second sign-off\": the SECOND sign-off)"),
+        ("1 / 2 / 3", "verdict TP / FP / unsure"),
         ("0", "clear verdict"), ("n", "focus the note (⏎ saves)"), ("g", "collapse transcripts to genes"),
-        ("l", "focus the locus list"), ("s", "cycle the somatic tier filter"), ("t", "phylogeny with reviewed insertions"),
-        ("r", "insert reconstruction ⇄ locus page"), ("⌘1 / ⌘2 / ⌘3", "Locus / Reconstruct / Tree"),
+        ("l", "focus the locus list"), ("s", "cycle the somatic tier filter"),
+        ("r / c / t", "jump to the reconstruction / site & clips / tree"), ("⌘1 / ⌘2 / ⌘3", "the same jumps"),
         ("⌘I", "import a run folder"), ("⌘E", "export reviews (TSV)"), ("?", "this help"),
     ]
     var body: some View {

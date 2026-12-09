@@ -51,7 +51,9 @@ final class TreeParityTests: XCTestCase {
     func testBuildEqualsGold() throws {
         guard FileManager.default.fileExists(atPath: TreeBuilder.defaultTP53Index.path) else { throw XCTSkip("no TP53 index") }
         for p in ["PD57332", "PD42191"] {
-            let gold = try goldTree(p)
+            var gold = try goldTree(p)
+            // the gold is the web app, which still asks for a second sign-off; this app no longer does
+            gold.insertions = gold.insertions?.map { var d = $0; d.secondRequired = false; return d }
             let url = URL(fileURLWithPath: gold.treeFile!)
             guard FileManager.default.fileExists(atPath: url.path) else { throw XCTSkip("no \(url.path)") }
             let v = try TreeBuilder.build(patient: p, treeURL: url, inputs: try goldInputs(p),
@@ -241,7 +243,8 @@ final class TreeLayoutJSParityTests: XCTestCase {
         let mk = r.els.filter { $0.group == "ins-markers" }
         XCTAssertEqual(d.markers.count, mk.count, "\(tag) markers")
         for (m, e) in zip(d.markers, mk) {
-            XCTAssertEqual(e.attrs["data-tip"]?.string, m.tooltip, "\(tag) \(m.id) tooltip")
+            // the web app marks a confirmed second sign-off " ✓✓"; this app has none
+            XCTAssertEqual(e.attrs["data-tip"]?.string?.replacingOccurrences(of: " ✓✓", with: ""), m.tooltip, "\(tag) \(m.id) tooltip")
             let cls = e.attrs["class"]?.string ?? ""
             XCTAssertEqual(cls, "ins-mk el-fill-\(m.elementKey) v-\(m.final)\(m.monophyletic ? "" : " nonmono")")
             switch m.shape {

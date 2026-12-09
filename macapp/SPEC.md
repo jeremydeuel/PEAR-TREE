@@ -106,6 +106,49 @@ SW element fits, minimap2 placements, reconstruction) so the UI can show *why* a
 `evidence` blobs (cheap) at import, when `rulesVersion` differs from `re_rules`, and on demand.
 The pipeline's `class`/`conclusion` are never overwritten; the UI shows both and flags `re_class != class`.
 
+### Retroviral LTRs and ERVs (the app's own addition, no python counterpart)
+
+`resources/rte_library/ltr_models.fa` and `ltr_models_mouse.fa` (see that directory's README) hold the
+retrovirus / ERV models: the complete **HIV-1** LTR (`LTR_HIV1`, HXB2 1–634 = U3 454 + R 96 + U5 84) and the
+self-inactivating lentiviral-**vector** LTR (`LTR_LENTI_SIN`, which is only the U3 *ends* of that one), the
+**HERV-K (HML-2)** LTRs, and the active insertionally polymorphic **mouse ERVs** (IAP, ETn/MusD, MMERVK10C,
+MuLV: LTR + internal model each). Each entry's FASTA description carries `species=` (`human` / `mouse` /
+`any` — an exogenous retrovirus or a vector belongs to no host genome) and `family=`. Two places use them, and
+neither touches an L1/Alu/SVA call:
+
+- **PTRules**: `provirusConclusion()` (ported from annotate_v2 → `PROVIRUS_LTR`; `ltrU3Intact()` separates a
+  wild-type HIV-1 provirus, "U3 intact", from a SIN vector), `hervkConclusion()` (`HERV-K (HML-2) LTR …` →
+  `HERVK_LTR`) and `mouseErvConclusion()` (`mouse ERV LTR …` → `ERV_LTR`). All anchor an LTR **terminus** probe
+  at the junction. The HERV-K and mouse-ERV rules are additionally gated on there being no poly-A hallmark and
+  on nothing else having identified the insert (`artefact` / `unknown` only), so an SVA — whose 3' SINE-R is
+  HERV-K-LTR-derived — is never re-labelled. Their probes are the models' own first/last 26 bp, pinned to the
+  FASTA by `PTRulesTests.LtrRuleTests`.
+  Because the pinned Python has no counterpart for these two rules, the gold replay cannot require byte
+  equality where one of them fires: `GoldParityTests.APP_ONLY_RULES` maps the app-only branch lines (1684
+  HERV-K, 1685 mouse ERV) to their conclusion prefix and class, and `appOnlyRuleAccepted` accepts a case only
+  when the app's conclusion / `elementClass` / `cls` are that rule's own AND the Python identified nothing
+  (`elementClass` artefact / unknown) on its own fall-through branch (1707); every other field is still
+  compared. Any other departure is a mismatch, as before. The accepted ones are printed by the replay —
+  real.json: 12 cases (6 loci, each an exact LTR5_Hs terminus at a junction).
+- **PTReconstruct**: the LTR overlay (`Ltr.swift`). The element choice runs first over L1/Alu/SVA as before; an
+  LTR model replaces it only when it explains **more** insert bases, otherwise it annotates what the element
+  leaves. Hits become `ltr` segments plus a top-level `ltr` ({name, family, len, strand, aligned, identity,
+  label}) and an `ltr` event. `Reconstructor.prepare(… ltrOverlay: false)` restores python parity (the gold
+  replay passes it). `ptreview ltr-scan <doc>` re-runs just this over a document's stored junction contigs, so a
+  document imported before a model change can be checked without re-importing.
+
+### Species (mouse runs)
+
+The run's discovery assembly decides which libraries the reconstruction offers (`RteSpecies.of(assembly:)`:
+`GRCh*`/`hg*`/`hs1` → human, `GRCm*`/`mm*` → mouse, anything else → human). A human run gets `consensus.fa`
+(L1/Alu/SVA) and the human + `any` LTR models; a mouse run gets `mouse_consensus.fa` — the active mouse TPRT
+elements `L1MdTf_I/II`, `L1MdA_I`, `L1MdGf_I` (full length, stitched from Dfam's 5end/orf2/3end), the 7SL-derived
+SINEs `B1_Mus1/2` and the tRNA-derived `B2_Mm1a/1t/2` (families `L1` / `B1` / `B2`) — and the mouse + `any` LTR
+models. The two species' consensi are never mixed: a mouse L1Md and a human L1HS are ~75% identical, so offering
+both would let the wrong species' model win a junction. The mouse consensi are also kept out of `RteLibrary.entries`,
+so the RTE (re)classification of human runs is untouched. Importing a mouse run additionally needs mouse references
+(a GRCm39 2bit, a chain to the display assembly, rmsk/transcript tracks) — not yet in `RefConfig`.
+
 ## Coordinates / orientation
 Exactly as `insertion_review/SPEC.md` ("Coordinates in the JSON", LEFT/RIGHT ⇔ `:L`/`:R`, hs1-site-forward display,
 − strand chains). Do not re-derive: port the Python and prove it against the gold JSON.

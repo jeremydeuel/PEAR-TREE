@@ -163,7 +163,8 @@ public final class ImportPipeline {
                         let (detail, site) = builder.draft(raw)
                         let row = Self.locusRow(raw, somaticByID[raw.id])
                         let qs = LocusBuilder.mapQueries(detail, site: site)
-                        let ev = evBuilder.pipelineEvidence(raw)
+                        var ev = evBuilder.pipelineEvidence(raw)
+                        evBuilder.setHs1Site(&ev, lift: detail.lift)
                         let evQs = evBuilder.clipQueries(ev)
                         let rcJob = recon.prepare(raw: raw, detail: detail)
                         let rcQs = rcJob?.queries ?? []
@@ -383,13 +384,33 @@ public enum Reclassifier {
             guard let data = try store.evidenceData(id) else { continue }
             evs.append(try JSONDecoder().decode(RuleEvidence.self, from: data)); evIDs.append(id)
         }
+        // No discovery 2bit locally (GRCh38): give the balanced-breakpoint rule its hs1-space inputs (the site in
+        // hs1 + hs1 windows around the clip remaps) where a document imported before that mode lacks them.
+        var upgraded = Set<String>()
+        let refs = RefConfig.default
+        let asm = Assembly(rawValue: store.meta("assembly") ?? "")
+        if let asm, asm != .hs1, !(refs.discoveryTwoBit(asm).map { FileManager.default.fileExists(atPath: $0) } ?? false),
+           FileManager.default.fileExists(atPath: refs.hs1TwoBit), let g = try? TwoBit(path: refs.hs1TwoBit) {
+            for i in evs.indices where evs[i].hs1Site == nil && evs[i].discoveryGenome == nil {
+                guard let lift = try store.detail(evIDs[i])?.lift, lift.ok, lift.strand == "+",
+                      let c = lift.contig, let s = lift.start, let en = lift.end else { continue }
+                evs[i].hs1Site = Hs1Site(contig: c, start: s, end: en)
+                let ws = evs[i].refQueries().map {
+                    RefWindow(contig: $0.contig, start: $0.start, end: $0.end,
+                              seq: RuleEvidenceBuilder.fetch(g, $0.contig, $0.start, $0.end))
+                }
+                evs[i].discoveryGenome = DiscoveryGenome(windows: ws, source: .app)
+                upgraded.insert(evIDs[i])
+            }
+        }
         linkReciprocalTranslocations(&evs)
-        let want = Set(ids)
+        let want = Set(ids).union(upgraded)
         var s = ReclassSummary()
         s.rulesVersion = PTRules.rulesVersion
         try store.transaction {
             var n = 0
             for (i, e) in evs.enumerated() where want.contains(evIDs[i]) {
+                if upgraded.contains(evIDs[i]) { try store.putEvidence(evIDs[i], json: PTJSON.encode(e)) }
                 let c = classify(e)
                 try store.setReclassification(evIDs[i], class: c.cls, conclusion: c.conclusion, notes: c.notes,
                                               rulesVersion: c.rulesVersion)

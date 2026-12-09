@@ -29,6 +29,8 @@ public final class RuleEvidenceBuilder: @unchecked Sendable {
     let rte: RteLibrary
     let remapChain: ChainLift?
     let discovery: TwoBit?
+    /// hs1, used for the balanced-breakpoint windows when there is no discovery 2bit (GRCh38 locally).
+    let hs1Genome: TwoBit?
     let sources: [String: RteSource]
     let sourceOrder: [String]
     let flankFasta: URL
@@ -65,6 +67,7 @@ public final class RuleEvidenceBuilder: @unchecked Sendable {
            fm.fileExists(atPath: p) {
             discovery = try TwoBit(path: p)
         } else { discovery = nil }
+        hs1Genome = discovery == nil && fm.fileExists(atPath: refs.hs1TwoBit) ? try TwoBit(path: refs.hs1TwoBit) : nil
         // tools/rte library sources (transduction_sources.tsv, keyed by id)
         var src: [String: RteSource] = [:]
         var order: [String] = []
@@ -117,6 +120,15 @@ public final class RuleEvidenceBuilder: @unchecked Sendable {
         let li = l.firstIndex { $0 >= 65 && $0 <= 90 } ?? l.count
         let ri = r.firstIndex { $0 >= 97 && $0 <= 122 } ?? r.count
         return (String(decoding: l[..<li], as: UTF8.self), String(decoding: r[ri...], as: UTF8.self))
+    }
+
+    /// Without a discovery 2bit the balanced-breakpoint test runs in hs1 space (`RuleEvidence.hs1Site`): needs the
+    /// site lifted to hs1 on the same strand.
+    public func setHs1Site(_ e: inout RuleEvidence, lift: Lift) {
+        e.hs1Site = nil
+        guard discovery == nil, hs1Genome != nil, lift.ok, lift.strand == "+",
+              let c = lift.contig, let s = lift.start, let en = lift.end else { return }
+        e.hs1Site = Hs1Site(contig: c, start: s, end: en)
     }
 
     /// Everything read from the run's files, plus the app's Dfam-style element fits. Maps carry no rmsk yet.
@@ -313,7 +325,8 @@ public final class RuleEvidenceBuilder: @unchecked Sendable {
                 evs[i].remapLift = RemapLift(lifts: lifts, source: .app)
             }
             fillTemplatedFlankHits(&evs[i])
-            if let g = discovery {
+            if discovery == nil { evs[i].discoveryGenome = nil }
+            if let g = discovery ?? (evs[i].hs1Site != nil ? hs1Genome : nil) {
                 var ws: [RefWindow] = []
                 for q in evs[i].refQueries() {
                     ws.append(RefWindow(contig: q.contig, start: q.start, end: q.end, seq: Self.fetch(g, q.contig, q.start, q.end)))

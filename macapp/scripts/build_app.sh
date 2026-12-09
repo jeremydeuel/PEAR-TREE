@@ -17,6 +17,10 @@ cp "$HERE/scripts/Info.plist" "$APP/Contents/Info.plist"
 for f in "$REPO"/resources/rte_library/*; do
   case "$f" in *flanks_*) ;; *) cp "$f" "$APP/Contents/Resources/rte_library/";; esac
 done
+# app icon: regenerate with `python3 macapp/scripts/make_icon.py` when the logo changes
+cp "$HERE/scripts/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+# document icon for .peartree files: regenerate with `python3 macapp/scripts/make_doc_icon.py`
+cp "$HERE/scripts/DocIcon.icns" "$APP/Contents/Resources/DocIcon.icns"
 [ -f "$REPO/peartree_logo.png" ] && cp "$REPO/peartree_logo.png" "$APP/Contents/Resources/"
 codesign --force --sign - "$APP" >/dev/null 2>&1 || true
 echo "built $APP"

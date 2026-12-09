@@ -36,8 +36,17 @@ struct ConsEntry {
 let FAMILY: [String: String] = ["L1HS": "L1", "L1PA2": "L1", "L1PA3": "L1", "ALU_Y": "Alu", "ALU_YA5": "Alu",
                                 "ALU_YB8": "Alu", "SVA_D": "SVA", "SVA_E": "SVA", "SVA_F": "SVA"]
 
-func consensusEntries(_ lib: RteLibrary) -> [ConsEntry] {
-    lib.entries.compactMap { e in
+/// The TPRT consensi offered for a run: human `consensus.fa` (L1 / Alu / SVA) or, for a mouse run,
+/// `mouse_consensus.fa` (L1Md* / B1_* / B2_*, family from the name — `Rte.familyOf`). The two are never
+/// mixed: a mouse L1Md and a human L1HS are ~75% identical, so offering both would let the wrong
+/// species' consensus win a junction by chance and re-label the insertion.
+func consensusEntries(_ lib: RteLibrary, species: RteSpecies = .human) -> [ConsEntry] {
+    if species == .mouse {
+        return lib.mouseConsensus.map {
+            ConsEntry(name: $0.name, family: $0.family, ref: $0.ref, landmarks: lib.landmarks[$0.name] ?? [])
+        }
+    }
+    return lib.entries.compactMap { e in
         guard e.library == "consensus", let fam = FAMILY[e.name] else { return nil }
         return ConsEntry(name: e.name, family: fam, ref: e.ref, landmarks: lib.landmarks[e.name] ?? [])
     }
@@ -83,6 +92,19 @@ struct Closer {
     }
     func callAsFunction(_ C: Bytes) -> Int? {
         if probe.count < 30 { return nil }
+        // The far flank can start INSIDE the seed's clip, where the search below never looks: right at the junction
+        // when nothing is inserted (tandem duplication / deletion: the flanks ARE the allele), or a few bases in
+        // when the insert is shorter than the clip (small insertion / repeat expansion). Needs 40 bp of it at
+        // >= 95 %, so the reads must have carried the contig on along the flank.
+        // A result BELOW SEED_FLANK means: no insert, and the allele also lacks the far flank's first
+        // (SEED_FLANK - result) bases (junction microhomology: the duplicated / deleted unit is that much
+        // shorter / longer than the discovery gap says). The caller trims the flank by that much.
+        if C.count >= SEED_FLANK + 40, startAfter > SEED_FLANK,
+           let a = best(pq, EncodedRef(bytes: sl(C, SEED_FLANK, min(C.count, startAfter + probe.count + 6))), PLUS),
+           a.qEnd - a.qStart >= 40 && a.identity >= 0.95,
+           a.qStart <= 3 || a.rStart <= 3 {
+            return SEED_FLANK + a.rStart - a.qStart
+        }
         let w0 = max(startAfter, C.count - 400)
         let win = sl(C, w0, nil)
         if let a = best(pq, EncodedRef(bytes: win), PLUS),
@@ -383,4 +405,34 @@ func mergeInsertsPy(_ r: Bytes, _ l: Bytes) -> Bytes? {
     if a.rEnd < rt.count - 3 && a.qEnd < q.count - 3 { return nil }
     if !informative(rt, a.rStart, a.rEnd, 15) { return nil }
     return Array(r[..<(rt0 + a.rStart)]) + sl(l, a.qStart, nil)
+}
+
+/// A contig that read THROUGH the insert into the far flank without `Closer` seeing it: the far flank's first bases
+/// follow a long homopolymer (the element's poly-A, or a flank that itself starts with a run), where the reads are
+/// dephased, so the 60-bp probe never matches from its start (AX001 chr5:116770335-116770341: AluYa5 + A~25 + CAAAC,
+/// flank "AAAAAAAACAGAGTAAAC…" read as "GCAAACAC…"). The contig then carries the flank a second time and the model
+/// shows it as a 3′ transduction. Looked for with the flank's bases 20-120; accepted only when the flank start that
+/// implies lies inside or <= 40 bp after a run of >= 15. Returns the insert length: the end of that run, or the implied
+/// flank start when the run runs on past it.
+func flankReadThrough(_ ins: Bytes, _ farFlank: Bytes, skip: Int = 20) -> Int? {
+    if farFlank.count < skip + 60 || ins.count < 60 { return nil }
+    let probe = sl(farFlank, skip, skip + 100)
+    guard let a = best(PreparedQuery(bytes: probe), EncodedRef(bytes: ins), PLUS),
+          a.qStart <= 3, a.qEnd - a.qStart >= 60, a.identity >= 0.95 else { return nil }
+    let est = a.rStart - a.qStart - skip                 // where the far flank would start in `ins`
+    // the run may have swallowed the flank's own first bases (a flank that starts with the same base), so it can
+    // end past `est`, even a little past the hit
+    guard let run = homopolymerRuns(ins, 15).last(where: { $0.0 < est && $0.1 <= a.rStart + skip && est - $0.1 <= 40 })
+    else { return nil }
+    return min(run.1, est)
+}
+
+/// Join an R insert that ENDS in a run with an L insert that holds the same run a few bases in (those bases are the
+/// L reads' dephased copy of the element end, read after the run). The run and what follows it are taken from L,
+/// which is read from the flank and so has the run's far end and any interruption in it right.
+/// -> (insert, L bases dropped before its run)
+func joinAtRun(_ r: Bytes, _ l: Bytes, maxLead: Int = 60) -> (Bytes, Int)? {
+    guard let rr = homopolymerRuns(r, 8).last, rr.1 >= r.count - 2,
+          let lr = homopolymerRuns(l, 8).first, lr.0 <= maxLead, lr.2 == rr.2 else { return nil }
+    return (sl(r, nil, rr.0) + sl(l, lr.0, nil), lr.0)
 }

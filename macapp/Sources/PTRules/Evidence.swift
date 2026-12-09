@@ -192,6 +192,14 @@ public struct RefWindow: Codable, Sendable, Equatable {
     }
 }
 
+/// The site in hs1 coordinates (`RuleEvidence.hs1Site`).
+public struct Hs1Site: Codable, Sendable, Equatable {
+    public var contig: String
+    public var start: Int
+    public var end: Int
+    public init(contig: String, start: Int, end: Int) { self.contig = contig; self.start = start; self.end = end }
+}
+
 /// The discovery genome (`CONFIG['annotate']['genome_2bit']`) as pre-fetched windows.
 public struct DiscoveryGenome: Codable, Sendable, Equatable {
     public var windows: [RefWindow]
@@ -368,6 +376,11 @@ public struct RuleEvidence: Codable, Sendable, Equatable {
     public var gtRightMaps: [ClipMap]
     public var remapLift: RemapLift?
     public var discoveryGenome: DiscoveryGenome?
+    /// App only (not annotate_v2): non-nil = no discovery-genome 2bit is available locally, so the
+    /// balanced-breakpoint test runs in hs1 space instead: this is the site lifted to hs1 (same strand),
+    /// the clip remaps are used UNLIFTED, and `discoveryGenome` holds hs1 windows around them (and no
+    /// micro-inversion window). Partner coordinates in the conclusion are then hs1.
+    public var hs1Site: Hs1Site?
     public var siteGenes: [SiteGene]?
     public var rte: RteEvidence?
     /// Source of the scalar fields (`leftSeq`, `rightSeq`, `evidenceLeft`, `evidenceRight`, ...).
@@ -381,7 +394,7 @@ public struct RuleEvidence: Codable, Sendable, Equatable {
         leftExons = []; rightExons = []; spliceHits = []
         reciprocalPartner = nil; exonJunctionProven = nil
         gtQueries = 0; gtDfams = []; gtLeftMaps = []; gtRightMaps = []
-        remapLift = nil; discoveryGenome = nil; siteGenes = nil; rte = nil
+        remapLift = nil; discoveryGenome = nil; hs1Site = nil; siteGenes = nil; rte = nil
         provenance = ["leftSeq": .pipeline, "rightSeq": .pipeline]
     }
 
@@ -389,7 +402,7 @@ public struct RuleEvidence: Codable, Sendable, Equatable {
         case title, leftSeq, rightSeq, evidenceLeft, evidenceRight, nIns, nWt, nArt, leftDfams, rightDfams,
              flankLeakDemoted, leftMaps, rightMaps, leftLocalMaps, rightLocalMaps, leftExons, rightExons,
              spliceHits, reciprocalPartner, exonJunctionProven, gtQueries, gtDfams, gtLeftMaps, gtRightMaps,
-             remapLift, discoveryGenome, siteGenes, rte, provenance
+             remapLift, discoveryGenome, hs1Site, siteGenes, rte, provenance
     }
 
     /// Tolerant decoding: every key but `title`/`leftSeq`/`rightSeq` may be omitted (empty / nil / 0).
@@ -421,6 +434,7 @@ public struct RuleEvidence: Codable, Sendable, Equatable {
         gtRightMaps = try c.decodeIfPresent([ClipMap].self, forKey: .gtRightMaps) ?? []
         remapLift = try c.decodeIfPresent(RemapLift.self, forKey: .remapLift)
         discoveryGenome = try c.decodeIfPresent(DiscoveryGenome.self, forKey: .discoveryGenome)
+        hs1Site = try c.decodeIfPresent(Hs1Site.self, forKey: .hs1Site)
         siteGenes = try c.decodeIfPresent([SiteGene].self, forKey: .siteGenes)
         rte = try c.decodeIfPresent(RteEvidence.self, forKey: .rte)
         provenance = try c.decodeIfPresent([String: EvidenceSource].self, forKey: .provenance) ?? [:]

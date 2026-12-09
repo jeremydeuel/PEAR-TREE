@@ -35,6 +35,7 @@ final class InsertionRules {
     let liftConfigured: Bool
     let lifts: [String: LiftEntry.Lifted?]
     let genomeAvailable: Bool
+    let hs1Site: Hs1Site?
     let windows: [String: String]
     let siteGenes: [SiteGene]?
     // branch trace
@@ -60,6 +61,7 @@ final class InsertionRules {
         for x in e.remapLift?.lifts ?? [] { l[Self.liftKey(x.contig, x.pos, x.strand)] = .some(x.result) }
         lifts = l
         genomeAvailable = e.discoveryGenome != nil
+        hs1Site = e.hs1Site
         var w: [String: String] = [:]
         for x in e.discoveryGenome?.windows ?? [] { w[Self.windowKey(x.contig, x.start, x.end)] = x.seq }
         windows = w
@@ -145,6 +147,126 @@ final class InsertionRules {
             }
         }
         return best
+    }
+
+    // MARK: HERV-K (HML-2) LTR termini
+    // Same anchored-terminus logic as the lentiviral probes above, against the HML-2 LTRs. The probes
+    // are the first / last `ltrAnchorBp + 6` bp of the LTR5_Hs / LTR5A / LTR5B models in
+    // resources/rte_library/ltr_models.fa (tools/rte_library/build_ltr_models.py; PTRules cannot link
+    // PTAlign, so they are inlined — PTRulesTests.testHervkProbesMatchTheLibrary pins them to the file).
+    // An HML-2 LTR is a solo LTR or a provirus terminus: it ends in the retroviral TG…CA, has no
+    // poly-A and no TPRT hallmark, which is what separates it from the SVA whose 3' SINE-R is
+    // HERV-K-LTR-derived — that SINE-R never presents an LTR TERMINUS at the junction.
+    static let hervkTermini: [(String, Bytes, Bytes)] = [
+        ("LTR5_Hs", bytes("TGTGGGGAAAAGCAAGAGAGATCAGA"), bytes("GTGTGTAGGGGCAACCCACCCCTACA")),
+        ("LTR5A", bytes("TGTAGGGAAAAGAAAGAGAGATCAGA"), bytes("GTGTGGAGGGGCAGGCCACCCCTTCA")),
+        ("LTR5B", bytes("TGTAGGGAAAAGAAAGAGAGATCAGA"), bytes("AGGTGTGGAGGGGCTGGCCCCCTTCA")),
+    ]
+
+    /// The HML-2 LTR terminus at one junction, anchored at the insert boundary (as `ltrTerminus`).
+    /// `name` = "5'" (LTR start, TG…) or "3'" (LTR end, …CA) of the matching model.
+    func hervkTerminus(_ side: Character) -> LtrHit? {
+        let ins = Py.upper(insertPart(side))
+        let L = Self.ltrAnchorBp
+        if ins.count < L { return nil }
+        let zone = side == "L" ? Py.slice(ins, -(L + Self.ltrShift), nil) : Py.slice(ins, nil, L + Self.ltrShift)
+        var best: LtrHit? = nil
+        for (model, fivep, threep) in Self.hervkTermini {
+            for (end, term) in [("5'", fivep), ("3'", threep)] {
+                for (strand, probe) in [("+", term), ("-", Py.rc(term))] {
+                    for win in [Py.slice(probe, nil, L), Py.slice(probe, -L, nil)] {
+                        if zone.count - L + 1 <= 0 { continue }
+                        for i in 0..<(zone.count - L + 1) {
+                            let mm = Py.mismatches(zone[i..<(i + L)], win)
+                            if mm <= Self.ltrMaxMM && (best == nil || mm < best!.mm) {
+                                best = ("\(model) \(end)", strand, mm, 0)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return best
+    }
+
+    // MARK: mouse ERV (IAP / ETn-MusD / MMERVK10C / MuLV) LTR termini
+    // The mouse counterpart of `hervkTermini`: the active, insertionally polymorphic mouse ERVs
+    // integrate as a provirus, so they present an LTR terminus at the junction and carry no poly-A /
+    // TSD hallmark. Probes = the first / last 26 bp of the LTR models in
+    // resources/rte_library/ltr_models_mouse.fa (tools/rte_library/build_mouse_models.py; PTRules
+    // cannot link PTAlign, so they are inlined and LtrRuleTests pins them to the file). Not gated on
+    // the run's species: a 26-bp probe anchored at the junction with <= 2 mismatches does not hit a
+    // human insert by chance, and like the HML-2 rule this one fires only where nothing else
+    // identified the insert.
+    // (model, family, 5' terminus, 3' terminus)
+    static let mouseErvTermini: [(String, String, Bytes, Bytes)] = [
+        ("IAPLTR1_Mm", "IAP", bytes("TGTTGGGAGCCGCGCCCACATTCGCC"), bytes("CGGTCGTGAGAACGCGTCTAATAACA")),
+        ("IAPLTR1a_Mm", "IAP", bytes("TGTTGGGAGCCGCGCCCACATTCGCC"), bytes("CGGGCGTGAGAACGCGTCTAATAACA")),
+        ("IAPLTR2_Mm", "IAP", bytes("TGTGGGGAGCCGCCCCCACATTCGCC"), bytes("GGCCGGTCGCGAGAACGCGTGTAAGA")),
+        ("RLTRETN_Mm", "ETn", bytes("TGTAGTCTCCCCTCCCCCAGCCTGAA"), bytes("TTGTGGTCTGCTGGCCGGACACAACA")),
+        ("RLTR10C", "ERVK", bytes("TGTGGGAAGCCACATGTGCCGTTGCA"), bytes("CTTGCTGGCCANGTCGAGCGCGCGCA")),
+        ("RLTR4_Mm", "MuLV", bytes("TGAAAGACCCCACCATNAGGCTTAGC"), bytes("TGACTACCCACCTCGGGGGTCTTTCA")),
+    ]
+
+    /// The mouse-ERV LTR terminus at one junction, anchored at the insert boundary (as `ltrTerminus`).
+    /// `name` = "<model> 5'" / "<model> 3'"; the family is returned separately for the conclusion text.
+    func mouseErvTerminus(_ side: Character) -> (hit: LtrHit, family: String)? {
+        let ins = Py.upper(insertPart(side))
+        let L = Self.ltrAnchorBp
+        if ins.count < L { return nil }
+        let zone = side == "L" ? Py.slice(ins, -(L + Self.ltrShift), nil) : Py.slice(ins, nil, L + Self.ltrShift)
+        var best: (LtrHit, String)? = nil
+        for (model, family, fivep, threep) in Self.mouseErvTermini {
+            for (end, term) in [("5'", fivep), ("3'", threep)] {
+                for (strand, probe) in [("+", term), ("-", Py.rc(term))] {
+                    for win in [Py.slice(probe, nil, L), Py.slice(probe, -L, nil)] {
+                        if zone.count - L + 1 <= 0 { continue }
+                        for i in 0..<(zone.count - L + 1) {
+                            let mm = Py.mismatches(zone[i..<(i + L)], win)
+                            if mm <= Self.ltrMaxMM && (best == nil || mm < best!.0.mm) {
+                                best = ((("\(model) \(end)"), strand, mm, 0), family)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return best
+    }
+
+    /// `mouse ERV LTR (...)`: an integrated mouse ERV LTR terminus at a junction. Same gates as
+    /// `hervkConclusion` — no poly-A hallmark (that would mean a TPRT element) and the lentiviral /
+    /// HML-2 probes take precedence where they also hit.
+    func mouseErvConclusion() -> String? {
+        if hasLeftPolyA() || hasRightPolyA() { return nil }
+        var hits: [(Character, LtrHit, String)] = []
+        for s in ["L", "R"] as [Character] { if let h = mouseErvTerminus(s) { hits.append((s, h.hit, h.family)) } }
+        if hits.isEmpty { return nil }
+        let strands = Set(hits.map { $0.1.strand })
+        let families = Array(Set(hits.map { $0.2 })).sorted()
+        let bits = hits.map { (s, h, _) -> String in
+            "\(s == "L" ? "left" : "right") \(h.name)\(h.strand)" + (h.mm != 0 ? " (\(h.mm) mm)" : "")
+        }.joined(separator: ", ")
+        let n = hits.count == 2 ? "both junctions" : "one junction"
+        let orient = strands.count == 1 ? ", provirus \(strands.first!)" : ""
+        return "mouse ERV LTR (\(families.joined(separator: "/")); \(n): \(bits)\(orient))"
+    }
+
+    /// `HERV-K (HML-2) LTR (...)`: an integrated HML-2 LTR terminus at a junction. Reported only when
+    /// the lentiviral probes do NOT hit (a vector is the more specific call) and no poly-A hallmark is
+    /// present (a poly-A at the junction means a TPRT element — SVA's SINE-R, not an LTR integration).
+    func hervkConclusion() -> String? {
+        if hasLeftPolyA() || hasRightPolyA() { return nil }
+        var hits: [(Character, LtrHit)] = []
+        for s in ["L", "R"] as [Character] { if let h = hervkTerminus(s) { hits.append((s, h)) } }
+        if hits.isEmpty { return nil }
+        let strands = Set(hits.map { $0.1.strand })
+        let bits = hits.map { (s, h) -> String in
+            "\(s == "L" ? "left" : "right") \(h.name)\(h.strand)" + (h.mm != 0 ? " (\(h.mm) mm)" : "")
+        }.joined(separator: ", ")
+        let n = hits.count == 2 ? "both junctions" : "one junction"
+        let orient = strands.count == 1 ? ", provirus \(strands.first!)" : ""
+        return "HERV-K (HML-2) LTR (\(n): \(bits)\(orient))"
     }
 
     enum U3State { case none, intact, deleted, conflict }
@@ -291,6 +413,13 @@ final class InsertionRules {
             contig = !loc.0.hasPrefix("chr") ? bare : "chr" + bare
         }
         return (contig, pos, strand)
+    }
+
+    /// Partner of the balanced-breakpoint test: `liftPartner`, or in hs1 space (`hs1Site`) the remap as it is.
+    func balancedPartner(_ contig: String, _ pos: Int, _ strand: String) -> (String, Int, String)? {
+        guard let h = hs1Site else { return liftPartner(contig, pos, strand) }
+        let bare = Py.bareContig(contig)
+        return (h.contig.hasPrefix("chr") ? "chr" + bare : bare, pos, strand)
     }
 
     /// Clip remaps trustworthy as a rearrangement partner (MAPQ >= sv_min_mapq, credible clip).
@@ -580,7 +709,9 @@ final class InsertionRules {
     }
 
     func balancedBreakpointSv() -> String? {
-        guard let (contig, s, e) = parseLocus(), cfg.svBalanced else { return nil }
+        guard let (tContig, ts, te) = parseLocus(), cfg.svBalanced else { return nil }
+        // hs1 space: site and partner both in hs1 (no discovery 2bit locally)
+        let (contig, s, e) = hs1Site.map { ($0.contig, $0.start, $0.end) } ?? (tContig, ts, te)
         let kmin = cfg.svBalMinClip, kmax = cfg.svBalProbe
         let (l0, r0) = insertClips()
         let li = Py.upper(l0), ri = Py.upper(r0)
@@ -630,7 +761,7 @@ final class InsertionRules {
         var best: Cand? = nil
         var seen = Set<String>()
         for (pc, pp, ps, aq) in anchors {
-            guard let lifted = liftPartner(pc, pp, ps) else { continue }
+            guard let lifted = balancedPartner(pc, pp, ps) else { continue }
             let c = lifted.0, p = lifted.1
             let same = Py.bareContig(c) == Py.bareContig(contig)
             let sk = "\(c)\t\(Py.floorDiv(p, pad))"
@@ -668,13 +799,13 @@ final class InsertionRules {
         let (_, _, mm, c, bp, orient, same, gap, tl, tr, aq) = b
         var notes: [String] = []
         if gap > 0 { notes.append("\(gap) bp lost at partner") } else if gap < 0 { notes.append("\(-gap) bp duplicated at partner") }
-        let siteGap = e - s
+        let siteGap = te - ts
         if siteGap < 0 { notes.append("\(-siteGap) bp lost at site") } else if siteGap > 1 { notes.append("\(siteGap) bp duplicated at site") }
         if tl != 0 || tr != 0 { notes.append("untemplated seam \(tl)/\(tr) bp") }
         if mm != 0 { notes.append("\(mm) mismatches") }
         if aq < cfg.svMinMapq { notes.append("partner remap MAPQ \(aq): placement may be a paralog") }
         let tail = "left + right clip = partner reference across ONE breakpoint" + notes.map { "; " + $0 }.joined()
-        let wher = "\(c):\(bp)(\(orient))"
+        let wher = (hs1Site != nil ? "hs1 " : "") + "\(c):\(bp)(\(orient))"
         if !same {
             let pair = [Py.bareContig(contig), Py.bareContig(c)]
             let sorted = Self.chromRankLess(pair[1], pair[0]) ? [pair[1], pair[0]] : pair
@@ -883,6 +1014,11 @@ final class InsertionRules {
         if let ltr = provirusConclusion() { return ret(1683, ltr) }
         if let sv = breakpointSvSubtype() ?? balancedBreakpointSv() { return ret(1686, sv) }
         let base = elementConclusion()
+        // an HML-2 LTR terminus, only where nothing identified the insert (the app's own rule: the
+        // pipeline has no HERV-K call, so this never overrides an element / SV / pseudogene one)
+        if ["artefact", "unknown"].contains(elementClass(base)), let hk = hervkConclusion() { return ret(1684, hk) }
+        // the same for the active mouse ERVs (IAP / ETn-MusD / MMERVK10C / MuLV)
+        if ["artefact", "unknown"].contains(elementClass(base)), let me = mouseErvConclusion() { return ret(1685, me) }
         let cls = elementClass(base)
         if ["ALU", "LINE1", "SVA", "RTE_other"].contains(cls) {
             // additive SV note only for a trustworthy partner: a non-RTE unique locus, or a

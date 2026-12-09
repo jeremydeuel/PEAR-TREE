@@ -264,8 +264,7 @@ final class ElementSchematicPainter: Painter {
         name.range(of: "_EN|_RT|DIAGNOSTIC|SIGNAL|BOX|HEXAMER|LINKER", options: [.regularExpression, .caseInsensitive]) != nil
             && name.range(of: "MONOMER", options: .caseInsensitive) == nil
     }
-    static let lmColors: [NSColor] = [P.repeatColor("L1").alpha(0.3), P.repeatColor("SVA").alpha(0.3),
-                                      P.repeatColor("Alu").alpha(0.3), P.repeatColor("ERV").alpha(0.3)]
+    static let lmColors: [NSColor] = [P.muted.alpha(0.20), P.muted.alpha(0.38), P.muted.alpha(0.12), P.muted.alpha(0.29)]
 
     init(name: String, refStart: Int?, refEnd: Int?, refLen: Int?, strand: String?, landmarks: [Landmark],
          width: CGFloat, clipLabel: String) {
@@ -285,7 +284,7 @@ final class ElementSchematicPainter: Painter {
             g.text("3′", W - mr + 4 + 16, by + 9, font: f10, color: P.muted)
             let body = CGRect(x: x(0), y: by, width: pw, height: 12)
             g.fill(body, P.line2); g.stroke(body, P.muted, 0.7)
-            g.fillPath(P.repeatColor("simple")) { p in
+            g.fillPath(P.polyA) { p in
                 let xe = x(Li)
                 p.move(to: CGPoint(x: xe, y: by + 2)); p.addLine(to: CGPoint(x: xe + 10, y: by + 2))
                 p.addLine(to: CGPoint(x: xe + 16, y: by + 6)); p.addLine(to: CGPoint(x: xe + 10, y: by + 10))

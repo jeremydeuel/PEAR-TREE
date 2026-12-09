@@ -26,6 +26,7 @@ fixed inputs (`manifest.tsv` holds md5s).
 | `alu_y_intact.fa` / `.tsv` | 1,802 | near-full-length young AluY* copies (rmsk hg38), youngest ≤150 per subfamily, sense |
 | `sva_intact.fa` / `.tsv` | 360 | near-full-length SVA_A–F (rmsk hg38, fragments chained), youngest ≤60 per subfamily, sense |
 | `consensus.fa` | 9 | majority-rule consensus built from the intact sets: `L1HS L1PA2 L1PA3 ALU_Y ALU_YA5 ALU_YB8 SVA_D SVA_E SVA_F` (sense, poly-A stripped) |
+| `ltr_models.fa` | 4 | retroviral **LTR** models for the review app only (`tools/rte_library/build_ltr_models.py`, NOT `build.py`): `LTR_LENTI_SIN` (self-inactivating lentiviral-vector LTR, 234 bp — the modal reconstructed insert of the PROVIRUS_LTR loci of PD49226+PD49227, carrying the annotate_v2 HIV-1 LTR probes at U3 0 / R 54 / U5 173-234) and `LTR5_HS` / `LTR5A` / `LTR5B` (HERV-K HML-2 LTRs, majority-rule consensus of the youngest full-length hs1 rmsk copies). **Not** part of the L1/Alu/SVA element choice: an SVA's 3' SINE-R is HERV-K-LTR-derived, so an LTR model may only win where it explains more of the insert than the element does |
 | `consensus_landmarks.tsv` | 52 | consensus coordinates (1-based, inclusive) of 5'UTR/ORF1/ORF2/EN/RT/3'UTR/poly-A signal/Ta sites (L1), A box/B box/monomers (Alu), hexamer/SINE-R/pA (SVA) |
 | `consensus_crosscheck.tsv` | 14 | identity of each consensus to Dfam and to L1.3 / L1.2 / L1RP |
 | `dfam_young.fa` | 29 | Dfam consensus sequences of young human Alu/L1/SVA families (CC0) — cross-check / fallback only |
@@ -205,3 +206,16 @@ identity ≥0.98 to the L1HS consensus; tier B: 0.95–0.98 with ≥2 independen
 and procedure: `docs/transduction_sources.html`, rendered from this directory by
 `tools/rte_library/make_doc.py`). Re-running `build.py` regenerates the library
 from scratch and therefore drops appended sources — re-apply them or add them to a seed list.
+
+## Retrovirus / ERV models (review app only; not part of the L1/Alu/SVA element choice)
+* `ltr_models.fa` — `LTR_HIV1` (complete HIV-1 LTR, HXB2 K03455.1 1-634), `LTR_LENTI_SIN` (the
+  self-inactivating vector LTR, i.e. only the U3 ends of that one), `LTR5_HS`/`LTR5A`/`LTR5B`
+  (HERV-K HML-2). Built / checked by `tools/rte_library/build_ltr_models.py`.
+* `ltr_models_mouse.fa` — the active, insertionally polymorphic mouse ERVs: IAP
+  (`IAPLTR1_Mm`, `IAPLTR1a_Mm`, `IAPLTR2_Mm`, `IAPEz_int`), ETn/MusD (`RLTRETN_Mm`, `ETnERV`,
+  `ETnERV2`, `ETnERV3`), MMERVK10C (`RLTR10C`, `MMERVK10C`) and MuLV (`RLTR4_Mm`, `MuLV_int`).
+* `mouse_consensus.fa` — the mouse TPRT elements: `L1MdTf_I`, `L1MdTf_II`, `L1MdA_I`, `L1MdGf_I`
+  (full length, stitched from Dfam's 5end+orf2+3end at their exact overlaps), `B1_Mus1`, `B1_Mus2`
+  (7SL-derived SINEs) and `B2_Mm1a`, `B2_Mm1t`, `B2_Mm2` (tRNA-derived SINEs).
+  Both mouse files: `tools/rte_library/build_mouse_models.py` (Dfam consensi, CC0; `--check` verifies
+  the committed files). Each record's description carries `species=` and `family=`.

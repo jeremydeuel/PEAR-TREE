@@ -206,7 +206,7 @@ struct ScrollPainterHost: NSViewRepresentable {
     let painter: Painter
     let maxHeight: CGFloat
     func makeNSView(context: Context) -> NSScrollView {
-        let sv = NSScrollView()
+        let sv = PassThroughScrollView()
         sv.hasVerticalScroller = true; sv.hasHorizontalScroller = false
         sv.drawsBackground = false; sv.borderType = .noBorder
         sv.documentView = PainterView(painter: painter)
