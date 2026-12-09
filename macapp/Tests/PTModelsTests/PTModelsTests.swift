@@ -123,18 +123,20 @@ final class ReviewLogicTests: XCTestCase {
     }
 
     func testFinalVerdict() {
-        XCTAssertEqual(ReviewLogic.finalVerdict(verdict: "TP", verdict2: "", cls: "ALU"), "pending")
-        XCTAssertEqual(ReviewLogic.finalVerdict(verdict: "TP", verdict2: nil, cls: "LINE1"), "pending")
+        // the second sign-off was removed: one verdict is final, except that a second sign-off recorded
+        // before the removal which rejected a first TP on a LINE / ALU / SVA call still counts
+        XCTAssertEqual(ReviewLogic.finalVerdict(verdict: "TP", verdict2: "", cls: "ALU"), "TP")
+        XCTAssertEqual(ReviewLogic.finalVerdict(verdict: "TP", verdict2: nil, cls: "LINE1"), "TP")
         XCTAssertEqual(ReviewLogic.finalVerdict(verdict: "TP", verdict2: "TP", cls: "SVA"), "TP")
         XCTAssertEqual(ReviewLogic.finalVerdict(verdict: "TP", verdict2: "FP", cls: "SVA"), "FP")
         XCTAssertEqual(ReviewLogic.finalVerdict(verdict: "TP", verdict2: "unsure", cls: "SVA"), "unsure")
-        XCTAssertEqual(ReviewLogic.finalVerdict(verdict: "TP", verdict2: "", cls: "PROVIRUS_LTR"), "TP")
+        XCTAssertEqual(ReviewLogic.finalVerdict(verdict: "TP", verdict2: "FP", cls: "PROVIRUS_LTR"), "TP")
         XCTAssertEqual(ReviewLogic.finalVerdict(verdict: "FP", verdict2: "TP", cls: "ALU"), "FP")
         XCTAssertEqual(ReviewLogic.finalVerdict(verdict: nil, verdict2: nil, cls: "ALU"), "")
-        XCTAssertTrue(ReviewLogic.secondRequired(verdict: "TP", cls: "ALU"))
+        XCTAssertFalse(ReviewLogic.secondRequired(verdict: "TP", cls: "ALU"))
         XCTAssertFalse(ReviewLogic.secondRequired(verdict: "unsure", cls: "ALU"))
         let r = Review.make(verdict: "TP", note: "x", verdict2: nil, note2: nil, effectiveClass: "LINE1")
-        XCTAssertEqual(r.final, "pending"); XCTAssertEqual(r.secondRequired, true); XCTAssertEqual(r.verdict2, "")
+        XCTAssertEqual(r.final, "TP"); XCTAssertEqual(r.secondRequired, false); XCTAssertEqual(r.verdict2, "")
     }
 
     func testCleanClass() throws {
