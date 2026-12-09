@@ -108,6 +108,22 @@ DEFAULTS = {
     'tsd_min': 4,
     'tsd_max': 6,
     'tsd_tolerance': 1,          # accept the published length +/- this
+    # Extra slack on top of the window of a `kind=hervk` record only, in EITHER form (a point
+    # value plus `tsd_tolerance`, or a published range as given).
+    #
+    # Why only HML-2, and why by default. `tsd_tolerance` expresses the integrase's own spread
+    # and applies to a point value; this is about something else, and it is specific to an
+    # ENDOGENOUS provirus. An exogenous integration is fresh, so its duplication is exactly what
+    # the integrase made. An HML-2 locus integrated 10^5-10^6 years ago, has been carried in the
+    # germline since, and is usually seen as a solo LTR left by recombination: the duplication
+    # has had that whole time to pick up an indel, and the number we compare is R - L from the
+    # discovery title, which carries about 1 bp of breakpoint ambiguity of its own. Measured on
+    # the six reviewed germline HML-2 loci in PD42191 + PD57332 (2026-12-09), whose published
+    # window is 5-6 bp: the observed gaps were 4, 4, 5, 5, 6 and 7 bp, so an exact window drops
+    # half of them -- including the one site both donors share -- back to a wrong SVA_D call.
+    # 1 bp costs nothing against the anchor+identity gates (6 calls in 6,700 loci; the two
+    # 1 bp-wider bins admitted no other locus in either donor).
+    'hervk_tsd_slack': 1,
     # accept a call supported by a single junction. The terminus anchor + TSD are specific
     # enough that a one-sided integration (the common real-data case, where only one breakpoint
     # produced a usable clip) is worth reporting; the label always says which it was.
@@ -350,18 +366,24 @@ def _tsd_ok(tsd_len, rec, conf):
         return True, 'TSD not required'
     if tsd_len is None:
         return False, 'no locus'
+    # ancient-duplication + breakpoint-ambiguity slack, endogenous records only (see DEFAULTS)
+    slack = cfg(conf, 'hervk_tsd_slack') if rec.kind == 'hervk' else 0
     if rec.tsd is not None:
         lo, hi = rec.tsd
-        # A single published length gets the +/-1 slack that breakpoint ambiguity needs; an
+        # A single published length gets the +/-1 slack that the integrase's own spread needs; an
         # explicit RANGE is already the measured spread and is used as given.
         if lo == hi:
             tol = cfg(conf, 'tsd_tolerance')
             lo, hi = lo - tol, hi + tol
+        # `tsd_slack` is measurement slack and applies to either form (default 0 = no change).
+        lo, hi = lo - slack, hi + slack
         if lo <= tsd_len <= hi:
             return True, f'TSD {tsd_len} bp'
         want = f'{rec.tsd[0]} bp' if rec.tsd[0] == rec.tsd[1] else f'{rec.tsd[0]}-{rec.tsd[1]} bp'
         return False, f'TSD {tsd_len} bp != {want} expected'
-    if cfg(conf, 'tsd_min') <= tsd_len <= cfg(conf, 'tsd_max'):
+    lo = cfg(conf, 'tsd_min') - slack
+    hi = cfg(conf, 'tsd_max') + slack
+    if lo <= tsd_len <= hi:
         return True, f'TSD {tsd_len} bp'
     return False, f'TSD {tsd_len} bp outside {cfg(conf, "tsd_min")}-{cfg(conf, "tsd_max")} bp'
 

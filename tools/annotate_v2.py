@@ -2326,7 +2326,13 @@ class VariantAnnotationContainer:
         deployment without the panel annotates exactly as before. Built by
         tools/rte_library/build_retrovirus_panel.py."""
         conf = CONFIG['annotate'].get('retrovirus') or {}
-        path = conf.get('panel')
+        # ON by default, with the committed in-repo panel. src/config.py is deployment-local and
+        # NOT tracked (.gitignore), so an opt-in default meant the channel stayed off on every
+        # existing deployment -- and off is not neutral here: with no HERV-K reference the only
+        # HERV-K-derived model in the RTE library is SVA's SINE-R, so an HML-2 solo LTR is
+        # actively miscalled as a 5'-truncated SVA_D with a TPRT call (reviewed loci in PD42191
+        # and PD57332, 2026-12-09). Set 'panel': None to turn the channel off explicitly.
+        path = conf['panel'] if 'panel' in conf else 'resources/rte_library/retrovirus_panel.fa'
         Insertion.retrovirus = None
         if not path:
             return

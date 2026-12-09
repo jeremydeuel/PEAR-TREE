@@ -189,6 +189,26 @@ activity.
 site, the source lacking the canonical L1 pA signal); `canonical_pas_3p` says whether the
 source keeps the canonical AATAAA at its 3' end.
 
+## Retroviral-integration panel (`retrovirus_panel.fa`)
+
+One FASTA of integrated retroviruses whose headers carry the metadata
+(`kind=exogenous|hervk`, published `tsd=`): HIV-1/2, HTLV-1..4 and the named HML-2 proviruses
+K113 / K108 / K103, each as both the provirus and its solo LTR. Built by
+`tools/rte_library/build_retrovirus_panel.py`; read by `tools/rte/retrovirus.py` through
+`CONFIG['annotate']['retrovirus']`.
+
+This channel is **on by default** (`tools/annotate_v2.read_retrovirus_panel()` falls back to this
+file, because `src/config.py` is deployment-local and untracked); set `'panel': None` in the
+`retrovirus` block to turn it off. Off is not a neutral default: the RTE library's only
+HERV-K-derived model is SVA's SINE-R, so without the panel an HML-2 solo LTR scores as a
+5'-truncated SVA_D and is reported as SVA with a TPRT call. Reviewed germline HML-2 loci in
+PD42191 + PD57332 (2026-12-09) are 200-530 bp of LTR5_Hs at 99-100% identity, against ~84% for
+the best SVA consensus. The panel channel runs *after* `_provirus_conclusion()`, so HIV-1 and
+SIN-vector cohorts keep their existing `PROVIRUS_LTR` call.
+
+`ltr_models.fa` is separate and is not used by this channel: it holds the LTR5_Hs / LTR5A /
+LTR5B consensi and the reconstructed SIN vector LTR, built by `tools/rte_library/build_ltr_models.py`.
+
 ## Licences and citation
 * L1Base 2 — Penzkofer T. et al. (2017) *Nucleic Acids Res* 45:D68–D73. Cite when using
   `l1_intact.*`.

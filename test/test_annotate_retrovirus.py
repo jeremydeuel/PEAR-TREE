@@ -448,6 +448,69 @@ def test_hervk_five_or_six_bp_tsd_both_accepted():
         assert f"TSD {n} bp" in c, c
 
 
+def test_hervk_tsd_slack_applies_to_endogenous_records_only():
+    """`hervk_tsd_slack` (default 1) widens the window of a kind=hervk record in either form,
+    because an ancient germline duplication may have drifted and our R - L carries ~1 bp of
+    breakpoint ambiguity. A fresh exogenous integration gets no such slack."""
+    exo = RV.Panel(RV.parse_panel(f">V|A|kind=exogenous|tsd=4-6\n{HIV1}"),
+                   seed=RV.DEFAULTS['seed'])
+    endo = RV.Panel(RV.parse_panel(f">HERVK-K113|AY037928|kind=hervk|tsd=5-6\n{K113}"),
+                    seed=RV.DEFAULTS['seed'])
+    li, ri = Insertion._split_inserts(*_junctions(HIV1, tsd=5)[1:])
+    kli, kri = Insertion._split_inserts(
+        *_junctions(K113, tsd=5, left_bp=150, right_bp=150)[1:])
+
+    # exogenous: the published range stays exact, with or without the knob
+    assert [RV.classify(li, ri, n, exo) is not None for n in (3, 4, 6, 7)] \
+        == [False, True, True, False]
+    # endogenous 5-6: the default slack admits 4 and 7, not 3 or 8
+    assert [RV.classify(kli, kri, n, endo) is not None for n in (3, 4, 7, 8)] \
+        == [False, True, True, False]
+    # and the knob can switch it off, restoring the exact published window
+    off = {'hervk_tsd_slack': 0}
+    assert [RV.classify(kli, kri, n, endo, off) is not None for n in (4, 5, 6, 7)] \
+        == [False, True, True, False]
+
+
+def test_hervk_four_bp_tsd_is_called_by_default():
+    """The real case the slack exists for: reviewed germline HML-2 solo LTRs in PD42191 and
+    PD57332 (the same site in both donors) measure a 4 bp gap against a published 5-6 bp window,
+    and without the slack the TSD gate drops them -- back to the wrong SVA_D TPRT call."""
+    fa = f">HERVK-K113|AY037928|kind=hervk|tsd=5-6|desc=k113\n{K113}"
+    panel = RV.Panel(RV.parse_panel(fa), seed=RV.DEFAULTS['seed'])
+    li, ri = Insertion._split_inserts(
+        *_junctions(K113, tsd=4, left_bp=150, right_bp=150)[1:])
+    call = RV.classify(li, ri, 4, panel)
+    assert call is not None and call.cls == 'HERVK_HML2', call
+    assert 'TSD 4 bp' in call.label, call.label
+    assert RV.classify(li, ri, 4, panel, {'hervk_tsd_slack': 0}) is None
+
+
+def test_channel_is_on_by_default():
+    """src/config.py is deployment-local and untracked, so the panel must default to the
+    committed resource: an opt-in default left every existing deployment miscalling HML-2
+    integrations as SVA. An explicit 'panel': None is still the way to turn it off."""
+    import copy
+    saved = CONFIG['annotate'].get('retrovirus', '<<absent>>')
+    try:
+        CONFIG['annotate'].pop('retrovirus', None)          # a deployment that never heard of it
+        C = annotate_v2.VariantAnnotationContainer
+        ann = C.__new__(C)
+        C.read_retrovirus_panel(ann)
+        assert Insertion.retrovirus is not None, "channel inert with no config"
+        kinds = {r.kind for r in Insertion.retrovirus.records}
+        assert {'exogenous', 'hervk'} <= kinds, kinds
+        CONFIG['annotate']['retrovirus'] = {'panel': None}   # explicit off
+        C.read_retrovirus_panel(ann)
+        assert Insertion.retrovirus is None, "'panel': None did not turn the channel off"
+    finally:
+        if saved == '<<absent>>':
+            CONFIG['annotate'].pop('retrovirus', None)
+        else:
+            CONFIG['annotate']['retrovirus'] = copy.deepcopy(saved)
+        Insertion.retrovirus = None
+
+
 def test_panel_header_parsing():
     recs = {r.id: r for r in RV.parse_panel(PANEL_FA)}
     assert recs["HIV-1"].tsd == (5, 5) and recs["HIV-1"].kind == "exogenous"
