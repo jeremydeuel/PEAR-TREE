@@ -19,7 +19,9 @@ kept calls are copied unchanged.
 Never looser than before: a call the old table had capped at tier D that would now be B / C (a rule that
 could not be evaluated here -- e.g. no reads for the locus, or a reference-bias table missing from a zip --
 or a counting bug fixed since) keeps the old tier and note, and is listed with `kept stricter`.
---allow-relax takes the new verdict instead.
+--allow-relax takes the new verdict instead; --relax-fragments does so only where the row's ONLY cap is the
+junction-fragment rule, which did loosen (2026-12-09: a lone fragment on one end passes beside >= 3 on the
+other), so the rest of the "kept stricter" rows -- caps this script cannot re-evaluate here -- stay at tier D.
 
 Inputs per document (meta.source_dir, a run directory or a <U>.review.zip): <P>.combined.txt.gz,
 <P>.insertions.evidence.tsv.gz, <P>.insertions.reads.fa.gz, <P>.annotated.csv.gz, <P>.joint.refbias.tsv
@@ -162,6 +164,21 @@ def caps_of(note):
     return note if i < 0 else note[:i].rstrip("; ")
 
 
+# every wording the junction-fragment rule has been written with (somatic_table.FRAGMENT_RULE changes
+# when the rule does): `--relax-fragments` lifts a cap made of these and nothing else.
+FRAGMENT_TAGS = (st.FRAGMENT_RULE,
+                 "no colony with >= 2 agreeing independent junction fragments on both ends",
+                 "independent junction fragments on an end in every colony")
+
+
+def only_fragment_caps(note):
+    """the row is capped by the junction-fragment rule ALONE -- so a loosened fragment rule (k = 3,
+    2026-12-09) may give the row its tier back, while a cap this script could not re-evaluate here
+    (no refbias in a zip, no genome) keeps the row at tier D"""
+    caps = [x for x in caps_of(note).split("; ") if x]
+    return bool(caps) and all(x.startswith(FRAGMENT_TAGS) for x in caps)
+
+
 def git_sha():
     try:
         return subprocess.run(["git", "-C", HERE, "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
@@ -170,7 +187,8 @@ def git_sha():
         return "?"
 
 
-def refilter_doc(doc, out_doc, genomes, allow_relax, dry_run, keep_reviewed, bp_cluster=True, log=print):
+def refilter_doc(doc, out_doc, genomes, allow_relax, dry_run, keep_reviewed, bp_cluster=True, log=print,
+                 relax_fragments=False):
     con = sqlite3.connect(f"file:{doc}?mode=ro", uri=True)
     meta = dict(con.execute("select key, value from meta"))
     P, asm, src = meta.get("patient", ""), meta.get("assembly", ""), meta.get("source_dir", "")
@@ -243,7 +261,8 @@ def refilter_doc(doc, out_doc, genomes, allow_relax, dry_run, keep_reviewed, bp_
                 changes.append((loc, tier, "", "removed", "; ".join(viol), *v))
                 n["removed"] += 1
             continue
-        if RANK.get(t2, 9) < RANK.get(tier, 9) and tier == "D" and not allow_relax:
+        if (RANK.get(t2, 9) < RANK.get(tier, 9) and tier == "D" and not allow_relax
+                and not (relax_fragments and only_fragment_caps(note))):
             new[loc] = (tier, note, False)
             if caps_of(note):
                 changes.append((loc, tier, tier, "kept stricter", f"new rules give {t2}: {note2 or '-'}", *v))
@@ -312,6 +331,9 @@ def main():
     ap.add_argument("--genome-grch37", default=GENOMES["GRCh37"])
     ap.add_argument("--genome-grch38", default=GENOMES["GRCh38"])
     ap.add_argument("--allow-relax", action="store_true", help="take the new verdict even where it is looser than the old cap")
+    ap.add_argument("--relax-fragments", action="store_true",
+                    help="as --allow-relax, but only for a row whose only cap is the junction-fragment rule "
+                         "(it loosened on 2026-12-09: a lone fragment passes beside >= 3 on the other end)")
     ap.add_argument("--keep-reviewed", action="store_true",
                     help="cap (tier D) instead of removing an excluded call that has a review verdict")
     ap.add_argument("--no-breakpoint-cluster", action="store_true")
@@ -333,7 +355,7 @@ def main():
         if os.path.abspath(doc).startswith(out_root + os.sep):
             continue
         res = refilter_doc(doc, os.path.join(out_root, rel), genomes, a.allow_relax, a.dry_run, a.keep_reviewed,
-                           bp_cluster=not a.no_breakpoint_cluster)
+                           bp_cluster=not a.no_breakpoint_cluster, relax_fragments=a.relax_fragments)
         if res:
             for k, v in res[0].items():
                 if isinstance(v, int):

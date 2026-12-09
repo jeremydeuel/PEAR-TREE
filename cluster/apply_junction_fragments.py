@@ -5,7 +5,8 @@ and writes filtered .peartree copies; kept for the record of what was applied wh
 Cap existing somatic calls at tier D when an end has < 2 independent junction fragments in every colony.
 
 somatic_table.py counts independent fragments per junction end and colony (junction_support) and excludes a
-call no colony supports with >= 2 agreeing fragments on both ends (fragments_ok). Tables built before the count learned that
+call no colony supports with >= 2 agreeing fragments on both ends -- or, since 2026-12-09, >= LONE_END_STRONG = 3
+on one end beside a single fragment on the other (fragments_ok). Tables built before the count learned that
 one molecule can be stored twice -- once as a CLIP fragment and once as a DISC fragment whose mate is the
 same junction read (somatic_table.same_molecule) -- still list such calls. This script recounts them from
 the run's own combine outputs and, instead of dropping rows a reviewer may already have looked at, CAPS
@@ -38,7 +39,11 @@ from somatic_table import (FRAGMENT_RULE, best_support, fnum, fragments_ok, junc
 
 README_KEY = "independent junction fragments"
 TAG = FRAGMENT_RULE
-OLD_TAG = "independent junction fragments on an end in every colony"   # the both-ends rule before 2026-12-07
+# every wording this script has written, so a cap put on under an EARLIER rule can still be found and
+# lifted when the rule loosens (k = 3, 2026-12-09, let a lone fragment through beside >= 3)
+TAGS = (TAG,
+        "no colony with >= 2 agreeing independent junction fragments on both ends",   # 2026-12-07 .. 12-09
+        "independent junction fragments on an end in every colony")                   # before 2026-12-07
 CAPPED = re.compile(r"^tier ([BC]) -> D(?:; )?")
 FRAG_COL = "junction_fragments (best colony L/R)"
 
@@ -76,7 +81,7 @@ def uncap(tier, note):
     body = note[m.end():] if m else note
     i = body.find("flag: ")
     caps, flags = (body, "") if i < 0 else (body[:i].rstrip("; "), body[i:])
-    caps = "; ".join(x for x in caps.split("; ") if x and not x.startswith(TAG))
+    caps = "; ".join(x for x in caps.split("; ") if x and not x.startswith(TAGS))
     if orig and not caps:
         return orig, flags or None, "uncapped"
     head = f"tier {orig} -> D" if orig else ""
@@ -87,9 +92,9 @@ def retier(tier, note, reason, passes=False):
     """(tier, note, what: '' / 'capped' / 'noted' / 'uncapped' / 'unnoted') for one somatic row; `passes` =
     the locus was counted and passes the rule"""
     note = str(note or "")
-    if passes and not reason and TAG in note:
+    if passes and not reason and any(t in note for t in TAGS):
         return uncap(tier, note)
-    if not reason or tier == "A" or TAG in note:
+    if not reason or tier == "A" or any(t in note for t in TAGS):
         return tier, note or None, ""
     m = CAPPED.match(note)
     orig = m.group(1) if m else tier

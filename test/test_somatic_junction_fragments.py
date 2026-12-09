@@ -143,7 +143,21 @@ class JunctionFragments(unittest.TestCase):
 
     def test_two_on_each_end(self):
         self.assertTrue(fragments_ok(2, 2) and fragments_ok(2, 3))
-        self.assertFalse(fragments_ok(2, 1) or fragments_ok(1, 3) or fragments_ok(4, 0))
+        self.assertFalse(fragments_ok(2, 1) or fragments_ok(4, 0))
+
+    def test_lone_fragment_needs_a_strong_other_end(self):
+        """k = 3 (Jeremy, 2026-12-09): a single fragment on one end passes only beside >= 3 on the other.
+        Measured over the six SCD donors' validated provirus insertions (1 + 2 .. 1 + 12) against the
+        transplant Pairs' ligation artefacts (73 of 77 are exactly 1 + 2)."""
+        self.assertEqual(somatic_table.LONE_END_STRONG, 3)
+        self.assertTrue(fragments_ok(1, 3) and fragments_ok(3, 1) and fragments_ok(1, 12))
+        self.assertFalse(fragments_ok(1, 2) or fragments_ok(2, 1))
+        self.assertFalse(fragments_ok(0, 5) or fragments_ok(1, 1))
+        try:                                   # 0 = off: the plain both-ends rule
+            somatic_table.LONE_END_STRONG = 0
+            self.assertFalse(fragments_ok(1, 3))
+        finally:
+            somatic_table.LONE_END_STRONG = 3
 
     def test_failed_mate_is_unknown_not_a_second_molecule(self):
         # PD41048b_lo0090 chr8:144027970-144027956 LEFT: byte-identical junction reads; read 2 of one copy
