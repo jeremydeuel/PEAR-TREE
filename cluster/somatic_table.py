@@ -193,6 +193,10 @@ ALU_TAIL_SEED = 5            # ... grown from a pure run of >= this many bp near
 ALU_TAIL_TOL = 4             # ... with a breakpoint within this many bp of either tract end,
 ALU_TAIL_UP = 150            # ... and the reference this many bp 5' of the tract (in the tract's sense) ...
 ALU_TAIL_SPAN, ALU_TAIL_ID = 60, 0.75   # ... aligning over >= 60 bp at >= 75 % to the ALU_Y consensus
+ALU_COL_W = 60               # Alu colinear-junction rule: this many bp of reference anchor + clip at a junction ...
+ALU_COL_SIDE = 12            # ... align to an Alu consensus as ONE local alignment with >= this many bp on each
+ALU_COL_ID = 0.75            # ... side of the breakpoint, each side at >= this identity on its own
+ALU_COL_K = 8                # seed k-mer: the junction must share one with the consensus before aligning
 
 
 # ------------------------------------------------------------------ input
@@ -896,6 +900,13 @@ def rte_index(lib_dir):
 
 def sw_local(q, r, ma=2, mm=-3, gap=-5):
     """Smith-Waterman, linear gaps: (score, query bp spanned, identity over the alignment columns)"""
+    best, qs, qe, ident, _ = sw_local_span(q, r, ma, mm, gap)
+    return best, qe - qs, ident
+
+
+def sw_local_span(q, r, ma=2, mm=-3, gap=-5):
+    """Smith-Waterman, linear gaps: (score, query start, query end (0-based, half-open), identity over the
+    alignment columns, alignment columns as (query index or None, matched) pairs in query order)"""
     n = len(r)
     H = [[0] * (n + 1) for _ in range(len(q) + 1)]
     best, bi, bj = 0, 0, 0
@@ -907,19 +918,21 @@ def sw_local(q, r, ma=2, mm=-3, gap=-5):
             if h > best:
                 best, bi, bj = h, i, j
     if not best:
-        return 0, 0, 0.0
-    i, j, match, cols = bi, bj, 0, 0
+        return 0, 0, 0, 0.0, []
+    i, j, match, path = bi, bj, 0, []
     while i > 0 and j > 0 and H[i][j] > 0:
         h = H[i][j]
-        cols += 1
         if h == H[i - 1][j - 1] + (ma if q[i - 1] == r[j - 1] else mm):
+            path.append((i - 1, q[i - 1] == r[j - 1]))
             match += q[i - 1] == r[j - 1]
             i, j = i - 1, j - 1
         elif h == H[i - 1][j] + gap:
+            path.append((i - 1, False))
             i -= 1
         else:
+            path.append((None, False))
             j -= 1
-    return best, bi - i, match / cols
+    return best, i, bi, match / len(path), path[::-1]
 
 
 def rte_clip(clip, lib):
@@ -1062,6 +1075,69 @@ def alu_tail(loc, genome, lib):
         return ""
     return (f"Alu 3' end read-through: breakpoint on the {base}-rich tract {c}:{s + start + 1}-{e + start} "
             f"({e - s} bp) of a reference Alu ({span} bp @ {ident:.2f} to ALU_Y)")
+
+
+def junction_halves(cons, evid, loc, side):
+    """(reference anchor, clip) next to one junction from combine's consensus (REF upper | clip lower):
+    the L clip is the lower-case run left of the anchor, the R clip the run right of it; ('', '') if absent"""
+    for src in (cons.get((loc, side), ""), evid.get((loc, side), {}).get("clip_consensus", "")):
+        m = re.search(r"([a-z]+)([A-Z]+)" if side == "L" else r"([A-Z]+)([a-z]+)", src or "")
+        if m:
+            a, b = m.groups()
+            return (b, a.upper()) if side == "L" else (a, b.upper())
+    return "", ""
+
+
+def alu_colinear(loc, cons, evid, lib):
+    """'' or why the call is an Alu template switch (2026-12-09): at one end, the reference anchor and the
+    clip together are ONE contiguous stretch of an Alu consensus -- the clip carries on at exactly the
+    consensus position where the resident (reference) Alu sequence stops. That is a read from another
+    Alu copy split at a homologous position (template switch / mismapping between Alu copies, often an
+    inverted copy 0.2-3 kb away), never an insertion: a real junction jumps to the insert's 5' start or
+    its poly-A (the consensus carries none, so tail read-through does not count). Test: ALU_COL_W bp of
+    anchor + clip align locally (either strand) to an ALU_* consensus at >= ALU_COL_ID with >= ALU_COL_SIDE
+    bp on each side of the breakpoint, each side at that identity on its own (a short error-laden overhang
+    is the aligner running on, e.g. a PD49227 vector LTR junction at 0.71). Structure only -- no fragment
+    or quality rescue. Reviewed calls of peartree_documents_filtered_k3 (2026-12-09): 32/296 FP; the only
+    2 'TP' hits (AX001 chr17:71232289, Pair28 X:63536740) re-judged FP by Jeremy; 16/24 of that day's FP
+    reviews; 62 of 1400 unreviewed calls. Unfiltered documents: 6 % of single-colony calls, 0/10 Alu calls
+    with >= 5 carriers. L1 / SVA are left out: genuine L1 inserts next to an old reference L1 align across
+    the junction at 70-85 %."""
+    alus = [(n, a, {a[i:i + ALU_COL_K] for i in range(len(a) - ALU_COL_K + 1)})
+            for n, a in ((n, s.rstrip("A")) for n, s, _ in lib if n.split()[0].startswith("ALU"))]
+    if not alus:
+        return ""
+    for side in ("L", "R"):
+        anchor, clip = junction_halves(cons, evid, loc, side)
+        if len(anchor) < ALU_COL_SIDE or len(clip) < ALU_COL_SIDE:
+            continue
+        if side == "L":
+            q, bp = clip[-ALU_COL_W:] + anchor[:ALU_COL_W], min(len(clip), ALU_COL_W)
+        else:
+            q, bp = anchor[-ALU_COL_W:] + clip[:ALU_COL_W], min(len(anchor), ALU_COL_W)
+        for strand, s, b in (("+", q, bp), ("-", revcomp(q), len(q) - bp)):
+            for name, alu, kms in alus:
+                if not any(s[i:i + ALU_COL_K] in kms for i in range(len(s) - ALU_COL_K + 1)):
+                    continue
+                _, qs, qe, _, path = sw_local_span(s, alu)
+                left, right = b - qs, qe - b
+                if min(left, right) < ALU_COL_SIDE:
+                    continue
+                # each side on its own: a short, error-laden overhang is a local alignment running on, not
+                # a contiguous Alu (columns: the deleted-in-query ones count against the side they sit in)
+                ids = []
+                for lo_, hi_ in ((qs, b), (b, qe)):
+                    cols, last = [], qs
+                    for qi, ok in path:
+                        last = qi if qi is not None else last
+                        if lo_ <= last < hi_:
+                            cols.append(ok)
+                    ids.append(sum(cols) / len(cols) if cols else 0.0)
+                if min(ids) >= ALU_COL_ID:
+                    return (f"Alu colinear junction: {side} anchor + clip are one contiguous "
+                            f"{name.split()[0]} stretch ({left}+{right} bp @ {ids[0]:.2f}/{ids[1]:.2f}, {strand}), "
+                            f"the clip continues the reference Alu (template switch between Alu copies)")
+    return ""
 
 
 def clip_len(cons, evid, loc, side):
@@ -1472,6 +1548,10 @@ def judge(f, ctx):
         at = alu_tail(loc, genome, ctx.rte_lib)
         if at:
             violations.append(at)
+    if ctx.has_insertions and not k:
+        ac = alu_colinear(loc, cons, evid, ctx.rte_lib)
+        if ac:
+            violations.append(ac)
     pc = f.get("partner_conflict", "") or ""
     if pc and pc != "." and ecls not in RTE_CLASSES and tcall not in TPRT_CALLS:
         violations.append("unrelated partners: " + pc)
