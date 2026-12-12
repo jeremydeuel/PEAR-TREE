@@ -13,6 +13,8 @@ let MAX_INSERT = 8000
 let MAX_READS = 700
 let PAIR_MAX_SPAN = 1200
 let SEG_MIN = 25
+/// shortest read-covered stretch of a consensus fill that is drawn as observed (splitFillByReads)
+let READ_OBS_MIN = 30
 let SEG_MIN_ID = 0.78
 let SEG_MIN_SCORE = 40
 let LOCAL_BP = 5000
@@ -78,6 +80,41 @@ func trimSeed(_ seed: Bytes, _ reads: [PreparedQuery], _ keep: Int, minSupport: 
     let tailMax = sup[keep...].max() ?? 0
     if e == seed.count || tailMax == 0 { return (seed, 0) }
     return (Array(seed[..<e]), seed.count - e)
+}
+
+/// A contig extended through a long homopolymer (>= 15) carries on with whatever the reads that sequenced through it
+/// say, and those reads are dephased after the run: each continues differently, and two of them can half-agree on
+/// noise (PD65138 chr1:160077875-160077895: T23 then a smeared AluY 3' end held by two R clip reads, while the mates
+/// that start in the run read the real "GAGACGGAGTCTCGCTCTG…"; chr7:46697325-46697339: A33 then "CAAAAAACCCCCCCCGG",
+/// the flank read through). After the contig's last such run a base is kept only when a read that does NOT cross the
+/// run (its alignment starts inside or after it) confirms it, or >= `minCrossing` crossing reads do; the contig is
+/// cut back to the last kept base, never into the run nor into the first `keep` bases. -> (contig, bases cut)
+func trimAfterRun(_ Cg: Bytes, _ reads: [PreparedQuery], keep: Int, minCrossing: Int = 3) -> (Bytes, Int) {
+    guard let run = homopolymerRuns(Cg, 15).last, run.1 >= keep, run.1 < Cg.count else { return (Cg, 0) }
+    let mask = hpMask(Cg)
+    let sc = EncodedRef(bytes: Cg)
+    var cross = [Int](repeating: 0, count: Cg.count), inside = cross
+    for pq in reads {
+        guard let a = best(pq, sc, PLUS), a.rEnd > run.1 else { continue }
+        if !informative(Cg, a.rStart, a.rEnd) || infIdentity(a, mask) < EXT_MIN_ID { continue }
+        let crosses = a.rStart < run.0
+        // a base is confirmed only inside a stretch of >= 5 consecutive matches: a read that disagrees still
+        // matches single bases of the noise by chance (PD65138 chr1:160077875: "AGAAGGAGCCCC" kept that way)
+        var j = a.rStart, streak: [Int] = []
+        let q = Array(a.qAln.utf8), r = Array(a.rAln.utf8)
+        func flush() {
+            if streak.count >= 5 { for x in streak { if crosses { cross[x] += 1 } else { inside[x] += 1 } } }
+            streak.removeAll(keepingCapacity: true)
+        }
+        for k in 0..<q.count {
+            if q[k] == r[k] && r[k] != C.dash { streak.append(j) } else { flush() }
+            if r[k] != C.dash { j += 1 }
+        }
+        flush()
+    }
+    var e = Cg.count
+    while e > run.1 && inside[e - 1] == 0 && cross[e - 1] < minCrossing { e -= 1 }
+    return e == Cg.count ? (Cg, 0) : (Array(Cg[..<e]), Cg.count - e)
 }
 
 /// _closer: stop() for extend_right (far flank's first 60 bp found in the contig after the seed).
@@ -350,8 +387,8 @@ func joinHomopolymer(_ r: Bytes, _ l: Bytes) -> Bytes? {
 /// merge_inserts: R insert suffix overlapping the L insert prefix -> merged insert or nil.
 /// When the reconstruct.py rule finds no merge, two fallbacks (so every insert it merged comes out unchanged):
 /// `mergeAcrossRunNoise` and `mergeSuffixPrefix`.
-func mergeInserts(_ r: Bytes, _ l: Bytes) -> Bytes? {
-    mergeInsertsPy(r, l) ?? mergeAcrossRunNoise(r, l) ?? mergeSuffixPrefix(r, l)
+func mergeInserts(_ r: Bytes, _ l: Bytes, noisyLead: Bool = true) -> Bytes? {
+    mergeInsertsPy(r, l) ?? mergeAcrossRunNoise(r, l) ?? mergeSuffixPrefix(r, l) ?? (noisyLead ? mergeNoisyLead(r, l) : nil)
 }
 
 /// A contig extended through a long homopolymer ends in reads' post-run dephasing noise (AX001 chr6:40959079-40959090:
@@ -391,6 +428,23 @@ func mergeSuffixPrefix(_ r: Bytes, _ l: Bytes, minOverlap: Int = 20) -> Bytes? {
         k -= 1
     }
     return nil
+}
+
+/// L's first bases are the far end of its clips, held by few reads and often noise (PD65138 chr7:46697325-46697339:
+/// "CCACTCCCCCCGCC…" for AluYa5 "CCACTGCACTCCAGCC…"), so the py rule's "alignment starts at L's first bases"
+/// rejects a clean 50-bp overlap. Accepted here when <= `maxLead` L bases are left out, the overlap (>= 30 bp,
+/// >= 90 %, informative) runs to L's end (its junction: whatever R has after it is R's read-through past the
+/// insert) and R holds the bases the lead stands for. Joined at the overlap's start: R before it, L from there.
+func mergeNoisyLead(_ r: Bytes, _ l: Bytes, maxLead: Int = 20) -> Bytes? {
+    if r.isEmpty || l.isEmpty { return nil }
+    let q = sl(l, nil, 300)
+    let rt0 = max(0, r.count - 600)
+    let rt = Array(r[rt0...])
+    guard let a = best(PreparedQuery(bytes: q), EncodedRef(bytes: rt), PLUS) else { return nil }
+    if a.qStart > maxLead || a.qEnd < l.count - 3 || a.qEnd - a.qStart < 30 { return nil }
+    if infIdentity(a, hpMask(rt)) < 0.9 || !informative(rt, a.rStart, a.rEnd, 15) { return nil }
+    if rt0 + a.rStart < a.qStart { return nil }
+    return Array(r[..<(rt0 + a.rStart)]) + sl(l, a.qStart, nil)
 }
 
 /// reconstruct.py merge_inserts as ported.

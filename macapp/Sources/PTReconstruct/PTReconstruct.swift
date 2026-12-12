@@ -82,7 +82,8 @@ public enum Reconstructor {
     /// addition, which reconstruct.py has no counterpart for; pass false for python parity.
     public static func prepare(detail L: LocusDetail, raw: ReconstructionRawInput, library: RteLibrary,
                                context: ReconstructionContext, parallel: Bool = true,
-                               ltrOverlay: Bool = true) -> ReconstructionJob {
+                               ltrOverlay: Bool = true, readObserved: Bool = true,
+                               trimPostRun: Bool = true, noisyLeadMerge: Bool = true) -> ReconstructionJob {
         // which species' libraries to offer: the run's discovery assembly decides (unrecognised = human)
         let species = RteSpecies.of(assembly: L.discovery.assembly) ?? .human
         let cons = consensusEntries(library, species: species)
@@ -134,6 +135,17 @@ public enum Reconstructor {
         var closed: String? = nil
         var cR: ContigInfo? = nil, cL: ContigInfo? = nil
         var rOver = 0, lOver = 0
+        // dephased single-read noise after a contig's last long run (open contigs only: a closed one was confirmed by
+        // the far flank)
+        var postRun: [String: Int] = [:]
+        if trimPostRun, let j = jobR, j.2 == nil {
+            let (t, n) = trimAfterRun(j.0, pqF, keep: SEED_FLANK)
+            if n > 0 { jobR = (t, j.1, nil, j.3); postRun["R"] = n }
+        }
+        if trimPostRun, let j = jobL, j.2 == nil {
+            let (t, n) = trimAfterRun(j.0, pqR, keep: SEED_FLANK)
+            if n > 0 { jobL = (t, j.1, nil, j.3); postRun["L"] = n }
+        }
         if let (Cg, nsup, at, rthr) = jobR {
             if let at, at < SEED_FLANK { rOver = SEED_FLANK - at }
             rIns = at != nil ? (rOver > 0 ? [] : sl(Cg, SEED_FLANK, at)) : sl(Cg, SEED_FLANK, nil)
@@ -196,7 +208,7 @@ public enum Reconstructor {
                         + (lead > 0 ? " (\(lead) bp before its run dropped: the element end, dephased after the run)" : "")
                 }
             }
-            if merged == nil { merged = mergeInserts(rIns, lIns) }
+            if merged == nil { merged = mergeInserts(rIns, lIns, noisyLead: noisyLeadMerge) }
             how = throughHow ?? (merged != nil ? "R and L contigs overlap" : nil)
             if merged == nil {
                 merged = joinHomopolymer(rIns, lIns)
@@ -206,19 +218,23 @@ public enum Reconstructor {
                 let rr = homopolymerRuns(rIns, 15), lr = homopolymerRuns(lIns, 15)
                 if let last = rr.last, 0 < rIns.count - last.1 && rIns.count - last.1 <= 60 {
                     let cut = Array(rIns[..<last.1])
-                    if let m = mergeInserts(cut, lIns) ?? joinHomopolymer(cut, lIns) {
+                    if let m = mergeInserts(cut, lIns, noisyLead: noisyLeadMerge) ?? joinHomopolymer(cut, lIns) {
                         merged = m
                         how = "R and L contigs meet after dropping \(rIns.count - cut.count) bp that followed the R contig's poly-\(str([last.2])) (not supported by the L contig)"
                     }
                 }
                 if merged == nil, let first = lr.first, 0 < first.0 && first.0 <= 60 {
                     let cut = Array(lIns[first.0...])
-                    if let m = mergeInserts(rIns, cut) ?? joinHomopolymer(rIns, cut) {
+                    if let m = mergeInserts(rIns, cut, noisyLead: noisyLeadMerge) ?? joinHomopolymer(rIns, cut) {
                         merged = m
                         how = "R and L contigs meet after dropping \(first.0) bp before the L contig's poly-\(str([first.2])) (not supported by the R contig)"
                     }
                 }
             }
+        }
+        if !postRun.isEmpty {
+            let note = postRun.sorted(by: { $0.key > $1.key }).map { "\($0.value) bp" + " cut from the \($0.key) contig after its last homopolymer (no read starting past the run confirms it: dephased read-through)" }.joined(separator: "; ")
+            how = how.map { $0 + "; " + note } ?? note
         }
         var contigs = ReconContigs(R: cR, L: cL, merged: merged != nil, how: how, conflict: conflict,
                                    rInsert: str(rIns), lInsert: str(lIns), polished: nil)
@@ -403,8 +419,13 @@ public enum Reconstructor {
         let polished: Int
         (model, polished) = polishModel(model, prov, placed)
         if polished > 0 { placed = placeAll(rseqs, model, parallel: parallel, anchors: anchors) }
+        // the consensus fill is "not observed" only where no read lies on it: a mate inside a full-length L1's
+        // middle (PD44706 14:80721649) is direct evidence for those bases, so that stretch is observed
+        if readObserved { splitFillByReads(&seg, &prov, placed) }
         for i in 0..<seg.count {
-            if seg[i].type == "element" && !(seg[i].observed ?? false), let ent { realignFill(&seg[i], model, ent) }
+            if seg[i].type == "element" && (!(seg[i].observed ?? false) || seg[i].kind == "read"), let ent {
+                realignFill(&seg[i], model, ent)
+            }
             if seg[i].type == "element" && seg[i].aln != nil {
                 let (t, m) = consTrack(seg[i])
                 seg[i].consTrack = t; seg[i].consMissing = m
@@ -473,6 +494,74 @@ public enum Reconstructor {
     static func rtOut(_ x: RTInfo, at: Int) -> Readthrough {
         Readthrough(base: str([x.base]), at: at, run: x.run, reads: x.reads, crossing: x.crossing,
                     competing: x.competing, tailLen: x.tailLen, anchored: x.anchored, guide: x.guide)
+    }
+
+    /// Split each consensus-inferred element segment (and its `inferred` provenance span) at the stretches that
+    /// placed reads cover: a covered stretch (>= READ_OBS_MIN bp) becomes an observed element segment with
+    /// kind "read" (provenance "read"), the rest stays inferred. A covering read lies on + at >= 90% identity with
+    /// >= 70% of it aligned; split reads do not count (their interval spans the gap), nor do lowQ (dephasing)
+    /// intervals do not count. The fill is a consensus slice polished by substitutions only, so model and consensus
+    /// coordinates stay colinear inside it.
+    static func splitFillByReads(_ seg: inout [ReconSegment], _ prov: inout [ProvSpan], _ placed: [ReadPlacement?]) {
+        guard seg.contains(where: { $0.type == "element" && $0.observed == false }) else { return }
+        var cov: [Int: Int] = [:]         // +1 at start, -1 at end (sparse difference array)
+        func add(_ a: Int, _ b: Int) { if b > a { cov[a, default: 0] += 1; cov[b, default: 0] -= 1 } }
+        for p in placed {
+            guard let p, p.strand == "+", p.identity >= 0.9,
+                  Double(p.qEnd - p.qStart) >= 0.7 * Double(p.qlen) else { continue }
+            // a split read's interval runs across its gap: it is not evidence for the bases in between
+            if p.split != nil { continue }
+            let parts = [(p.start, p.end)]
+            for (a, b) in parts {
+                if let lq = p.lowQ, lq.count == 2 {
+                    add(a, min(b, lq[0])); add(max(a, lq[1]), b)
+                } else { add(a, b) }
+            }
+        }
+        // covered intervals
+        var ivs: [(Int, Int)] = []
+        var depth = 0, open = 0
+        for k in cov.keys.sorted() {
+            let was = depth
+            depth += cov[k]!
+            if was == 0 && depth > 0 { open = k } else if was > 0 && depth == 0 { ivs.append((open, k)) }
+        }
+        if ivs.isEmpty { return }
+        var newSeg: [ReconSegment] = []
+        for sg in seg {
+            guard sg.type == "element", sg.observed == false, let cs = sg.consStart, let ce = sg.consEnd,
+                  ce - cs == sg.end - sg.start else { newSeg.append(sg); continue }
+            // pieces: (start, end, covered)
+            var pieces: [(Int, Int, Bool)] = []
+            var at = sg.start
+            for (a, b) in ivs where b > sg.start && a < sg.end {
+                let a2 = max(a, sg.start), b2 = min(b, sg.end)
+                if b2 - a2 < READ_OBS_MIN { continue }
+                if a2 > at { pieces.append((at, a2, false)) }
+                pieces.append((a2, b2, true)); at = b2
+            }
+            if pieces.isEmpty { newSeg.append(sg); continue }
+            if at < sg.end { pieces.append((at, sg.end, false)) }
+            for (a, b, c) in pieces {
+                var s = sg
+                s.start = a; s.end = b
+                s.aln = nil; s.identity = nil; s.mismatches = nil; s.gaps = nil
+                if sg.strand == "-" { s.consStart = cs + (sg.end - b); s.consEnd = cs + (sg.end - a) }
+                else { s.consStart = cs + (a - sg.start); s.consEnd = cs + (b - sg.start) }
+                if c {
+                    s.observed = true; s.kind = "read"
+                    s.label = "\(sg.element ?? "element") \(s.consStart! + 1)-\(s.consEnd!) covered by reads (not by the junction contigs)"
+                } else {
+                    s.label = "inferred from \(sg.element ?? "element") consensus \(s.consStart! + 1)-\(s.consEnd!) (not covered by the contigs or reads)"
+                }
+                newSeg.append(s)
+            }
+            // provenance: the inferred span that is this segment, split the same way
+            if let pi = prov.firstIndex(where: { $0.kind == "inferred" && $0.start == sg.start && $0.end == sg.end }) {
+                prov.replaceSubrange(pi...pi, with: pieces.map { ProvSpan(start: $0.0, end: $0.1, kind: $0.2 ? "read" : "inferred") })
+            }
+        }
+        seg = newSeg
     }
 
     /// _fill -> (fill bases, its segment: kind inferred | gap; nil when the facing segments abut)
