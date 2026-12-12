@@ -22,7 +22,8 @@ FARM_USER="${FARM_USER:-jd43}"
 FARM_HOST="${FARM_HOST:-farm22-head1}"
 # 2026-12-01: old results moved off the 50G NFS home to Lustre (results_nfs_archive_20261201); only hsc_direct stays on NFS
 # 2026-12-05: finished hsc_direct units moved on to results_nfs_archive_20261205 (NFS 21G free with 80 units queued)
-REMOTE_ROOTS="${REMOTE_ROOTS:-/nfs/users/nfs_j/jd43/results/hsc_direct /lustre/scratch126/casm/teams/team273/users/jd43/results_nfs_archive_20261205/results/hsc_direct /lustre/scratch126/casm/teams/team273/users/jd43/results_nfs_archive_20261201/results/hsc_rediscover /lustre/scratch126/casm/teams/team273/users/jd43/results_nfs_archive_20261201/results/hsc_foldback2 /lustre/scratch126/casm/teams/team273/users/jd43/results_nfs_archive_20261201/results/hsc}"
+# 2026-12-12: the mouse GRCm38 units were submitted without RESULTS_ROOT -> hsc_run.sh default ~/results/hsc
+REMOTE_ROOTS="${REMOTE_ROOTS:-/nfs/users/nfs_j/jd43/results/hsc_direct /nfs/users/nfs_j/jd43/results/hsc /lustre/scratch126/casm/teams/team273/users/jd43/results_nfs_archive_20261205/results/hsc_direct /lustre/scratch126/casm/teams/team273/users/jd43/results_nfs_archive_20261201/results/hsc_rediscover /lustre/scratch126/casm/teams/team273/users/jd43/results_nfs_archive_20261201/results/hsc_foldback2 /lustre/scratch126/casm/teams/team273/users/jd43/results_nfs_archive_20261201/results/hsc}"
 LOCAL_ROOT="${LOCAL_ROOT:-$HOME/Documents/hsc_results}"
 TSH="${TSH:-tsh}"
 
