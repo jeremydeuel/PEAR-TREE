@@ -197,6 +197,8 @@ ALU_COL_W = 60               # Alu colinear-junction rule: this many bp of refer
 ALU_COL_SIDE = 12            # ... align to an Alu consensus as ONE local alignment with >= this many bp on each
 ALU_COL_ID = 0.75            # ... side of the breakpoint, each side at >= this identity on its own
 ALU_COL_K = 8                # seed k-mer: the junction must share one with the consensus before aligning
+HOMO_MIN = 10                # homopolymer-site rule: a reference single-base run with >= this many bp ...
+HOMO_WINDOW = 15             # ... inside +- this many bp of either breakpoint, when the class names no element
 
 
 # ------------------------------------------------------------------ input
@@ -1077,6 +1079,39 @@ def alu_tail(loc, genome, lib):
             f"({e - s} bp) of a reference Alu ({span} bp @ {ident:.2f} to ALU_Y)")
 
 
+def homopolymer_site(loc, genome):
+    """'' or why a breakpoint sits in a reference homopolymer (2026-12-12): a single-base run with >= HOMO_MIN
+    of its bp inside +- HOMO_WINDOW bp of either breakpoint. Inside a homopolymer the aligner cannot place a
+    breakpoint and polymerase slippage makes soft clips of post-run junk, so the 'insertion' is read-through.
+    judge() applies it only when the class names no element (CLIP_NONRTE_CLASSES), which spares genuine RTEs
+    and the vector integrations (PROVIRUS_LTR) that do land in A-tracts. Scored on every reviewed call in the
+    .peartree documents on disk (4,324 TP/FP): all classes 950 FP / 28 TP; unresolved classes only 881 FP /
+    16 TP, 5 of them PD49229 vectors that the current annotate already calls PROVIRUS_LTR (so exempt), the
+    rest mostly short-clip 'unknown' / 'artefact' calls. Unlike tract_tsd() (cap) it needs no clip and no
+    TSD on the run's ends, and unlike alu_tail() no Alu body upstream."""
+    p = parse_locus(loc)
+    if not p or genome is None:
+        return ""
+    c, a, b = p
+    lo, hi = min(a, b), max(a, b)
+    start = max(0, lo - HOMO_WINDOW)
+    ref = (genome.fetch(c, start, hi + HOMO_WINDOW) or "").upper()
+    if not ref:
+        return ""
+    best = (0, 0, 0, "")
+    for bp in (lo, hi):
+        ws, we = bp - HOMO_WINDOW - start, bp + HOMO_WINDOW - start
+        for m in re.finditer(r"A+|C+|G+|T+", ref):
+            n = min(m.end(), we) - max(m.start(), ws)
+            if n > best[0]:
+                best = (n, m.start(), m.end(), m.group()[0])
+    n, s, e, base = best
+    if n < HOMO_MIN:
+        return ""
+    return (f"breakpoint in a reference homopolymer: {base}{e - s} at {c}:{s + start + 1}-{e + start} "
+            f"({n} bp within {HOMO_WINDOW} bp of a breakpoint), no element class")
+
+
 def junction_halves(cons, evid, loc, side):
     """(reference anchor, clip) next to one junction from combine's consensus (REF upper | clip lower):
     the L clip is the lower-case run left of the anchor, the R clip the run right of it; ('', '') if absent"""
@@ -1548,6 +1583,10 @@ def judge(f, ctx):
         at = alu_tail(loc, genome, ctx.rte_lib)
         if at:
             violations.append(at)
+    if genome is not None and not k and ("" if ecls in (None, ".", "NA", "nan") else ecls) in CLIP_NONRTE_CLASSES:
+        hp = homopolymer_site(loc, genome)
+        if hp:
+            violations.append(hp)
     if ctx.has_insertions and not k:
         ac = alu_colinear(loc, cons, evid, ctx.rte_lib)
         if ac:
